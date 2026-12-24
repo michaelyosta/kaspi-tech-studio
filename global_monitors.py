@@ -1389,7 +1389,9 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)" />
 <title>Единая база мониторов (Open DB + Kaspi / Китай) — Kaspi Tech Studio</title>
 <script>
 (function () {
@@ -1869,7 +1871,6 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
   /* Picks Grid */
   .picks-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
   @media (max-width: 1020px) { .picks-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 600px) { .picks-grid { grid-template-columns: 1fr; } }
   .pick-card {
     background: var(--card);
     border: 1px solid var(--border);
@@ -1920,6 +1921,18 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
 
   /* Filters Row */
   .filters-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .filters-primary, .filters-secondary { display: contents; }
+  .filter-toggle-btn { display: none; flex-shrink: 0; }
+  .f-cnt {
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    border: 1px solid var(--accent-border);
+    line-height: 18px;
+  }
+  .f-cnt[hidden] { display: none; }
   .search-wrap { position: relative; flex: 1; min-width: 220px; display: flex; align-items: center; }
   .search-wrap .ico { position: absolute; left: 10px; color: var(--muted); pointer-events: none; }
   .search-wrap input.ctrl-in { width: 100%; padding-left: 32px; }
@@ -2011,9 +2024,10 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
 
   /* Heatmap */
   .hm-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .hm-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
   .hm-tbl { width: 100%; border-collapse: separate; border-spacing: 6px; table-layout: fixed; }
   .hm-tbl th { background: transparent; border: none; font-size: 12px; font-weight: 500; color: var(--muted); text-align: center; padding: 4px; }
-  .hm-tbl th.hm-row-lbl { text-align: right; padding-right: 12px; width: 132px; font-size: 12px; color: var(--text); font-weight: 600; }
+  .hm-tbl th.hm-row-lbl { text-align: right; padding-right: 12px; width: 132px; font-size: 12px; color: var(--text); font-weight: 600; position: sticky; left: 0; z-index: 2; background: var(--card); }
   .hm-cell {
     border-radius: 8px;
     padding: 8px 6px;
@@ -2056,8 +2070,8 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
   .rung-techs { font-size: 12px; color: var(--muted); line-height: 1.4; font-variant-numeric: tabular-nums; }
 
   /* Screen Size, Retina & Setup Simulator */
-  .scale-layout { display: grid; grid-template-columns: 312px 1fr; gap: 16px; align-items: start; }
-  @media (max-width: 960px) { .scale-layout { grid-template-columns: 1fr; } }
+  .scale-layout { display: grid; grid-template-columns: 312px minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 960px) { .scale-layout { grid-template-columns: minmax(0, 1fr); } }
   .setup-box {
     background: var(--card-soft);
     border: 1px solid var(--border);
@@ -2066,10 +2080,12 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
     display: flex;
     flex-direction: column;
     gap: 12px;
+    min-width: 0;
   }
+  .setup-field { min-width: 0; }
   .setup-field label { display: flex; justify-content: space-between; font-size: 12px; font-weight: 500; color: var(--text-2); margin-bottom: 4px; }
   .setup-field label strong { font-family: var(--font-mono); color: var(--text); font-weight: 500; }
-  .setup-field select, .setup-field input[type=range] { width: 100%; accent-color: var(--accent); }
+  .setup-field select, .setup-field input[type=range] { width: 100%; max-width: 100%; min-width: 0; accent-color: var(--accent); }
   .gpu-note {
     font-size: 12px;
     background: var(--accent-soft);
@@ -2087,6 +2103,7 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
     display: flex;
     flex-direction: column;
     gap: 12px;
+    min-width: 0;
   }
   .scale-svg-box {
     background: var(--card);
@@ -2197,6 +2214,8 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
     color: var(--accent-ink);
     white-space: nowrap;
   }
+  .m-price { display: none; }
+  .cmp-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
   .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
   /* Drawer & Modals */
@@ -2401,6 +2420,302 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
   }
   .meth-foot strong { color: var(--text); font-weight: 600; }
 
+  .brand-short, .font-short { display: none; }
+
+  @media (max-width: 768px) {
+    .studio-nav { padding: 0 12px; }
+    .studio-nav-inner { height: 40px; gap: 8px; }
+    .studio-nav-left {
+      flex: 1 1 auto;
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      gap: 4px;
+    }
+    .studio-nav-left::-webkit-scrollbar { display: none; }
+    .studio-nav-right { flex-shrink: 0; gap: 6px; }
+    .studio-brand { padding-right: 8px; font-size: 12px; }
+    .studio-link { padding: 4px 8px; font-size: 12px; min-height: 30px; }
+    .util-btn { height: 32px; padding: 0 8px; font-size: 11.5px; }
+    .util-btn.icon-only { width: 32px; }
+    header { padding: 8px 12px; }
+    .header-inner { gap: 8px; }
+    .title-wrap { gap: 8px; width: 100%; }
+    .title-wrap > div { min-width: 0; flex: 1; }
+    .cat-icon { width: 30px; height: 30px; }
+    .cat-icon .ico-lg { width: 16px; height: 16px; }
+    .title-wrap h1 { font-size: 14px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .title-wrap span { font-size: 11px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .preset-bar {
+      width: 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      padding-bottom: 1px;
+    }
+    .preset-bar::-webkit-scrollbar { display: none; }
+    .preset-bar .pill-btn { flex-shrink: 0; padding: 0 10px; }
+    main { margin-top: 10px; padding: 0 12px; gap: 10px; }
+    .card { padding: 12px; border-radius: 12px; }
+    .source-bar { padding: 6px 8px; gap: 6px; }
+    .source-pills {
+      width: 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+    .source-pills::-webkit-scrollbar { display: none; }
+    .src-btn { flex-shrink: 0; padding: 0 10px; gap: 6px; }
+    .source-note { display: none; }
+    .seg-bar {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      padding-bottom: 1px;
+    }
+    .seg-bar::-webkit-scrollbar { display: none; }
+    .seg-tab { flex-shrink: 0; }
+  }
+
+  @media (max-width: 700px) {
+    .hm-tbl { min-width: 600px; border-spacing: 4px; }
+    .hm-tbl th.hm-row-lbl {
+      width: 96px;
+      padding-right: 8px;
+      font-size: 11px;
+      box-shadow: 4px 0 8px -4px rgba(0,0,0,0.12);
+    }
+    [data-theme="dark"] .hm-tbl th.hm-row-lbl { box-shadow: 4px 0 8px -4px rgba(0,0,0,0.45); }
+    .hm-cell { padding: 6px 4px; }
+    .hm-price { font-size: 11.5px; }
+    .hm-meta { font-size: 11px; }
+
+    .tbl-wrap { overflow-x: visible; }
+    .tbl-wrap table, .tbl-wrap tbody { display: block; width: 100%; }
+    .tbl-wrap thead { display: none; }
+    .tbl-wrap tbody { display: flex; flex-direction: column; gap: 8px; }
+    .tbl-wrap tbody tr {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
+      grid-template-areas:
+        "model model model idx"
+        "c1    c1    c2    c2"
+        "c3    c3    c4    c4"
+        "fav   cmp   pu    pk";
+      gap: 8px 10px;
+      align-items: start;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .tbl-wrap tbody tr:hover td { background: transparent; }
+    .tbl-wrap tbody tr:has(> td.col-empty) { display: block; }
+    .tbl-wrap tbody td {
+      display: block;
+      padding: 0;
+      border-bottom: none;
+      min-width: 0;
+      white-space: normal !important;
+      overflow-wrap: anywhere;
+      font-size: 12px;
+    }
+    .tbl-wrap tbody td.col-empty { text-align: center; padding: 16px 8px; }
+    .tbl-wrap tbody td.col-model { grid-area: model; }
+    .tbl-wrap tbody td.col-model .m-title { font-size: 13px; line-height: 1.3; }
+    .tbl-wrap tbody td.col-model .m-sub { font-size: 11.5px; gap: 4px; margin-top: 4px; }
+    .tbl-wrap tbody td.col-idx {
+      grid-area: idx;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+      text-align: right;
+    }
+    .tbl-wrap tbody td.col-idx .idx-val {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent-ink);
+      font-size: 12.5px;
+      line-height: 1.25;
+    }
+    .tbl-wrap tbody td.col-idx .m-price {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .tbl-wrap tbody td.col-c1 { grid-area: c1; padding-top: 8px; border-top: 1px solid var(--border); align-self: stretch; }
+    .tbl-wrap tbody td.col-c2 { grid-area: c2; padding-top: 8px; border-top: 1px solid var(--border); align-self: stretch; }
+    .tbl-wrap tbody td.col-c3 { grid-area: c3; }
+    .tbl-wrap tbody td.col-c4 { grid-area: c4; }
+    .tbl-wrap tbody td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+      margin-bottom: 2px;
+    }
+    .tbl-wrap tbody td.col-fav,
+    .tbl-wrap tbody td.col-cmp,
+    .tbl-wrap tbody td.col-pu,
+    .tbl-wrap tbody td.col-pk {
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      align-self: stretch;
+      display: flex;
+      align-items: center;
+    }
+    .tbl-wrap tbody td.col-fav { grid-area: fav; }
+    .tbl-wrap tbody td.col-cmp { grid-area: cmp; }
+    .tbl-wrap tbody td.col-pu { grid-area: pu; justify-content: flex-end; color: var(--muted); font-size: 11.5px; }
+    .tbl-wrap tbody td.col-pu::before { display: none; }
+    .tbl-wrap tbody td.col-pk { grid-area: pk; flex-direction: column; align-items: flex-end; justify-content: center; gap: 2px; }
+    .tbl-wrap tbody td.col-pk .btn-sm { min-height: 36px; height: 36px; padding: 0 10px; }
+    .pager { flex-wrap: wrap; gap: 8px; justify-content: center; }
+    .pager > div { width: 100%; display: flex; justify-content: space-between; }
+    .pager .btn-sm { flex: 1; justify-content: center; }
+  }
+
+  @media (max-width: 640px) {
+    body { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+    .picks-grid {
+      display: flex;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      gap: 8px;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 2px;
+    }
+    .picks-grid::-webkit-scrollbar { display: none; }
+    .picks-grid .pick-card {
+      flex: 0 0 82%;
+      scroll-snap-align: start;
+      min-width: 0;
+      padding: 10px 12px;
+    }
+    .pill-btn, .btn-sm, .src-btn, .seg-tab, .viz-tab, .btn-primary { min-height: 36px; }
+    .btn-sm.icon-btn { width: 36px; height: 36px; }
+    input.ctrl-in, select.ctrl-sel, .setup-field select {
+      font-size: 16px;
+      min-height: 36px;
+      height: 36px;
+    }
+    .viz-tabs { gap: 8px; padding-bottom: 10px; margin-bottom: 10px; }
+    .viz-tab-group {
+      width: 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      padding-bottom: 1px;
+    }
+    .viz-tab-group::-webkit-scrollbar { display: none; }
+    .viz-tab { flex-shrink: 0; font-size: 12px; padding: 0 10px; }
+    #axisControls {
+      display: grid !important;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 6px 8px;
+      width: 100%;
+    }
+    #axisControls select.ctrl-sel { width: 100%; min-width: 0; }
+    .filters-row { flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 10px; }
+    .filters-primary { display: flex; align-items: center; gap: 8px; width: 100%; }
+    .search-wrap { min-width: 0; flex: 1 1 auto; }
+    .filter-toggle-btn { display: inline-flex; height: 36px; padding: 0 10px; }
+    .filters-secondary { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+    .filters-row.filters-open .filters-secondary { display: grid; }
+    .filters-secondary select.ctrl-sel, .filters-secondary input.ctrl-in { width: 100% !important; min-width: 0; }
+    .filters-secondary .pill-btn, .filters-secondary .btn-sm { justify-content: center; height: 36px; }
+    #btnResetAll { grid-column: span 2; }
+    .catalog-actions { width: 100%; }
+    .catalog-actions select.ctrl-sel { flex: 1 1 160px; min-width: 0; }
+    .catalog-actions .btn-sm { flex-shrink: 0; height: 36px; }
+    .chart-wrap { height: 280px; }
+    .tooltip { width: min(260px, calc(100% - 12px)); }
+    .legend-row { gap: 8px 12px; font-size: 11.5px; }
+    .hm-head > div:first-child span { display: block; margin-left: 0 !important; margin-top: 2px; }
+    .hm-head > div:last-child {
+      width: 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+    .hm-head > div:last-child::-webkit-scrollbar { display: none; }
+    .hm-head > div:last-child .pill-btn { flex-shrink: 0; }
+    .ladder-grid { grid-template-columns: 1fr; gap: 8px; }
+    .setup-box, .scale-stage { padding: 12px; gap: 10px; }
+    .scale-svg-box { padding: 8px; max-width: 100%; min-width: 0; }
+    .scale-cards { grid-template-columns: 1fr; }
+    .gpu-note { padding: 6px 10px; font-size: 11.5px; line-height: 1.4; }
+    .drawer {
+      right: -100vw;
+      width: 100vw;
+      max-width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      border-left: none;
+    }
+    .drawer-head { position: sticky; top: 0; background: var(--card); z-index: 2; padding: 12px 14px; }
+    .drawer-body { padding: 12px 14px calc(16px + env(safe-area-inset-bottom)); }
+    .close-x { width: 40px; height: 40px; }
+    .alt-card .btn-sm { height: auto !important; min-height: 32px; }
+    .modal-wrap { padding: 8px; }
+    .modal {
+      width: calc(100vw - 16px);
+      max-width: calc(100vw - 16px);
+      max-height: 92vh;
+      max-height: 92dvh;
+      border-radius: 12px;
+    }
+    .modal-head { padding: 12px 14px; }
+    .modal-head span { display: block; margin-left: 0 !important; margin-top: 2px; }
+    .modal-body { padding: 12px 14px; }
+    .cmp-visuals { grid-template-columns: 1fr; gap: 10px; }
+    .compare-tray {
+      left: 8px;
+      right: 8px;
+      bottom: calc(8px + env(safe-area-inset-bottom));
+      width: auto;
+      max-width: none;
+      padding: 8px 10px;
+      gap: 6px;
+      transform: translateY(120%);
+      justify-content: space-between;
+    }
+    .compare-tray.visible { transform: translateY(0); }
+    .compare-tray #compareChips {
+      width: 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+    .compare-tray #compareChips::-webkit-scrollbar { display: none; }
+    .compare-tray .cmp-chip { flex-shrink: 0; max-width: 190px; }
+    .compare-tray .cmp-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .compare-tray #btnOpenCompare, .compare-tray #btnClearCompare { flex: 1; justify-content: center; height: 36px; }
+  }
+
+  @media (max-width: 540px) {
+    .brand-full, .font-full { display: none; }
+    .brand-short, .font-short { display: inline; }
+    .bar-row { grid-template-columns: 118px 1fr 30px; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0.01ms !important; }
   }
@@ -2410,7 +2725,7 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
 <nav class="studio-nav" aria-label="Навигация Studio">
   <div class="studio-nav-inner">
     <div class="studio-nav-left">
-      <a class="studio-brand" href="index.html"><span class="studio-brand-dot"></span>Kaspi Tech Studio</a>
+      <a class="studio-brand" href="index.html"><span class="studio-brand-dot"></span><span class="brand-full">Kaspi Tech Studio</span><span class="brand-short">KTS</span></a>
       <a class="studio-link" href="index.html">Хаб</a>
       <a class="studio-link active" href="global_monitors.html">Единая база</a>
       <a class="studio-link" href="monitors.html">Мониторы Studio</a>
@@ -2487,34 +2802,41 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="filters-row">
-      <div class="search-wrap" id="searchWrap">
-        <input id="fSearch" class="ctrl-in" type="text" placeholder="Поиск по модели или бренду" />
+    <div class="filters-row" id="filtersRow">
+      <div class="filters-primary">
+        <div class="search-wrap" id="searchWrap">
+          <input id="fSearch" class="ctrl-in" type="text" placeholder="Поиск по модели или бренду" />
+        </div>
+        <button class="pill-btn filter-toggle-btn" id="btnToggleFilters" type="button" aria-expanded="false" aria-controls="filtersSecondary">
+          <span id="filterToggleIco"></span><span>Фильтры</span><span class="mono f-cnt" id="filterActiveCnt" hidden>0</span>
+        </button>
       </div>
-      <select id="selBrand" class="ctrl-sel"><option value="ALL">Бренд: все</option></select>
-      <select id="selSize" class="ctrl-sel">
-        <option value="ALL">Диагональ: все</option>
-        <option value='≤22"'>≤22"</option><option value='24–25"'>24–25"</option>
-        <option value='27–29"'>27–29"</option><option value='31–32"'>31–32"</option><option value='34"+'>34"+</option>
-      </select>
-      <select id="selPanel" class="ctrl-sel">
-        <option value="ALL">Матрица: все</option>
-        <option value="QD-OLED">QD-OLED</option><option value="OLED">OLED / WOLED</option>
-        <option value="Mini-LED">Mini-LED</option><option value="Fast/Nano IPS">Fast / Nano IPS</option>
-        <option value="IPS">IPS</option><option value="VA">VA</option><option value="TN">TN</option>
-      </select>
-      <select id="selRes" class="ctrl-sel"><option value="ALL">Разрешение: все</option></select>
-      <select id="selPsu" class="ctrl-sel">
-        <option value="ALL">БП: любой</option>
-        <option value="Встроенный">Встроенный БП</option>
-        <option value="Внешний">Внешний адаптер</option>
-      </select>
-      <input id="fMaxKzt" class="ctrl-in mono" type="number" step="20000" placeholder="До ₸ (Kaspi)" style="width:124px;" />
-      <button class="pill-btn" id="btnUsbC" type="button">USB-C</button>
-      <button class="pill-btn" id="btnHdmi21" type="button">HDMI 2.1</button>
-      <button class="pill-btn" id="btnVrr" type="button">VRR</button>
-      <button class="pill-btn" id="btnFavOnly" type="button"><span id="favBtnIco"></span><span class="mono" id="favCnt">0</span></button>
-      <button class="btn-sm" id="btnResetAll" type="button" style="height:32px;">Сброс</button>
+      <div class="filters-secondary" id="filtersSecondary">
+        <select id="selBrand" class="ctrl-sel"><option value="ALL">Бренд: все</option></select>
+        <select id="selSize" class="ctrl-sel">
+          <option value="ALL">Диагональ: все</option>
+          <option value='≤22"'>≤22"</option><option value='24–25"'>24–25"</option>
+          <option value='27–29"'>27–29"</option><option value='31–32"'>31–32"</option><option value='34"+'>34"+</option>
+        </select>
+        <select id="selPanel" class="ctrl-sel">
+          <option value="ALL">Матрица: все</option>
+          <option value="QD-OLED">QD-OLED</option><option value="OLED">OLED / WOLED</option>
+          <option value="Mini-LED">Mini-LED</option><option value="Fast/Nano IPS">Fast / Nano IPS</option>
+          <option value="IPS">IPS</option><option value="VA">VA</option><option value="TN">TN</option>
+        </select>
+        <select id="selRes" class="ctrl-sel"><option value="ALL">Разрешение: все</option></select>
+        <select id="selPsu" class="ctrl-sel">
+          <option value="ALL">БП: любой</option>
+          <option value="Встроенный">Встроенный БП</option>
+          <option value="Внешний">Внешний адаптер</option>
+        </select>
+        <input id="fMaxKzt" class="ctrl-in mono" type="number" step="20000" placeholder="До ₸ (Kaspi)" style="width:124px;" />
+        <button class="pill-btn" id="btnUsbC" type="button">USB-C</button>
+        <button class="pill-btn" id="btnHdmi21" type="button">HDMI 2.1</button>
+        <button class="pill-btn" id="btnVrr" type="button">VRR</button>
+        <button class="pill-btn" id="btnFavOnly" type="button"><span id="favBtnIco"></span><span class="mono" id="favCnt">0</span></button>
+        <button class="btn-sm" id="btnResetAll" type="button" style="height:32px;">Сброс</button>
+      </div>
     </div>
 
     <div class="active-chips" id="activeChips"></div>
@@ -2548,7 +2870,7 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
           <button class="pill-btn" id="btnHmPanelHz" type="button">Матрица × частота</button>
         </div>
       </div>
-      <div id="heatmapBox" style="overflow-x:auto;"></div>
+      <div id="heatmapBox" class="hm-scroll"></div>
     </div>
 
     <!-- Pane 3: Price Upgrade Ladder -->
@@ -2621,7 +2943,7 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
         <div class="card-title">Единый каталог мониторов (<span class="mono" id="tblCount">0</span>)</div>
         <div class="card-sub">Мировые эталоны и модели с Kaspi.kz / DNS-Shop.kz на одной шкале · клик по строке открывает инспектор</div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <div class="catalog-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <select id="selSort" class="ctrl-sel">
           <option value="idx_desc">Сначала лучший индекс</option>
           <option value="pk_asc">Сначала дешевле (₸ РК)</option>
@@ -2784,7 +3106,9 @@ function syncThemeFontButtons() {
   const bf = document.getElementById("btnFont");
   const bt = document.getElementById("btnTheme");
   const f = document.documentElement.dataset.font === "inter" ? "inter" : "plex";
-  if (bf) bf.textContent = f === "inter" ? "Inter" : "IBM Plex";
+  if (bf) bf.innerHTML = f === "inter"
+    ? '<span class="font-full">Inter</span><span class="font-short">Inter</span>'
+    : '<span class="font-full">IBM Plex</span><span class="font-short">Plex</span>';
   if (bt) bt.innerHTML = isDark() ? ICONS.sun : ICONS.moon;
 }
 
@@ -3073,6 +3397,21 @@ function renderActiveChips() {
   }));
 }
 
+function countSecondaryFilters() {
+  let n = 0;
+  if (state.brand !== "ALL") n++;
+  if (state.sz !== "ALL") n++;
+  if (state.panel !== "ALL") n++;
+  if (state.res !== "ALL") n++;
+  if (state.psu !== "ALL") n++;
+  if (state.maxKzt) n++;
+  if (state.usbc) n++;
+  if (state.h21) n++;
+  if (state.vrr) n++;
+  if (state.onlyFav) n++;
+  return n;
+}
+
 function applyAll() {
   recompute();
   const pr = getPreset();
@@ -3117,6 +3456,11 @@ function applyAll() {
 
   document.getElementById("favCnt").textContent = state.favorites.size;
   document.getElementById("tblCount").textContent = filtered.length.toLocaleString("ru-RU");
+  const fCnt = countSecondaryFilters();
+  const fCntEl = document.getElementById("filterActiveCnt");
+  const fTglBtn = document.getElementById("btnToggleFilters");
+  if (fCntEl) { fCntEl.textContent = String(fCnt); fCntEl.hidden = fCnt === 0; }
+  if (fTglBtn) fTglBtn.classList.toggle("accent-active", fCnt > 0 || document.getElementById("filtersRow").classList.contains("filters-open"));
   renderActiveChips();
   renderPicks();
   renderActiveViz(pr);
@@ -3125,7 +3469,9 @@ function applyAll() {
 }
 
 function renderActiveViz(pr = getPreset()) {
-  document.getElementById("axisControls").style.display = state.vizTab === "scatter" ? "flex" : "none";
+  const ax = document.getElementById("axisControls");
+  if (state.vizTab === "scatter") ax.style.removeProperty("display");
+  else ax.style.display = "none";
   if (state.vizTab === "scatter") renderChart();
   else if (state.vizTab === "heatmap") renderHeatmap(pr);
   else if (state.vizTab === "ladder") renderLadder(pr);
@@ -3231,7 +3577,8 @@ function renderChart() {
   const ctx = cv.getContext("2d");
   ctx.scale(dpr, dpr);
   const W = r.width, H = r.height;
-  const pad = { l: 58, r: 24, t: 20, b: 36 };
+  const narrow = W < 520;
+  const pad = narrow ? { l: 44, r: 12, t: 18, b: 32 } : { l: 58, r: 24, t: 20, b: 36 };
   const plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
   ctx.clearRect(0, 0, W, H);
 
@@ -3291,23 +3638,25 @@ function renderChart() {
   ctx.strokeStyle = cGrid;
   ctx.lineWidth = 1;
   ctx.fillStyle = cAxis;
-  ctx.font = `400 11.5px ${fMono}`;
+  ctx.font = `400 ${narrow ? 10.5 : 11.5}px ${fMono}`;
   ctx.textAlign = "right";
-  for (let i = 0; i <= 5; i++) {
-    const v = minY + (maxY - minY) * (i / 5), py = yS(v);
+  const yTicks = narrow ? 4 : 5;
+  for (let i = 0; i <= yTicks; i++) {
+    const v = minY + (maxY - minY) * (i / yTicks), py = yS(v);
     ctx.beginPath(); ctx.moveTo(pad.l, py); ctx.lineTo(W - pad.r, py); ctx.stroke();
-    ctx.fillText(Math.round(v), pad.l - 8, py + 4);
+    ctx.fillText(Math.round(v), pad.l - 6, py + 4);
   }
   ctx.textAlign = "center";
-  for (let i = 0; i <= 5; i++) {
-    const v = useLogX ? minX * Math.pow(maxX / minX, i / 5) : minX + (maxX - minX) * (i / 5);
+  const xTicks = narrow ? 3 : 5;
+  for (let i = 0; i <= xTicks; i++) {
+    const v = useLogX ? minX * Math.pow(maxX / minX, i / xTicks) : minX + (maxX - minX) * (i / xTicks);
     const px = xS(v);
     ctx.beginPath(); ctx.moveTo(px, pad.t); ctx.lineTo(px, H - pad.b); ctx.stroke();
     let xLbl = Math.round(v).toString();
     if (state.xAxis === "pu") xLbl = "$" + Math.round(v);
     else if (state.xAxis === "pk") xLbl = v >= 1000000 ? (v/1000000).toFixed(1) + "M ₸" : Math.round(v/1000) + "k ₸";
     else if (state.xAxis === "diag") xLbl = v.toFixed(0) + '"';
-    ctx.fillText(xLbl, px, H - pad.b + 18);
+    ctx.fillText(xLbl, px, H - pad.b + 17);
   }
 
   plotted = [];
@@ -3354,10 +3703,10 @@ function renderChart() {
         ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(pad.l, py); ctx.lineTo(W - pad.r, py); ctx.stroke();
         ctx.setLineDash([]);
-        const lbl = `Ваш монитор (${my.label}: ${myYVal})`;
-        ctx.font = `500 11.5px ${fSans}`;
+        const lbl = narrow ? `Мой: ${myYVal}` : `Ваш монитор (${my.label}: ${myYVal})`;
+        ctx.font = `500 ${narrow ? 10.5 : 11.5}px ${fSans}`;
         const tw = ctx.measureText(lbl).width;
-        const bx = pad.l + 8, by = Math.max(pad.t + 4, py - 22);
+        const bx = Math.min(Math.max(pad.l + 4, pad.l + 8), Math.max(pad.l + 4, W - pad.r - tw - 10)), by = Math.max(pad.t + 4, py - 22);
         ctx.fillStyle = cLabelBg;
         ctx.fillRect(bx - 4, by, tw + 10, 18);
         ctx.fillStyle = cGreenInk;
@@ -3374,10 +3723,10 @@ function renderChart() {
           ctx.fillStyle = cGreen; ctx.fill();
           ctx.strokeStyle = cCard; ctx.lineWidth = 2; ctx.stroke();
           const lbl = `Мой (${myYVal})`;
-          ctx.font = `500 11.5px ${fSans}`;
+          ctx.font = `500 ${narrow ? 10.5 : 11.5}px ${fSans}`;
           const tw = ctx.measureText(lbl).width;
-          const alignRight = px > W - 180;
-          const lx = alignRight ? px - 12 - tw : px + 10;
+          const alignRight = px > W - 140;
+          const lx = Math.min(Math.max(pad.l + 4, alignRight ? px - 12 - tw : px + 10), Math.max(pad.l + 4, W - pad.r - tw - 4));
           ctx.fillStyle = cLabelBg;
           ctx.fillRect(lx - 3, py - 9, tw + 6, 18);
           ctx.fillStyle = cLabelFg;
@@ -3655,7 +4004,7 @@ function buildScaleSVG(items, myMon, widthPx = 680, heightPx = 240) {
     ruler += `<text x="${tx.toFixed(1)}" y="${baseY + 28}" text-anchor="middle" fill="${cAxis}" font-size="11" font-family="${esc(fMono)}">${cm} см</text>`;
   }
 
-  return `<svg viewBox="0 0 ${widthPx} ${totalH}" style="width:100%;max-height:${totalH}px;display:block;">${legend}${rects}${ruler}</svg>`;
+  return `<svg viewBox="0 0 ${widthPx} ${totalH}" style="width:100%;height:auto;max-height:${totalH}px;display:block;">${legend}${rects}${ruler}</svg>`;
 }
 
 function renderScaleStudio() {
@@ -3735,7 +4084,7 @@ function buildRadarSVG(seriesList, w = 440, h = 260) {
     return [cx + R * frac * Math.cos(a), cy + R * frac * Math.sin(a)];
   };
 
-  let svg = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;max-width:${w}px;display:block;margin:0 auto;">`;
+  let svg = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;max-width:${w}px;display:block;margin:0 auto;">`;
   [0.25, 0.5, 0.75, 1.0].forEach(fr => {
     const pts = Array.from({ length: N }, (_, i) => pt(i, fr).map(v => v.toFixed(1)).join(",")).join(" ");
     svg += `<polygon points="${pts}" fill="none" stroke="${fr === 1 ? cAxis : cGrid}" stroke-opacity="${fr === 1 ? "0.45" : "1"}" stroke-width="1" />`;
@@ -3806,24 +4155,25 @@ function renderTable() {
     const kaspiCell = d.pk
       ? `<a class="btn-sm ${isDns ? "dns-btn" : "kzt-btn"}" href="${esc(safeUrl(d.ku))}" target="_blank" rel="noopener" data-stop="1" title="${isDns ? "Открыть на DNS-Shop.kz" : "Открыть на Kaspi.kz"}"><span class="sdot ${isDns ? "sdot-dns" : "sdot-green"}"></span>${isDns ? "DNS · " : ""}${fmtKzt(d.pk)}</a>${d.rev ? `<div class="mono" style="font-size:12px;color:var(--muted);margin-top:2px;">${Number(d.rat).toFixed(1)} (${d.rev})</div>` : ""}`
       : `<a class="btn-sm" href="${esc(safeUrl(d.ku))}" target="_blank" rel="noopener" data-stop="1" title="Найти на Kaspi.kz">${ICONS.search}Найти</a>`;
+    const mPriceTxt = d.pk ? fmtKzt(d.pk) : (d.pu ? "$" + d.pu.toLocaleString("en-US") : "—");
     return `<tr data-row="${esc(d.id)}">
-      <td><button class="btn-sm icon-btn ${isFav ? "fav-on" : ""}" data-fav="${esc(d.id)}" type="button" aria-label="В избранное">${isFav ? ICONS.starFill : ICONS.star}</button></td>
-      <td><button class="btn-sm icon-btn ${isCmp ? "cmp-on" : ""}" data-cmp="${esc(d.id)}" type="button" aria-label="К сравнению">${ICONS.scale}</button></td>
-      <td>
-        <div style="font-weight:600;color:var(--text);">${esc(d.n)} ${d.par_k ? '<span class="tag tag-par">Парето ₸</span>' : (d.par ? '<span class="tag tag-par">Парето $</span>' : "")}</div>
-        <div style="font-size:12px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:2px;">
+      <td class="col-fav"><button class="btn-sm icon-btn ${isFav ? "fav-on" : ""}" data-fav="${esc(d.id)}" type="button" aria-label="В избранное">${isFav ? ICONS.starFill : ICONS.star}</button></td>
+      <td class="col-cmp"><button class="btn-sm icon-btn ${isCmp ? "cmp-on" : ""}" data-cmp="${esc(d.id)}" type="button" aria-label="К сравнению">${ICONS.scale}</button></td>
+      <td class="col-model">
+        <div class="m-title" style="font-weight:600;color:var(--text);">${esc(d.n)} ${d.par_k ? '<span class="tag tag-par">Парето ₸</span>' : (d.par ? '<span class="tag tag-par">Парето $</span>' : "")}</div>
+        <div class="m-sub" style="font-size:12px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:2px;">
           ${srcBadge(d)}<span>${esc(d.b)}${d.mpn ? " · " + esc(d.mpn) : ""}</span><span>·</span><span>${esc(cleanText(d.seg))}</span>
         </div>
       </td>
-      <td class="idx-cell">${d.idx.toFixed(1)}</td>
-      <td style="font-variant-numeric:tabular-nums;">${esc(d.c1)}</td>
-      <td style="white-space:nowrap;">${panelBadge(d)} <span class="mono" style="font-weight:500;">${d.hz} Гц</span></td>
-      <td style="font-variant-numeric:tabular-nums;">${esc(d.c3)}</td>
-      <td style="font-size:12px;color:var(--muted);">${esc(d.c4)}${psuTag}</td>
-      <td class="mono" style="font-weight:500;white-space:nowrap;">${d.pu ? "$" + d.pu.toLocaleString("en-US") : "—"}</td>
-      <td style="white-space:nowrap;">${kaspiCell}</td>
+      <td class="idx-cell col-idx"><span class="idx-val">${d.idx.toFixed(1)}</span><span class="m-price mono">${mPriceTxt}</span></td>
+      <td class="col-c1" data-label="Экран" style="font-variant-numeric:tabular-nums;">${esc(d.c1)}</td>
+      <td class="col-c2" data-label="Матрица" style="white-space:nowrap;">${panelBadge(d)} <span class="mono" style="font-weight:500;">${d.hz} Гц</span></td>
+      <td class="col-c3" data-label="Отклик / яркость" style="font-variant-numeric:tabular-nums;">${esc(d.c3)}</td>
+      <td class="col-c4" data-label="Порты / БП" style="font-size:12px;color:var(--muted);">${esc(d.c4)}${psuTag}</td>
+      <td class="mono col-pu" data-label="USD" style="font-weight:500;white-space:nowrap;">${d.pu ? "$" + d.pu.toLocaleString("en-US") : "—"}</td>
+      <td class="col-pk" style="white-space:nowrap;">${kaspiCell}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px;">По текущим фильтрам мониторов не найдено</td></tr>`;
+  }).join("") || `<tr><td class="col-empty" colspan="10" style="text-align:center;color:var(--muted);padding:24px;">По текущим фильтрам мониторов не найдено</td></tr>`;
 
   tbody.querySelectorAll("[data-stop]").forEach(a => a.addEventListener("click", e => e.stopPropagation()));
   tbody.querySelectorAll("[data-fav]").forEach(b => b.addEventListener("click", e => {
@@ -4125,7 +4475,7 @@ function openCompareModal() {
     ["Порты", d => d.c4, null, null],
     ["Магазин РК", d => `<a class="btn-sm" href="${esc(safeUrl(d.ku))}" target="_blank" rel="noopener">${d.pk ? (d.st === "DNS-Shop.kz" ? "DNS-Shop.kz" : "Kaspi.kz") : "Найти"}${ICONS.ext}</a>`, null, null],
   ];
-  let htmlStr = visualsHtml + `<table class="cmp-table"><thead><tr><th>Параметр</th>${items.map((d, idx) => `<th><span class="leg-dot" style="background:${cmpColors[idx % cmpColors.length]};"></span>${esc(d.n)}</th>`).join("")}</tr></thead><tbody>`;
+  let htmlStr = visualsHtml + `<div class="cmp-table-wrap"><table class="cmp-table"><thead><tr><th>Параметр</th>${items.map((d, idx) => `<th><span class="leg-dot" style="background:${cmpColors[idx % cmpColors.length]};"></span>${esc(d.n)}</th>`).join("")}</tr></thead><tbody>`;
   for (const [lbl, fmt, mode, valFn] of rows) {
     let bestVal = null, allEq = false;
     if (mode && valFn) {
@@ -4139,7 +4489,7 @@ function openCompareModal() {
       return `<td class="${win ? "win" : ""}">${cell}</td>`;
     }).join("")}</tr>`;
   }
-  htmlStr += "</tbody></table>";
+  htmlStr += "</tbody></table></div>";
   document.getElementById("compareBody").innerHTML = htmlStr;
   document.getElementById("compareModal").classList.add("open");
   syncModalBodyState();
@@ -4238,6 +4588,7 @@ function renderWeights() {
 function bootStaticIcons() {
   document.getElementById("hdrIcon").innerHTML = ICONS.globe;
   document.getElementById("searchWrap").insertAdjacentHTML("afterbegin", ICONS.search);
+  document.getElementById("filterToggleIco").innerHTML = ICONS.sliders;
   document.getElementById("favBtnIco").innerHTML = ICONS.star;
   document.getElementById("btnResetAll").innerHTML = ICONS.x + "<span>Сброс</span>";
   document.getElementById("btnResetWeights").innerHTML = ICONS.reset + "<span>Сбросить веса</span>";
@@ -4303,6 +4654,12 @@ function boot() {
   document.getElementById("selRes").innerHTML = `<option value="ALL">Разрешение: все</option>` + ress.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
 
   document.getElementById("fSearch").addEventListener("input", e => { state.search = e.target.value; state.page = 1; applyAll(); });
+  document.getElementById("btnToggleFilters").addEventListener("click", e => {
+    const row = document.getElementById("filtersRow");
+    const isOpen = row.classList.toggle("filters-open");
+    e.currentTarget.setAttribute("aria-expanded", String(isOpen));
+    e.currentTarget.classList.toggle("accent-active", isOpen || countSecondaryFilters() > 0);
+  });
   document.getElementById("selBrand").addEventListener("change", e => { state.brand = e.target.value; state.page = 1; applyAll(); });
   document.getElementById("selSize").addEventListener("change", e => { state.sz = e.target.value; state.page = 1; applyAll(); });
   document.getElementById("selPanel").addEventListener("change", e => { state.panel = e.target.value; state.page = 1; applyAll(); });
@@ -4384,10 +4741,16 @@ function boot() {
   document.addEventListener("keydown", e => { if (e.key === "Escape") { closeInspector(); closeCompareModal(); closeMethodologyModal(); } });
 
   const cv = document.getElementById("scatterCanvas"), tt = document.getElementById("chartTooltip");
-  cv.addEventListener("mousemove", e => {
-    const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-    let best = null, bd = 12;
+  const findNearestPt = (clientX, clientY) => {
+    const r = cv.getBoundingClientRect(), mx = clientX - r.left, my = clientY - r.top;
+    const hitR = r.width < 640 ? 22 : 12;
+    let best = null, bd = hitR;
     for (const pt of plotted) { const dist = Math.hypot(pt.x - mx, pt.y - my); if (dist < bd) { bd = dist; best = pt; } }
+    return { best, r };
+  };
+  cv.addEventListener("pointermove", e => {
+    if (e.pointerType === "touch") { hoverPt = null; tt.classList.remove("visible"); return; }
+    const { best, r } = findNearestPt(e.clientX, e.clientY);
     hoverPt = best;
     if (best) {
       cv.style.cursor = "pointer";
@@ -4397,16 +4760,21 @@ function boot() {
         <div class="mono" style="color:rgba(244,244,245,0.78);font-size:12px;">${esc(srcText(d))} · ${d.idx.toFixed(1)}${pLine ? " · " + pLine : ""}</div>
         <div style="color:rgba(244,244,245,0.72);font-size:12px;margin-top:2px;">${esc(d.c1)} · ${esc(d.c2)}</div>
         <div style="color:#93c5fd;font-size:12px;margin-top:4px;">Клик открывает инспектор</div>`;
+      const ttW = tt.offsetWidth || 260;
       let tx = best.x + 12, ty = best.y - 16;
-      if (tx + 318 > r.width) tx = Math.max(4, best.x - 324);
+      if (tx + ttW + 6 > r.width) tx = Math.max(4, best.x - ttW - 12);
       if (ty < 4) ty = 4;
       tt.style.left = tx + "px"; tt.style.top = ty + "px"; tt.classList.add("visible");
     } else {
       cv.style.cursor = "crosshair"; tt.classList.remove("visible");
     }
   });
-  cv.addEventListener("mouseleave", () => { hoverPt = null; tt.classList.remove("visible"); });
-  cv.addEventListener("click", () => { if (hoverPt) openInspector(hoverPt.d.id); });
+  cv.addEventListener("pointerleave", () => { hoverPt = null; tt.classList.remove("visible"); });
+  cv.addEventListener("click", e => {
+    const { best } = findNearestPt(e.clientX, e.clientY);
+    const target = best || hoverPt;
+    if (target) { tt.classList.remove("visible"); hoverPt = null; openInspector(target.d.id); }
+  });
   window.addEventListener("resize", () => { if (state.vizTab === "scatter") renderChart(); });
 
   document.getElementById("btnExportCsv").addEventListener("click", () => {

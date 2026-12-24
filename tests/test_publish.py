@@ -1,0 +1,220 @@
+import gzip
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import publish
+
+
+def _create_valid_studio(studio_dir: Path, payload: bytes = b"<html><body>ok</body></html>") -> None:
+    studio_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("index.html", "global_monitors.html"):
+        (studio_dir / name).write_bytes(payload)
+    for slug in publish.EXPECTED_CATEGORY_SLUGS:
+        (studio_dir / f"{slug}.html").write_bytes(payload)
+
+
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    return proc.stdout.strip()
+
+
+def _init_temp_repo(repo: Path) -> None:
+    repo.mkdir(parents=True, exist_ok=True)
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "Test User")
+    _git(repo, "config", "user.email", "test@example.com")
+    (repo / "README.md").write_text("initial\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "initial commit")
+
+
+class TestPublishValidation(unittest.TestCase):
+    def test_expected_category_slugs_count_and_uniqueness(self):
+        self.assertEqual(len(publish.EXPECTED_CATEGORY_SLUGS), 17)
+        self.assertEqual(len(set(publish.EXPECTED_CATEGORY_SLUGS)), 17)
+
+    def test_valid_studio_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = Path(tmp) / "studio"
+            _create_valid_studio(studio)
+            html_files = publish.validate_studio_dir(studio)
+            self.assertEqual(len(html_files), 19)
+
+    def test_missing_required_html_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = Path(tmp) / "studio"
+            _create_valid_studio(studio)
+            (studio / "monitors.html").unlink()
+            with self.assertRaisesRegex(ValueError, "monitors.html"):
+                publish.validate_studio_dir(studio)
+
+    def test_missing_global_html_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = Path(tmp) / "studio"
+            _create_valid_studio(studio)
+            (studio / "global_monitors.html").unlink()
+            with self.assertRaisesRegex(ValueError, "global_monitors.html"):
+                publish.validate_studio_dir(studio)
+
+    def test_probe_and_shot_temp_files_raise(self):
+        for name in ("_probe_test.html", "_shot_mobile.png"):
+            with self.subTest(temp_name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    studio = Path(tmp) / "studio"
+                    _create_valid_studio(studio)
+                    (studio / name).write_text("temp", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, name):
+                        publish.validate_studio_dir(studio)
+
+    def test_nested_temp_file_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = Path(tmp) / "studio"
+            _create_valid_studio(studio)
+            nested = studio / "tmp"
+            nested.mkdir()
+            (nested / "_shot_nested.png").write_bytes(b"png")
+            with self.assertRaisesRegex(ValueError, "tmp/_shot_nested.png"):
+                publish.validate_studio_dir(studio)
+
+    def test_oversized_file_raises_and_exact_limit_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = Path(tmp) / "studio"
+            _create_valid_studio(studio, payload=b"a" * 1024)
+            # Exact limit passes.
+            publish.validate_studio_dir(studio, max_file_bytes=1024)
+            # Exceeding limit by 1 byte fails.
+            (studio / "cpus.html").write_bytes(b"a" * 1025)
+            with self.assertRaisesRegex(ValueError, "cpus.html"):
+                publish.validate_studio_dir(studio, max_file_bytes=1024)
+
+
+class TestPublishStagingAndStats(unittest.TestCase):
+    def test_stage_publish_dir_copies_only_html_and_writes_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = Path(tmp) / "studio"
+            staging = Path(tmp) / "staging"
+            studio.mkdir()
+            (studio / "index.html").write_text("<h1>Index</h1>", encoding="utf-8")
+            (studio / "monitors.html").write_text("<h1>Monitors</h1>", encoding="utf-8")
+            (studio / ".hidden.html").write_text("secret", encoding="utf-8")
+            (studio / "notes.txt").write_text("ignore me", encoding="utf-8")
+            (studio / "subdir").mkdir()
+            (studio / "subdir" / "junk.html").write_text("nested junk", encoding="utf-8")
+            (studio / "dir.html").mkdir()
+
+            publish.stage_publish_dir(studio, staging)
+
+            names = sorted(p.relative_to(staging).as_posix() for p in staging.rglob("*"))
+            self.assertEqual(names, ["_headers", "index.html", "monitors.html", "robots.txt"])
+
+            headers = (staging / "_headers").read_text(encoding="utf-8")
+            self.assertIn("X-Content-Type-Options: nosniff", headers)
+            self.assertIn("Referrer-Policy: strict-origin-when-cross-origin", headers)
+            self.assertIn("Cache-Control: public, max-age=300, must-revalidate", headers)
+            self.assertEqual(headers, publish.HEADERS_CONTENT)
+
+            robots = (staging / "robots.txt").read_text(encoding="utf-8")
+            self.assertEqual(robots, "User-agent: *\nAllow: /\n")
+
+    def test_compute_bundle_stats_accurate_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "bundle"
+            bundle.mkdir()
+            small = b"hello world"
+            large = b"kaspi benchmark html " * 500
+            (bundle / "small.html").write_bytes(small)
+            (bundle / "large.html").write_bytes(large)
+
+            stats = publish.compute_bundle_stats(bundle)
+            expected_raw = len(small) + len(large)
+            expected_gzip = len(gzip.compress(small, compresslevel=6, mtime=0)) + len(
+                gzip.compress(large, compresslevel=6, mtime=0)
+            )
+            self.assertEqual(stats["file_count"], 2)
+            self.assertEqual(stats["total_raw_bytes"], expected_raw)
+            self.assertEqual(stats["total_gzip_bytes"], expected_gzip)
+            self.assertAlmostEqual(stats["total_raw_mb"], expected_raw / (1024 * 1024))
+            self.assertAlmostEqual(stats["total_gzip_mb"], expected_gzip / (1024 * 1024))
+            self.assertEqual(stats["largest_file"], "large.html")
+            self.assertEqual(stats["largest_raw_bytes"], len(large))
+            self.assertEqual(
+                stats["largest_gzip_bytes"],
+                len(gzip.compress(large, compresslevel=6, mtime=0)),
+            )
+            self.assertAlmostEqual(stats["largest_raw_mb"], len(large) / (1024 * 1024))
+            self.assertAlmostEqual(
+                stats["largest_gzip_kb"],
+                len(gzip.compress(large, compresslevel=6, mtime=0)) / 1024,
+            )
+
+
+class TestOrphanCommit(unittest.TestCase):
+    def test_create_orphan_commit_stays_single_commit_and_leaves_workspace_clean(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            staging1 = Path(tmp) / "staging1"
+            staging2 = Path(tmp) / "staging2"
+            _init_temp_repo(repo)
+
+            # Dirty working tree (tracked modification + staged change + untracked file).
+            (repo / "README.md").write_text("dirty edit\n", encoding="utf-8")
+            (repo / "staged.txt").write_text("staged\n", encoding="utf-8")
+            _git(repo, "add", "staged.txt")
+            (repo / "untracked.txt").write_text("keep me\n", encoding="utf-8")
+
+            status_before = _git(repo, "status", "--porcelain")
+            diff_before = _git(repo, "diff")
+            cached_diff_before = _git(repo, "diff", "--cached")
+            main_sha_before = _git(repo, "rev-parse", "main")
+            index_bytes_before = (repo / ".git" / "index").read_bytes()
+
+            staging1.mkdir()
+            (staging1 / "index.html").write_text("v1", encoding="utf-8")
+            (staging1 / "robots.txt").write_text("User-agent: *\nAllow: /\n", encoding="utf-8")
+
+            sha1 = publish.create_orphan_commit(repo, staging1, "deploy", "snapshot 1")
+            self.assertEqual(_git(repo, "rev-list", "--count", "deploy"), "1")
+            self.assertEqual(_git(repo, "show", "-s", "--format=%P", "deploy"), "")
+            self.assertEqual(_git(repo, "show", "deploy:index.html"), "v1")
+
+            # Run a second time: must still be a single orphan commit with updated content.
+            staging2.mkdir()
+            (staging2 / "index.html").write_text("v2", encoding="utf-8")
+            sha2 = publish.create_orphan_commit(repo, staging2, "deploy", "snapshot 2")
+
+            self.assertNotEqual(sha1, sha2)
+            self.assertEqual(_git(repo, "rev-list", "--count", "deploy"), "1")
+            self.assertEqual(_git(repo, "show", "-s", "--format=%P", "deploy"), "")
+            self.assertEqual(_git(repo, "show", "deploy:index.html"), "v2")
+            self.assertEqual(_git(repo, "ls-tree", "--name-only", "deploy"), "index.html")
+
+            # Current branch, index, and working tree must be completely untouched.
+            self.assertEqual(_git(repo, "symbolic-ref", "--short", "HEAD"), "main")
+            self.assertEqual(_git(repo, "rev-parse", "main"), main_sha_before)
+            self.assertEqual(_git(repo, "status", "--porcelain"), status_before)
+            self.assertEqual(_git(repo, "diff"), diff_before)
+            self.assertEqual(_git(repo, "diff", "--cached"), cached_diff_before)
+            self.assertEqual((repo / ".git" / "index").read_bytes(), index_bytes_before)
+
+    def test_refuses_to_overwrite_checked_out_branch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            staging = Path(tmp) / "staging"
+            _init_temp_repo(repo)
+            staging.mkdir()
+            (staging / "index.html").write_text("nope", encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "currently checked-out branch"):
+                publish.create_orphan_commit(repo, staging, "main", "should fail")
+
+
+if __name__ == "__main__":
+    unittest.main()

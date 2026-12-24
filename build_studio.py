@@ -126,6 +126,8 @@ CATEGORY_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
 <title>__PAGE_TITLE__ — Kaspi Tech Studio</title>
 <script>
 (function(){
@@ -376,6 +378,14 @@ CATEGORY_HTML_TEMPLATE = r"""<!DOCTYPE html>
   .nav-tool-btn:hover { border-color: var(--border-strong); color: var(--text); background: var(--raised); }
   .nav-tool-btn.mono { font-family: var(--font-mono); }
   .nav-tool-btn.icon-only { width: 28px; padding: 0; }
+  .font-lbl-short { display: none; }
+  .budget-chips-strip { display: contents; }
+  .extra-toggles { display: contents; }
+  .pill-btn.mobile-filter-toggle { display: none; }
+  .icon-btn.mobile-only-link { display: none; }
+  .mobile-act-lbl { display: none; }
+  .compare-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .modal.modal-meth { max-width: 920px; }
 
   /* Sticky Category Header */
   header {
@@ -1374,12 +1384,353 @@ CATEGORY_HTML_TEMPLATE = r"""<!DOCTYPE html>
     .header-inner { flex-wrap: wrap; }
     .store-bar { padding-left: 0; border-left: none; }
   }
+  @media (max-width: 768px) {
+    .studio-nav { height: 44px; padding: 0 10px; }
+    .studio-nav-inner { gap: 8px; }
+    .studio-links {
+      justify-content: flex-start;
+      -webkit-overflow-scrolling: touch;
+      scroll-snap-type: x proximity;
+      padding: 0 14px 0 8px;
+      -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 16px), transparent 100%);
+      mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 16px), transparent 100%);
+    }
+    .studio-link {
+      min-height: 36px;
+      padding: 0 8px;
+      scroll-snap-align: start;
+    }
+    .nav-tool-btn { height: 36px; min-height: 36px; padding: 0 8px; }
+    .nav-tool-btn.icon-only { width: 36px; }
+  }
+  @media (max-width: 700px) {
+    .table-wrap { border: none; background: transparent; overflow-x: visible; border-radius: 0; }
+    table, tbody, tr, td { display: block; width: 100%; }
+    thead { display: none; }
+    tbody { display: flex; flex-direction: column; gap: 8px; }
+    tbody tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-areas:
+        "model price"
+        "model idx"
+        "grp   rev"
+        "spec1 spec2"
+        "spec3 spec4"
+        "act   act";
+      gap: 6px 8px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+    tbody tr.selected-row { border-color: var(--accent-border); background: var(--accent-soft); }
+    tbody tr:hover td { background: transparent; }
+    tbody td {
+      border: none;
+      padding: 0;
+      max-width: none !important;
+      min-width: 0;
+      white-space: normal;
+    }
+    td.c-rank { display: none; }
+    td.c-model { grid-area: model; padding-right: 4px; }
+    td.c-model .model-name { font-size: 13.5px; line-height: 1.3; word-break: break-word; }
+    td.c-model .tag, td.c-grp .cat-pill {
+      white-space: normal;
+      line-height: 1.3;
+      padding: 2px 6px;
+      max-width: 100%;
+      word-break: break-word;
+    }
+    td.c-price {
+      grid-area: price;
+      text-align: right;
+      align-self: start;
+      font-size: 14.5px;
+      font-weight: 600 !important;
+      white-space: nowrap;
+    }
+    td.c-idx {
+      grid-area: idx;
+      justify-self: end;
+      align-self: start;
+      text-align: right;
+      width: auto;
+    }
+    td.c-idx .bar-cell { min-width: 0; justify-content: flex-end; }
+    td.c-idx .idx-val {
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: var(--card-soft);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+    }
+    td.c-idx .bar-track { min-width: 64px; margin-top: 3px !important; margin-left: auto; }
+    td.c-idx .delta-bad { font-size: 11px; margin-top: 2px; }
+    td.c-grp { grid-area: grp; align-self: center; }
+    td.c-rev {
+      grid-area: rev;
+      text-align: right;
+      align-self: center;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    td.c-rev > div { display: inline; font-size: 11px !important; }
+    td.c-s1 { grid-area: spec1; }
+    td.c-s2 { grid-area: spec2; }
+    td.c-s3 { grid-area: spec3; }
+    td.c-s4 { grid-area: spec4; }
+    td.c-spec {
+      background: var(--card-soft);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 12px;
+      line-height: 1.3;
+      color: var(--text) !important;
+      word-break: break-word;
+    }
+    td.c-spec::before {
+      content: attr(data-label);
+      display: block;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+    td.c-actions {
+      grid-area: act;
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+      margin-top: 2px;
+    }
+    td.c-actions > div { display: flex; gap: 6px; align-items: center; width: 100%; }
+    td.c-actions .icon-btn {
+      width: auto;
+      min-width: 36px;
+      height: 36px;
+      padding: 0 10px;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    td.c-actions .mobile-only-link {
+      display: inline-flex;
+      margin-left: auto;
+      text-decoration: none;
+      color: var(--accent-ink);
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+    }
+    .mobile-act-lbl { display: inline; }
+  }
+  @media (max-width: 680px) {
+    header { position: static; padding: 6px 12px; }
+    .header-inner { gap: 6px; }
+    .cat-title-wrap { gap: 8px; flex: 1 1 100%; }
+    .cat-icon { width: 28px; height: 28px; }
+    .cat-title-wrap h1 { font-size: 15px; }
+    .cat-title-wrap span { font-size: 11px; }
+    .header-actions {
+      width: 100%;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .header-actions .pill-btn {
+      min-height: 36px;
+      height: 36px;
+      padding: 0 8px;
+      gap: 4px;
+      font-size: 11.5px;
+    }
+    .header-actions .badge-count { padding: 0 4px; font-size: 11px; }
+    .control-rail {
+      flex-direction: column;
+      align-items: stretch;
+      padding: 4px 6px;
+      gap: 4px;
+      border-radius: 10px;
+    }
+    .preset-group, .store-bar, .segment-bar {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      scroll-snap-type: x proximity;
+    }
+    .preset-group::-webkit-scrollbar,
+    .store-bar::-webkit-scrollbar,
+    .segment-bar::-webkit-scrollbar { display: none; }
+    .preset-btn, .store-pill, .seg-tab {
+      flex-shrink: 0;
+      min-height: 36px;
+      height: 36px;
+      scroll-snap-align: start;
+    }
+    .store-lbl { flex-shrink: 0; }
+  }
   @media (max-width: 640px) {
-    main { padding: 0 12px; }
-    header { padding: 8px 12px; }
-    .picks-grid { grid-template-columns: 1fr; }
-    .header-actions { flex-wrap: wrap; }
+    body { padding-bottom: 120px; }
+    main { padding: 0 10px; margin-top: 6px; gap: 6px; }
+    input[type="text"], input[type="number"], select {
+      font-size: 16px;
+      min-height: 36px;
+      height: 36px;
+    }
+    .filter-row select,
+    .filter-row input[type="text"],
+    .filter-row input[type="number"],
+    .filter-row .pill-btn,
+    .filter-row .btn-sm {
+      height: 36px;
+      min-height: 36px;
+    }
+    .picks-grid {
+      display: flex;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      gap: 8px;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 2px;
+    }
+    .picks-grid::-webkit-scrollbar { display: none; }
+    .pick-card {
+      flex: 0 0 82%;
+      scroll-snap-align: start;
+      min-width: 0;
+    }
+    .card { padding: 10px; border-radius: 12px; }
+    .card-header { gap: 6px; margin-bottom: 6px; }
+    .card-title { font-size: 15px; }
+    .card-subtitle { font-size: 11.5px; line-height: 1.3; }
+    .card-tools {
+      width: 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      gap: 6px;
+      padding-bottom: 1px;
+    }
+    .card-tools::-webkit-scrollbar { display: none; }
+    .card-tools > * { flex-shrink: 0; }
+    .card-tools .pill-btn, .card-tools .btn-sm { height: 36px; min-height: 36px; padding: 0 10px; }
+    .filter-box { padding: 8px; gap: 6px; margin-bottom: 6px; }
+    #budgetRow { flex-direction: column; align-items: stretch; gap: 6px; }
+    .budget-chips-strip {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      flex-wrap: nowrap;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      scroll-snap-type: x proximity;
+      order: 1;
+    }
+    .budget-chips-strip::-webkit-scrollbar { display: none; }
+    .budget-chip { flex-shrink: 0; scroll-snap-align: start; height: 36px; min-height: 36px; padding: 0 10px; }
+    .search-fg { order: 2; width: 100%; min-width: 0 !important; flex: none !important; gap: 6px; }
+    .search-fg input[type="text"] { flex: 1; min-width: 0; }
+    .pill-btn.mobile-filter-toggle { display: inline-flex; flex-shrink: 0; height: 36px; min-height: 36px; padding: 0 10px; }
+    .price-range-fg { display: none; order: 3; width: 100%; gap: 6px; }
+    .price-range-fg input[type="number"] { flex: 1; width: auto !important; min-width: 0; }
+    .filter-box.filters-open .price-range-fg { display: flex; }
+    #extraFilterRow { display: none; }
+    .filter-box.filters-open #extraFilterRow {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+    #extraFilterRow .fg { width: 100%; justify-content: space-between; }
+    #extraFilterRow select { flex: 1; max-width: none; min-width: 0; }
+    .extra-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+    #btnResetFilters { margin-left: 0 !important; }
+    .chart-wrap { height: 280px; }
+    .tooltip { width: 280px; max-width: calc(100vw - 32px); padding: 10px; }
+    .legend { gap: 6px 10px; margin-top: 8px; font-size: 11.5px; }
+    .pagination { flex-direction: column; align-items: stretch; gap: 8px; }
+    .pagination > div { display: flex; gap: 8px; }
+    .pagination .btn-sm { flex: 1; justify-content: center; height: 36px; min-height: 36px; }
+    .drawer {
+      width: 100vw;
+      max-width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      border-left: none;
+    }
+    .drawer-head {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      flex-shrink: 0;
+      background: var(--card);
+      padding: 12px 14px;
+    }
+    .drawer-body { padding: 14px 14px 28px; }
+    .close-x { width: 40px; height: 40px; }
     .spec-grid { grid-template-columns: 1fr; }
+    .bd-row { grid-template-columns: 108px 1fr 28px 72px; gap: 6px; font-size: 11.5px; }
+    .cta-row .btn-primary, .cta-row .pill-btn { min-height: 36px; height: 36px; }
+    .modal-wrap { padding: 8px; }
+    .modal {
+      width: calc(100vw - 16px);
+      max-width: calc(100vw - 16px);
+      max-height: 92vh;
+      max-height: 92dvh;
+      border-radius: 12px;
+    }
+    .modal-head { padding: 12px 14px; }
+    .modal-body { padding: 12px 14px; }
+    .cmp-table { min-width: 520px; }
+    .audit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .audit-ex-row { flex-direction: column; gap: 4px; }
+    .compare-tray {
+      left: 8px;
+      right: 8px;
+      bottom: 8px;
+      width: auto;
+      max-width: none;
+      transform: translateY(calc(100% + 24px));
+      padding: 8px 10px;
+      gap: 6px;
+      justify-content: space-between;
+    }
+    .compare-tray.visible { transform: translateY(0); }
+    #compareChips {
+      width: 100%;
+      flex-wrap: nowrap !important;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      gap: 6px !important;
+    }
+    #compareChips::-webkit-scrollbar { display: none; }
+    .cmp-chip { max-width: 150px; flex-shrink: 0; }
+    .compare-tray .btn-primary, .compare-tray .btn-sm { min-height: 36px; height: 36px; }
+    .compare-tray .tray-label { font-size: 11.5px; }
+  }
+  @media (max-width: 540px) {
+    .font-lbl-full { display: none; }
+    .font-lbl-short { display: inline; }
+  }
+  @media (max-width: 520px) {
+    .studio-brand > span:last-child { display: none; }
+  }
+  @media (max-width: 400px) {
+    header { padding: 6px 10px; }
+    .header-actions { gap: 3px; }
+    .header-actions .pill-btn { padding: 0 6px; gap: 3px; font-size: 11px; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0.01ms !important; }
@@ -1396,7 +1747,7 @@ CATEGORY_HTML_TEMPLATE = r"""<!DOCTYPE html>
     </a>
     <div class="studio-links" id="studioNavLinks">__STUDIO_NAV_HTML__</div>
     <div class="nav-tools">
-      <button type="button" class="nav-tool-btn mono" id="btnFont" title="Переключить пару шрифтов">IBM Plex</button>
+      <button type="button" class="nav-tool-btn mono" id="btnFont" title="Переключить пару шрифтов"><span class="font-lbl-full">IBM Plex</span><span class="font-lbl-short">Plex</span></button>
       <button type="button" class="nav-tool-btn icon-only" id="btnTheme" title="Переключить тему" aria-label="Переключить тему"></button>
     </div>
   </div>
@@ -1465,7 +1816,7 @@ CATEGORY_HTML_TEMPLATE = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="filter-box">
+    <div class="filter-box" id="filterBox">
       <div class="filter-row" id="budgetRow"></div>
       <div class="filter-row" id="extraFilterRow"></div>
     </div>
@@ -1563,7 +1914,7 @@ CATEGORY_HTML_TEMPLATE = r"""<!DOCTYPE html>
 </div>
 
 <div class="modal-wrap" id="methodologyModal">
-  <div class="modal" style="max-width:920px;">
+  <div class="modal modal-meth">
     <div class="modal-head">
       <div>
         <strong class="modal-head-title" id="methTitle">Как формируется индекс (0–100)</strong>
@@ -1592,6 +1943,7 @@ const SVG_ICONS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   check: '<path d="m5 12 5 5 9-9"/>',
   alert: '<path d="m12 3 9 16H3l9-16Z"/><path d="M12 9v4M12 16h.01"/>',
+  ext: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
 };
 function svgIcon(name, size = 14, filled = false) {
   const path = SVG_ICONS[name] || "";
@@ -1642,7 +1994,7 @@ function updateThemeButtons() {
     btnT.innerHTML = theme === "dark" ? svgIcon("sun", 14) : svgIcon("moon", 14);
     btnT.title = theme === "dark" ? "Светлая тема" : "Тёмная тема";
   }
-  if (btnF) btnF.textContent = font === "inter" ? "Inter" : "IBM Plex";
+  if (btnF) btnF.innerHTML = font === "inter" ? "Inter" : '<span class="font-lbl-full">IBM Plex</span><span class="font-lbl-short">Plex</span>';
 }
 function themeVars() {
   const cs = getComputedStyle(document.documentElement);
@@ -1831,16 +2183,18 @@ function buildStaticUI() {
 
   // Budget row
   const br = document.getElementById("budgetRow");
-  br.innerHTML = `<span style="font-size:12px;font-weight:500;color:var(--muted);">Бюджет:</span>
+  br.innerHTML = `<div class="budget-chips-strip"><span style="font-size:12px;font-weight:500;color:var(--muted);flex-shrink:0;">Бюджет:</span>
     <button type="button" class="budget-chip text-chip active" data-max="">Любой</button>` +
     CFG.budget_chips.map(b => `<button type="button" class="budget-chip" data-max="${esc(b.val)}">${esc(cleanText(b.label))}</button>`).join("") +
-    `<div class="fg">
+    `</div>
+     <div class="fg price-range-fg">
        <input type="number" id="fMinPrice" placeholder="От ₸" step="5000" style="width:92px;" />
        <span style="color:var(--muted);">—</span>
        <input type="number" id="fMaxPrice" placeholder="До ₸" step="5000" style="width:96px;" />
      </div>
-     <div class="fg" style="flex:1;min-width:200px;">
+     <div class="fg search-fg" style="flex:1;min-width:200px;">
        <input type="text" id="fSearch" placeholder="Поиск по модели, бренду или характеристикам" style="width:100%;" />
+       <button type="button" class="pill-btn mobile-filter-toggle" id="btnToggleFilters" aria-expanded="false" aria-controls="extraFilterRow">${svgIcon("sliders", 14)} <span id="filterToggleLbl">Фильтры</span></button>
      </div>`;
 
   br.querySelectorAll(".budget-chip").forEach(btn => {
@@ -1860,6 +2214,16 @@ function buildStaticUI() {
     applyFiltersAndRender();
   });
   document.getElementById("fSearch").addEventListener("input", e => { state.search = e.target.value; applyFiltersAndRender(); });
+  const btnToggleFilters = document.getElementById("btnToggleFilters");
+  if (btnToggleFilters) {
+    btnToggleFilters.addEventListener("click", () => {
+      const box = document.getElementById("filterBox");
+      if (!box) return;
+      const open = box.classList.toggle("filters-open");
+      btnToggleFilters.setAttribute("aria-expanded", String(open));
+      updateFilterToggleBadge();
+    });
+  }
 
   // Extra filters row
   const er = document.getElementById("extraFilterRow");
@@ -1877,11 +2241,13 @@ function buildStaticUI() {
       <select id="selF2"><option value="ALL">Все</option>${f2Opts.map(v => `<option value="${esc(v)}">${esc(cleanText(v))}</option>`).join("")}</select>
     </div>
     ${f3Html}
-    <button type="button" class="pill-btn" id="btnB1">${esc(cleanText(CFG.b1_label))}</button>
-    <button type="button" class="pill-btn" id="btnB2">${esc(cleanText(CFG.b2_label))}</button>
-    <button type="button" class="pill-btn" id="btnOnlyTrusted">${svgIcon("shield", 14)} Отзывы ≥ 5</button>
-    <button type="button" class="pill-btn green-active" id="btnCleanOnly">${svgIcon("check", 14)} Без скама и дублей</button>
-    <button type="button" class="btn-sm" id="btnResetFilters" style="margin-left:auto;">${svgIcon("x", 14)} Сброс</button>`;
+    <div class="extra-toggles">
+      <button type="button" class="pill-btn" id="btnB1">${esc(cleanText(CFG.b1_label))}</button>
+      <button type="button" class="pill-btn" id="btnB2">${esc(cleanText(CFG.b2_label))}</button>
+      <button type="button" class="pill-btn" id="btnOnlyTrusted">${svgIcon("shield", 14)} Отзывы ≥ 5</button>
+      <button type="button" class="pill-btn green-active" id="btnCleanOnly">${svgIcon("check", 14)} Без скама и дублей</button>
+      <button type="button" class="btn-sm" id="btnResetFilters" style="margin-left:auto;">${svgIcon("x", 14)} Сброс</button>
+    </div>`;
 
   document.getElementById("selF1").addEventListener("change", e => { state.f1 = e.target.value; applyFiltersAndRender(); });
   document.getElementById("selF2").addEventListener("change", e => { state.f2 = e.target.value; applyFiltersAndRender(); });
@@ -2075,11 +2441,32 @@ function renderSegmentBar() {
   });
 }
 
+function updateFilterToggleBadge() {
+  const lbl = document.getElementById("filterToggleLbl");
+  const btn = document.getElementById("btnToggleFilters");
+  if (!lbl || !btn) return;
+  let cnt = 0;
+  if (state.f1 !== "ALL") cnt++;
+  if (state.f2 !== "ALL") cnt++;
+  if (state.f3 !== "ALL") cnt++;
+  if (state.b1) cnt++;
+  if (state.b2) cnt++;
+  if (state.onlyTrusted) cnt++;
+  if (!state.cleanOnly) cnt++;
+  if (state.minPrice != null && state.minPrice !== "") cnt++;
+  const chipMaxMatch = CFG.budget_chips.some(b => Number(b.val) === Number(state.maxPrice));
+  if (state.maxPrice != null && state.maxPrice !== "" && !chipMaxMatch) cnt++;
+  lbl.textContent = cnt > 0 ? `Фильтры (${cnt})` : "Фильтры";
+  const isOpen = document.getElementById("filterBox")?.classList.contains("filters-open");
+  btn.classList.toggle("accent-active", Boolean(isOpen || cnt > 0));
+}
+
 function applyFiltersAndRender() {
   recomputeScores();
   renderConstraintBanner();
   renderStoreBar();
   renderSegmentBar();
+  updateFilterToggleBadge();
   const activePr = getActivePreset();
   const q = state.search.trim().toLowerCase();
 
@@ -2222,7 +2609,8 @@ function renderChart() {
   ctx.scale(dpr, dpr);
   const tv = themeVars();
   const W = rect.width, H = rect.height;
-  const pad = { l: 58, r: 24, t: 20, b: 42 };
+  const isNarrow = W < 520;
+  const pad = isNarrow ? { l: 42, r: 12, t: 14, b: 36 } : { l: 58, r: 24, t: 20, b: 42 };
   const plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
 
   ctx.clearRect(0, 0, W, H);
@@ -2262,32 +2650,36 @@ function renderChart() {
   ctx.fillStyle = tv.chartAxis;
   ctx.font = `400 11px ${tv.fontMono}`;
   ctx.textAlign = "right";
-  for (let i = 0; i <= 6; i++) {
-    const yv = minY + (maxY - minY) * (i / 6), py = Math.round(yScale(yv)) + 0.5;
+  const yTickSteps = isNarrow ? 4 : 6;
+  for (let i = 0; i <= yTickSteps; i++) {
+    const yv = minY + (maxY - minY) * (i / yTickSteps), py = Math.round(yScale(yv)) + 0.5;
     ctx.beginPath(); ctx.moveTo(pad.l, py); ctx.lineTo(W - pad.r, py); ctx.stroke();
-    ctx.fillText(Math.round(yv).toString(), pad.l - 10, py + 4);
+    ctx.fillText(Math.round(yv).toString(), pad.l - (isNarrow ? 6 : 10), py + 4);
   }
 
   // Grid X
   const allTicks = [3000,5000,10000,15000,25000,40000,60000,100000,150000,250000,400000,600000,1000000,1500000,2500000];
   let ticks = state.logScale ? allTicks.filter(t => t >= minP * 0.95 && t <= maxP * 1.04)
-    : Array.from({length: 6}, (_, i) => Math.round(minP + (maxP - minP) * (i / 5)));
-  if (ticks.length < 3) ticks = Array.from({length: 5}, (_, i) => Math.round(minP * Math.pow(maxP / minP, i / 4)));
+    : Array.from({length: isNarrow ? 4 : 6}, (_, i) => Math.round(minP + (maxP - minP) * (i / (isNarrow ? 3 : 5))));
+  if (ticks.length < 3) ticks = Array.from({length: isNarrow ? 4 : 5}, (_, i) => Math.round(minP * Math.pow(maxP / minP, i / (isNarrow ? 3 : 4))));
   ctx.textAlign = "center";
+  let lastTickX = -999;
   for (const t of ticks) {
     const px = Math.round(xScale(t)) + 0.5;
+    if (isNarrow && px - lastTickX < 48) continue;
+    lastTickX = px;
     ctx.beginPath(); ctx.moveTo(px, pad.t); ctx.lineTo(px, H - pad.b); ctx.stroke();
     const lbl = t >= 1000000 ? (t / 1000000).toFixed(1) + "M" : Math.round(t / 1000) + "k";
-    ctx.fillText(lbl + " ₸", px, H - pad.b + 16);
+    ctx.fillText(lbl + (isNarrow ? "" : " ₸"), px, H - pad.b + 16);
   }
 
   // Axis Titles
   const yOpt = CFG.y_axes.find(y => y.id === state.yAxis) || CFG.y_axes[0];
   ctx.fillStyle = tv.muted;
-  ctx.font = `500 12px ${tv.fontSans}`;
+  ctx.font = `500 ${isNarrow ? 11 : 12}px ${tv.fontSans}`;
   ctx.fillText("Цена (₸)", pad.l + plotW / 2, H - 8);
   ctx.save();
-  ctx.translate(14, pad.t + plotH / 2);
+  ctx.translate(isNarrow ? 11 : 14, pad.t + plotH / 2);
   ctx.rotate(-Math.PI / 2);
   ctx.fillText(cleanText(yOpt.label), 0, 0);
   ctx.restore();
@@ -2376,9 +2768,11 @@ function renderChart() {
       if (seen.has(d.id)) continue; seen.add(d.id);
       const x = xScale(d.p), y = yScale(getYVal(d));
       const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
-      if (!isSweet && labeledCoords.some(c => Math.hypot(c.x - x, c.y - y) < 42)) continue;
+      const minCoordDist = isNarrow ? 68 : 42;
+      if (!isSweet && labeledCoords.some(c => Math.hypot(c.x - x, c.y - y) < minCoordDist)) continue;
       let shortN = d.n.replace(/\s*(черный|белый|серый|серебристый|синий|розовый|золотой|зеленый|фиолетовый|оранжевый|красный)\b/gi, "").trim();
-      if (shortN.length > 23) shortN = shortN.slice(0, 22) + "…";
+      const maxLen = isNarrow ? 14 : 23;
+      if (shortN.length > maxLen) shortN = shortN.slice(0, maxLen - 1) + "…";
       const txt = `${shortN} · ${Math.round(d.p/1000)}k`;
       const tw = ctx.measureText(txt).width + 12, th = 20;
       const cands = [
@@ -2387,13 +2781,14 @@ function renderChart() {
         { bx: x - tw / 2, by: y - th - 14 }, { bx: x - tw / 2, by: y + 14 },
       ];
       let chosen = null;
+      const boxGap = isNarrow ? 12 : 10;
       for (const c of cands) {
         if (c.bx < pad.l + 6 || c.bx + tw > W - pad.r - 4 || c.by < pad.t + 4 || c.by + th > H - pad.b - 4) continue;
-        if (!placedBoxes.some(b => !(c.bx + tw + 10 < b.bx || c.bx > b.bx + b.tw + 10 || c.by + th + 8 < b.by || c.by > b.by + b.th + 8))) {
+        if (!placedBoxes.some(b => !(c.bx + tw + boxGap < b.bx || c.bx > b.bx + b.tw + boxGap || c.by + th + 8 < b.by || c.by > b.by + b.th + 8))) {
           chosen = c; break;
         }
       }
-      if (!chosen || placedBoxes.length >= 9) continue;
+      if (!chosen || placedBoxes.length >= (isNarrow ? 4 : 9)) continue;
       placedBoxes.push({ ...chosen, tw, th }); labeledCoords.push({ x, y });
 
       ctx.save();
@@ -2421,17 +2816,33 @@ function renderChart() {
   }
 }
 
-// Hover & Click
+// Hover & Click (pointer-aware for touch reliability without sticky hover tooltips)
 const canvasEl = document.getElementById("paretoCanvas");
 const tooltipEl = document.getElementById("tooltip");
-canvasEl.addEventListener("mousemove", e => {
+let lastPointerType = "mouse";
+function findChartPoint(clientX, clientY, isTouch) {
   const rect = canvasEl.getBoundingClientRect();
-  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-  let best = null, bestDist = 14;
+  const mx = clientX - rect.left, my = clientY - rect.top;
+  const hitRadius = (rect.width < 640 || isTouch) ? 22 : 12;
+  const paretoPriorityRadius = (rect.width < 640 || isTouch) ? 24 : 13;
+  let best = null, bestDist = hitRadius;
   for (const pt of plottedPoints) {
     const dist = Math.hypot(pt.x - mx, pt.y - my);
-    if (dist < bestDist || (pt.d.pareto && dist < 13 && (!best || !best.d.pareto))) { bestDist = dist; best = pt; }
+    if (dist < bestDist || (pt.d.pareto && dist < paretoPriorityRadius && (!best || !best.d.pareto))) { bestDist = dist; best = pt; }
   }
+  return { best, rect };
+}
+canvasEl.addEventListener("pointerdown", e => {
+  lastPointerType = e.pointerType || "mouse";
+});
+canvasEl.addEventListener("pointermove", e => {
+  if (e.pointerType === "touch") {
+    hoveredPoint = null;
+    tooltipEl.classList.remove("visible");
+    return;
+  }
+  lastPointerType = e.pointerType || "mouse";
+  const { best, rect } = findChartPoint(e.clientX, e.clientY, false);
   hoveredPoint = best;
   if (best) {
     canvasEl.style.cursor = "pointer";
@@ -2462,6 +2873,7 @@ canvasEl.addEventListener("mousemove", e => {
       <div class="tt-hint">Клик для подробного разбора →</div>`;
     let tx = best.x + 14, ty = best.y - 24;
     if (tx + 328 > rect.width) tx = best.x - 334;
+    if (tx < 4) tx = 4;
     if (ty + 240 > rect.height) ty = rect.height - 244;
     if (ty < 4) ty = 4;
     tooltipEl.style.left = tx + "px"; tooltipEl.style.top = ty + "px"; tooltipEl.classList.add("visible");
@@ -2469,8 +2881,14 @@ canvasEl.addEventListener("mousemove", e => {
     canvasEl.style.cursor = "crosshair"; tooltipEl.classList.remove("visible");
   }
 });
-canvasEl.addEventListener("mouseleave", () => { hoveredPoint = null; tooltipEl.classList.remove("visible"); });
-canvasEl.addEventListener("click", () => { if (hoveredPoint) openInspector(hoveredPoint.d.id); });
+canvasEl.addEventListener("pointerleave", () => { hoveredPoint = null; tooltipEl.classList.remove("visible"); });
+canvasEl.addEventListener("click", e => {
+  const isTouch = lastPointerType === "touch";
+  if (isTouch) tooltipEl.classList.remove("visible");
+  const { best } = findChartPoint(e.clientX, e.clientY, isTouch);
+  if (best) openInspector(best.d.id);
+  else if (hoveredPoint && !isTouch) openInspector(hoveredPoint.d.id);
+});
 
 // Table
 function getSortedList() {
@@ -2543,28 +2961,30 @@ function renderTable() {
     if (d.dup && d.twp) tags += `<span class="tag tag-dup">дубль (есть ${fmtPrice(d.twp)} ₸)</span>`;
 
     const revCol = `${revStarsHTML(d)}<div style="font-size:12px;color:var(--muted);">дов. ${d.tr}</div>`;
+    const smShort = storeMeta(d.st).short;
 
     return `<tr data-id="${esc(d.id)}" class="${state.activeId === d.id ? "selected-row" : ""}">
-      <td onclick="event.stopPropagation()"><div style="display:flex;gap:4px;">
-        <button type="button" class="icon-btn ${cmpSet.has(d.id) ? "cmp-on" : ""}" data-cmp="${esc(d.id)}" title="Сравнить (до 4)" aria-label="Сравнить">${svgIcon("scale", 14)}</button>
-        <button type="button" class="icon-btn ${state.favorites.has(d.id) ? "fav-on" : ""}" data-fav="${esc(d.id)}" title="В избранное" aria-label="В избранное">${svgIcon("star", 14, state.favorites.has(d.id))}</button>
+      <td class="c-actions" onclick="event.stopPropagation()"><div style="display:flex;gap:4px;">
+        <button type="button" class="icon-btn ${cmpSet.has(d.id) ? "cmp-on" : ""}" data-cmp="${esc(d.id)}" title="Сравнить (до 4)" aria-label="Сравнить">${svgIcon("scale", 14)}<span class="mobile-act-lbl">${cmpSet.has(d.id) ? "В сравн." : "Сравнить"}</span></button>
+        <button type="button" class="icon-btn ${state.favorites.has(d.id) ? "fav-on" : ""}" data-fav="${esc(d.id)}" title="В избранное" aria-label="В избранное">${svgIcon("star", 14, state.favorites.has(d.id))}<span class="mobile-act-lbl">${state.favorites.has(d.id) ? "В избр." : "Избр."}</span></button>
+        <a class="icon-btn mobile-only-link" href="${esc(safeUrl(d.u))}" target="_blank" rel="noopener" aria-label="Открыть на ${esc(storeLabel(d))}">${esc(smShort)} ${svgIcon("ext", 13)}</a>
       </div></td>
-      <td class="num" style="color:var(--muted);">${start + idx + 1}</td>
-      <td style="max-width:280px;"><span class="model-name">${esc(d.n)}</span><div class="model-sub">${tags}</div></td>
-      <td class="num" style="font-weight:500;">${fmtPrice(d.p)} ₸</td>
-      <td>
+      <td class="num c-rank" style="color:var(--muted);">${start + idx + 1}</td>
+      <td class="c-model" style="max-width:280px;"><span class="model-name">${esc(d.n)}</span><div class="model-sub">${tags}</div></td>
+      <td class="num c-price" style="font-weight:500;">${fmtPrice(d.p)} ₸</td>
+      <td class="c-idx">
         <div class="bar-cell">
           <span class="idx-val">${d.idx.toFixed(1)}<span class="den"> / 100</span></span>
         </div>
         <div class="bar-track" style="margin-top:4px;"><div class="bar-fill ${d.pareto ? "pareto" : ""}" style="width:${Math.min(100, d.idx)}%"></div></div>
         ${!d.pareto && d.deltaP > 0 ? `<span class="delta-bad" title="Отставание от границы Парето">−${d.deltaP} до Парето</span>` : ""}
       </td>
-      <td><span class="cat-pill"><span class="sdot" style="background:${col};"></span>${esc(cleanText(d.grp))}</span></td>
-      <td style="max-width:140px;font-weight:500;">${esc(cleanText(d.c1) || "—")}</td>
-      <td style="max-width:130px;">${esc(cleanText(d.c2) || "—")}</td>
-      <td style="max-width:130px;color:var(--muted);">${esc(cleanText(d.c3) || "—")}</td>
-      <td style="max-width:130px;color:var(--muted);">${esc(cleanText(d.c4) || "—")}</td>
-      <td class="num">${revCol}</td>
+      <td class="c-grp"><span class="cat-pill"><span class="sdot" style="background:${col};"></span>${esc(cleanText(d.grp))}</span></td>
+      <td class="c-spec c-s1" data-label="${esc(cleanText(CFG.cols[0]))}" style="max-width:140px;font-weight:500;">${esc(cleanText(d.c1) || "—")}</td>
+      <td class="c-spec c-s2" data-label="${esc(cleanText(CFG.cols[1]))}" style="max-width:130px;">${esc(cleanText(d.c2) || "—")}</td>
+      <td class="c-spec c-s3" data-label="${esc(cleanText(CFG.cols[2]))}" style="max-width:130px;color:var(--muted);">${esc(cleanText(d.c3) || "—")}</td>
+      <td class="c-spec c-s4" data-label="${esc(cleanText(CFG.cols[3]))}" style="max-width:130px;color:var(--muted);">${esc(cleanText(d.c4) || "—")}</td>
+      <td class="num c-rev">${revCol}</td>
     </tr>`;
   }).join("");
 
@@ -2761,7 +3181,7 @@ function openCompareModal() {
     return `<tr><th style="width:196px;text-align:left;">${esc(r.lbl)}</th>` +
       items.map(d => `<td class="${r.best && items.length > 1 && !allEq && r.get(d) === bv ? "win" : ""}">${r.fmt(d)}</td>`).join("") + `</tr>`;
   }).join("");
-  document.getElementById("compareBody").innerHTML = `<table class="cmp-table"><thead><tr><th>Параметр</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  document.getElementById("compareBody").innerHTML = `<div class="compare-table-wrap"><table class="cmp-table"><thead><tr><th>Параметр</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   document.getElementById("compareModal").classList.add("open");
   document.body.classList.add("modal-open");
 }
@@ -2960,6 +3380,13 @@ document.getElementById("btnExportCsv").addEventListener("click", () => {
 window.addEventListener("resize", () => renderChart());
 
 // Boot
+(function scrollActiveNav() {
+  const nav = document.getElementById("studioNavLinks");
+  const active = nav && nav.querySelector(".studio-link.active");
+  if (nav && active && nav.scrollWidth > nav.clientWidth + 1) {
+    nav.scrollLeft = Math.max(0, active.offsetLeft - nav.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2);
+  }
+})();
 buildStaticUI();
 renderWeightsGrid();
 applyFiltersAndRender();
@@ -2973,6 +3400,8 @@ HUB_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
 <title>Kaspi Tech Studio — Каталог и бенчмарк техники (16 категорий)</title>
 <script>
 (function(){
@@ -3173,6 +3602,7 @@ HUB_HTML_TEMPLATE = r"""<!DOCTYPE html>
   .nav-tool-btn:hover { border-color: var(--border-strong); color: var(--text); background: var(--raised); }
   .nav-tool-btn.mono { font-family: var(--font-mono); }
   .nav-tool-btn.icon-only { width: 28px; padding: 0; }
+  .font-lbl-short { display: none; }
 
   /* Flat Laboratory Hero */
   .hero {
@@ -3426,11 +3856,48 @@ HUB_HTML_TEMPLATE = r"""<!DOCTYPE html>
     .cat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .hero-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
+  @media (max-width: 768px) {
+    .studio-nav { height: 44px; padding: 0 10px; }
+    .studio-nav-inner { gap: 8px; }
+    .studio-links {
+      justify-content: flex-start;
+      -webkit-overflow-scrolling: touch;
+      scroll-snap-type: x proximity;
+      padding: 0 14px 0 8px;
+      -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 16px), transparent 100%);
+      mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 16px), transparent 100%);
+    }
+    .studio-link {
+      min-height: 36px;
+      padding: 0 8px;
+      scroll-snap-align: start;
+    }
+    .nav-tool-btn { height: 36px; min-height: 36px; padding: 0 8px; }
+    .nav-tool-btn.icon-only { width: 36px; }
+  }
   @media (max-width: 680px) {
-    .cat-grid { grid-template-columns: 1fr; }
-    .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .hero { padding: 20px 12px; }
-    main { padding: 0 12px; }
+    .cat-grid { grid-template-columns: 1fr; gap: 12px; }
+    .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 14px; }
+    .hs { padding: 10px; }
+    .hs .v { font-size: 18px; }
+    .hero { padding: 16px 12px; }
+    .hero h1 { font-size: 21px; }
+    .hero p { font-size: 13px; }
+    main { margin-top: 14px; padding: 0 12px; }
+    .global-banner { flex-direction: column; align-items: stretch; padding: 14px; gap: 12px; }
+    .gb-left { align-items: flex-start; }
+    .gb-left > div { min-width: 0; }
+    .global-banner .open-btn { justify-content: center; width: 100%; min-height: 36px; height: 36px; }
+    .cat-card { padding: 14px; }
+    .cc-foot { flex-wrap: wrap; gap: 8px; }
+    .cc-foot .open-btn { min-height: 36px; height: 36px; }
+  }
+  @media (max-width: 540px) {
+    .font-lbl-full { display: none; }
+    .font-lbl-short { display: inline; }
+  }
+  @media (max-width: 520px) {
+    .studio-brand > span:last-child { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0.01ms !important; }
@@ -3446,7 +3913,7 @@ HUB_HTML_TEMPLATE = r"""<!DOCTYPE html>
     </a>
     <div class="studio-links" id="studioNavLinks">__STUDIO_NAV_HTML__</div>
     <div class="nav-tools">
-      <button type="button" class="nav-tool-btn mono" id="btnFont" title="Переключить пару шрифтов">IBM Plex</button>
+      <button type="button" class="nav-tool-btn mono" id="btnFont" title="Переключить пару шрифтов"><span class="font-lbl-full">IBM Plex</span><span class="font-lbl-short">Plex</span></button>
       <button type="button" class="nav-tool-btn icon-only" id="btnTheme" title="Переключить тему" aria-label="Переключить тему"></button>
     </div>
   </div>
@@ -3472,7 +3939,7 @@ HUB_HTML_TEMPLATE = r"""<!DOCTYPE html>
     const bt = document.getElementById("btnTheme");
     const bf = document.getElementById("btnFont");
     if (bt) { bt.innerHTML = isDark ? SUN : MOON; bt.title = isDark ? "Светлая тема" : "Тёмная тема"; }
-    if (bf) bf.textContent = document.documentElement.dataset.font === "inter" ? "Inter" : "IBM Plex";
+    if (bf) bf.innerHTML = document.documentElement.dataset.font === "inter" ? "Inter" : '<span class="font-lbl-full">IBM Plex</span><span class="font-lbl-short">Plex</span>';
   }
   sync();
   const bt = document.getElementById("btnTheme");
