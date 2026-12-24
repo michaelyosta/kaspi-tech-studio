@@ -1,0 +1,26 @@
+# Python / environment
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.DS_Store
+*.tmp
+*.log
+
+# Local raw datasets, caches & generated HTML bundles
+# (Generated studio/ HTML is published ONLY to the orphan `deploy` branch via publish.py)
+data/
+studio/
+
+# Unrelated local directory
+linux_upgrade/
+
+# Root raw & generated monitor artifacts
+kaspi_catalog_raw.json
+kaspi_monitors_raw.jsonl
+kaspi_monitors_analysis.csv
+kaspi_monitors_analysis.xlsx
+kaspi_monitors_audit.json
+kaspi_monitors_pareto.csv
+kaspi_monitors_pareto.png
