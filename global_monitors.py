@@ -2442,8 +2442,8 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
     header { padding: 8px 12px; }
     .header-inner { gap: 8px; }
     .title-wrap { gap: 8px; width: 100%; }
-    .title-wrap > div { min-width: 0; flex: 1; }
-    .cat-icon { width: 30px; height: 30px; }
+    .title-wrap > div:not(.cat-icon) { min-width: 0; flex: 1; }
+    .cat-icon { width: 30px; height: 30px; flex: 0 0 30px; }
     .cat-icon .ico-lg { width: 16px; height: 16px; }
     .title-wrap h1 { font-size: 14px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .title-wrap span { font-size: 11px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2641,7 +2641,7 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
     .filters-secondary .pill-btn, .filters-secondary .btn-sm { justify-content: center; height: 36px; }
     #btnResetAll { grid-column: span 2; }
     .catalog-actions { width: 100%; }
-    .catalog-actions select.ctrl-sel { flex: 1 1 160px; min-width: 0; }
+    .catalog-actions select.ctrl-sel { flex: 1 1 100%; width: 100%; min-width: 0; }
     .catalog-actions .btn-sm { flex-shrink: 0; height: 36px; }
     .chart-wrap { height: 280px; }
     .tooltip { width: min(260px, calc(100% - 12px)); }

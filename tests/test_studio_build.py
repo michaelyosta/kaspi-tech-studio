@@ -1,3 +1,4 @@
+import asyncio
 import html as hlib
 import json
 from pathlib import Path
@@ -6,6 +7,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+
+try:
+    import aiohttp
+except ImportError:  # pragma: no cover
+    aiohttp = None
 
 STUDIO_DIR = Path("studio")
 EXPECTED_SLUGS = [
@@ -349,6 +355,227 @@ class TestStudioBuild(unittest.TestCase):
         self.assertGreaterEqual(mg["methWtSum"], 98)
         self.assertLessEqual(mg["methWtSum"], 102)
         self.assertTrue(mg["themeFlipped"])
+
+    @unittest.skipUnless(shutil.which("chromium") and aiohttp is not None, "headless chromium or aiohttp not available")
+    def test_mobile_responsive_cdp(self):
+        """True mobile viewport (390x844 light/dark, 768x1024, 1440x900) via CDP Emulation.setDeviceMetricsOverride."""
+        gm_bytes = (STUDIO_DIR / "global_monitors.html").stat().st_size
+        self.assertLess(gm_bytes, 3_500_000, "global_monitors.html payload bloat regressed (>3.5MB)")
+
+        async def run_cdp_audit() -> dict:
+            proc = subprocess.Popen(
+                [
+                    "chromium", "--headless", "--disable-gpu", "--no-sandbox",
+                    "--disable-dev-shm-usage", "--remote-debugging-port=0", "about:blank",
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            results = {}
+            try:
+                loop = asyncio.get_running_loop()
+                ws_pat = re.compile(rb"ws://127\.0\.0\.1:(\d+)/devtools/browser/\S+")
+                port = None
+                deadline = loop.time() + 15
+                err_buf = b""
+                while loop.time() < deadline:
+                    line = await loop.run_in_executor(None, proc.stderr.readline)
+                    if not line:
+                        break
+                    err_buf += line
+                    m = ws_pat.search(line)
+                    if m:
+                        port = m.group(1).decode("ascii")
+                        break
+                self.assertIsNotNone(port, f"Chromium DevTools port not found: {err_buf[:400]!r}")
+
+                async with aiohttp.ClientSession() as session:
+                    async with session.get(f"http://127.0.0.1:{port}/json/list") as resp:
+                        targets = await resp.json()
+                    page_ws = next(t["webSocketDebuggerUrl"] for t in targets if t.get("type") == "page")
+
+                    async with session.ws_connect(page_ws, max_msg_size=64 * 1024 * 1024) as ws:
+                        seq = 0
+
+                        async def send(method, params=None):
+                            nonlocal seq
+                            seq += 1
+                            mid = seq
+                            payload = {"id": mid, "method": method}
+                            if params:
+                                payload["params"] = params
+                            await ws.send_json(payload)
+                            while True:
+                                msg = await ws.receive_json(timeout=20)
+                                if msg.get("id") == mid:
+                                    if "error" in msg:
+                                        raise RuntimeError(f"CDP {method} error: {msg['error']}")
+                                    return msg.get("result", {})
+
+                        async def ev(expr):
+                            res = await send("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True})
+                            if "exceptionDetails" in res:
+                                raise RuntimeError(f"JS error: {res['exceptionDetails']}")
+                            return res.get("result", {}).get("value")
+
+                        async def set_vp(w, h, dpr=2, mobile=True):
+                            await send("Emulation.setDeviceMetricsOverride", {
+                                "width": w, "height": h, "deviceScaleFactor": dpr, "mobile": mobile,
+                            })
+
+                        async def nav(url):
+                            await send("Page.navigate", {"url": url})
+                            for _ in range(100):
+                                if await ev("document.readyState") == "complete":
+                                    break
+                                await asyncio.sleep(0.05)
+                            await asyncio.sleep(0.25)
+
+                        async def set_theme(theme):
+                            await ev(f"""(() => {{
+                                const b = document.getElementById('btnTheme');
+                                if (document.documentElement.dataset.theme !== {theme!r} && b) b.click();
+                            }})()""")
+                            await asyncio.sleep(0.1)
+
+                        await send("Page.enable")
+                        await send("Runtime.enable")
+
+                        for page_name in ("index.html", "gpus.html", "meat_grinders.html", "global_monitors.html"):
+                            url = (STUDIO_DIR / page_name).resolve().as_uri()
+                            page_res = {}
+                            for vp_key, (w, h, dpr, mob) in (
+                                ("390x844", (390, 844, 2, True)),
+                                ("768x1024", (768, 1024, 1, True)),
+                                ("1440x900", (1440, 900, 1, False)),
+                            ):
+                                await set_vp(w, h, dpr=dpr, mobile=mob)
+                                await nav(url)
+                                await set_theme("light")
+                                m = await ev("""(() => {
+                                    const iw = window.innerWidth;
+                                    const sw = document.documentElement.scrollWidth;
+                                    const tbl = document.getElementById('tblBody') ? document.getElementById('tblBody').closest('table') : document.querySelector('table');
+                                    const thead = tbl ? tbl.querySelector('thead') : null;
+                                    const firstRow = document.getElementById('tblBody') ? document.querySelector('#tblBody tr') : document.querySelector('tbody tr');
+                                    const rr = firstRow ? firstRow.getBoundingClientRect() : null;
+                                    const links = document.querySelector('.studio-links');
+                                    return {
+                                        iw, sw,
+                                        theadDisplay: thead ? getComputedStyle(thead).display : null,
+                                        firstRowRight: rr ? Math.round(rr.right) : null,
+                                        firstRowW: rr ? Math.round(rr.width) : null,
+                                        navOverflow: links ? links.scrollWidth > links.clientWidth + 1 : null,
+                                        linkCount: document.querySelectorAll('.studio-link').length,
+                                    };
+                                })()""")
+                                page_res[vp_key] = m
+
+                                if vp_key == "390x844":
+                                    await set_theme("dark")
+                                    page_res["390x844_dark"] = await ev("({iw: window.innerWidth, sw: document.documentElement.scrollWidth, theme: document.documentElement.dataset.theme})")
+                                    await set_theme("light")
+
+                                    if page_name == "index.html":
+                                        page_res["hub_stats"] = await ev("""(() => {
+                                            const cards = [...document.querySelectorAll('.hero-stats .hs')];
+                                            const lastW = cards.length ? Math.round(cards[cards.length - 1].getBoundingClientRect().width) : 0;
+                                            return { count: cards.length, lastW };
+                                        })()""")
+                                    else:
+                                        page_res["filter_toggle"] = await ev("""(() => {
+                                            const btn = document.getElementById('btnToggleFilters');
+                                            const sec = document.getElementById('extraFilterRow') || document.getElementById('filtersSecondary');
+                                            const before = getComputedStyle(sec).display;
+                                            btn.click();
+                                            const opened = getComputedStyle(sec).display;
+                                            const swOpen = document.documentElement.scrollWidth;
+                                            btn.click();
+                                            const closed = getComputedStyle(sec).display;
+                                            return { before, opened, closed, swOpen };
+                                        })()""")
+                                        page_res["meth"] = await ev("""(() => {
+                                            document.getElementById('btnMethodology').click();
+                                            const modal = document.querySelector('#methodologyModal .modal');
+                                            const r = modal.getBoundingClientRect();
+                                            const open = document.getElementById('methodologyModal').classList.contains('open');
+                                            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                                            return { open, left: Math.round(r.left), right: Math.round(r.right), w: Math.round(r.width) };
+                                        })()""")
+                                        if page_name == "global_monitors.html":
+                                            tabs = {}
+                                            for tab in ("scatter", "heatmap", "ladder", "scale"):
+                                                await ev(f"document.querySelector('#vizTabs [data-viz=\"{tab}\"]').click()")
+                                                await asyncio.sleep(0.1)
+                                                tabs[tab] = await ev("({iw: window.innerWidth, sw: document.documentElement.scrollWidth})")
+                                            page_res["viz_tabs"] = tabs
+                                            await ev("document.querySelector('#vizTabs [data-viz=\"scatter\"]').click()")
+                                            page_res["hdr_icon_w"] = await ev("Math.round(document.getElementById('hdrIcon').getBoundingClientRect().width)")
+                                        page_res["drawer"] = await ev("""(() => {
+                                            const row = document.querySelector('#tblBody tr') || document.querySelector('tbody tr');
+                                            row.click();
+                                            const dr = document.querySelector('.drawer');
+                                            const r = dr.getBoundingClientRect();
+                                            const bdBad = [...document.querySelectorAll('.bd-row')].some(el => {
+                                                const lbl = el.children[0].getBoundingClientRect();
+                                                const trk = el.querySelector('.bd-track');
+                                                return trk ? lbl.bottom > trk.getBoundingClientRect().top + 1 : false;
+                                            });
+                                            return { open: dr.classList.contains('open'), w: Math.round(r.width), bdBad };
+                                        })()""")
+                            results[page_name] = page_res
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            return results
+
+        res = asyncio.run(run_cdp_audit())
+        for page_name, pr in res.items():
+            for vp in ("390x844", "768x1024", "1440x900"):
+                m = pr[vp]
+                self.assertLessEqual(m["sw"], m["iw"] + 1, f"{page_name} overflows at {vp}: {m}")
+            dk = pr["390x844_dark"]
+            self.assertEqual(dk["theme"], "dark", f"{page_name} dark theme toggle failed")
+            self.assertLessEqual(dk["sw"], dk["iw"] + 1, f"{page_name} overflows in dark 390x844: {dk}")
+
+            if page_name == "index.html":
+                if pr["hub_stats"]["count"] % 2 == 1:
+                    self.assertGreaterEqual(pr["hub_stats"]["lastW"], 340, f"Orphan hub stat card: {pr['hub_stats']}")
+            else:
+                # Mobile cards fit <= 390px and thead hidden; desktop thead visible
+                self.assertEqual(pr["390x844"]["theadDisplay"], "none", f"{page_name} thead visible on 390px")
+                self.assertLessEqual(pr["390x844"]["firstRowRight"], 390, f"{page_name} mobile card overflows 390px")
+                self.assertEqual(pr["1440x900"]["theadDisplay"], "table-header-group", f"{page_name} thead hidden on desktop")
+                # Filter toggle opens/closes secondary filters
+                ft = pr["filter_toggle"]
+                self.assertEqual(ft["before"], "none", f"{page_name} secondary filters not collapsed by default on mobile")
+                self.assertNotEqual(ft["opened"], "none", f"{page_name} filter toggle did not open secondary filters")
+                self.assertEqual(ft["closed"], "none", f"{page_name} filter toggle did not close secondary filters")
+                self.assertLessEqual(ft["swOpen"], 391, f"{page_name} overflows when filters open")
+                # Inspector drawer opens full-width at 390px
+                dr = pr["drawer"]
+                self.assertTrue(dr["open"], f"{page_name} drawer failed to open from table card click")
+                self.assertGreaterEqual(dr["w"], 380, f"{page_name} drawer not full-width on 390px: {dr}")
+                self.assertFalse(dr["bdBad"], f"{page_name} drawer breakdown label overlaps bar")
+                # Methodology modal fits 390px viewport
+                mm = pr["meth"]
+                self.assertTrue(mm["open"], f"{page_name} methodologyModal did not open")
+                self.assertGreaterEqual(mm["left"], 0)
+                self.assertLessEqual(mm["right"], 390)
+                self.assertLessEqual(mm["w"], 390)
+
+        # global_monitors.html: all 4 viz tabs zero overflow + header icon not stretched
+        gm_res = res["global_monitors.html"]
+        self.assertLessEqual(gm_res["hdr_icon_w"], 40, f"global_monitors #hdrIcon stretched: {gm_res['hdr_icon_w']}px")
+        for tab, tm in gm_res["viz_tabs"].items():
+            self.assertLessEqual(tm["sw"], tm["iw"] + 1, f"global_monitors viz tab {tab} overflows 390px: {tm}")
+
+        # meat_grinders.html desktop 1440x900: all 19 nav links fit with navOverflow: false
+        mg_desk = res["meat_grinders.html"]["1440x900"]
+        self.assertFalse(mg_desk["navOverflow"], "meat_grinders.html desktop nav overflowed")
+        self.assertEqual(mg_desk["linkCount"], 19)
 
 
 if __name__ == "__main__":

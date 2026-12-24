@@ -1612,16 +1612,15 @@ CATEGORY_HTML_TEMPLATE = r"""<!DOCTYPE html>
     .card-subtitle { font-size: 11.5px; line-height: 1.3; }
     .card-tools {
       width: 100%;
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-      -webkit-overflow-scrolling: touch;
+      flex-wrap: wrap;
+      overflow-x: visible;
       gap: 6px;
       padding-bottom: 1px;
     }
-    .card-tools::-webkit-scrollbar { display: none; }
     .card-tools > * { flex-shrink: 0; }
-    .card-tools .pill-btn, .card-tools .btn-sm { height: 36px; min-height: 36px; padding: 0 10px; }
+    .card-tools .fg { width: 100%; min-width: 0; }
+    .card-tools .fg select { flex: 1; min-width: 0; max-width: none; }
+    .card-tools .pill-btn, .card-tools .btn-sm { height: 34px; min-height: 34px; padding: 0 9px; font-size: 11.5px; }
     .filter-box { padding: 8px; gap: 6px; margin-bottom: 6px; }
     #budgetRow { flex-direction: column; align-items: stretch; gap: 6px; }
     .budget-chips-strip {
@@ -1680,7 +1679,13 @@ CATEGORY_HTML_TEMPLATE = r"""<!DOCTYPE html>
     .drawer-body { padding: 14px 14px 28px; }
     .close-x { width: 40px; height: 40px; }
     .spec-grid { grid-template-columns: 1fr; }
-    .bd-row { grid-template-columns: 108px 1fr 28px 72px; gap: 6px; font-size: 11.5px; }
+    .bd-row {
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 4px 8px;
+      font-size: 12px;
+    }
+    .bd-row > :first-child { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+    .bd-row .bd-track { grid-column: 1; }
     .cta-row .btn-primary, .cta-row .pill-btn { min-height: 36px; height: 36px; }
     .modal-wrap { padding: 8px; }
     .modal {
@@ -3878,6 +3883,7 @@ HUB_HTML_TEMPLATE = r"""<!DOCTYPE html>
   @media (max-width: 680px) {
     .cat-grid { grid-template-columns: 1fr; gap: 12px; }
     .hero-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 14px; }
+    .hero-stats .hs:last-child:nth-child(odd) { grid-column: 1 / -1; }
     .hs { padding: 10px; }
     .hs .v { font-size: 18px; }
     .hero { padding: 16px 12px; }
