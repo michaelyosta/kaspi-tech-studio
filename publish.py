@@ -405,7 +405,12 @@ def main(argv: list[str] | None = None) -> int:
         if not args.dry_run:
             print(f"[5/5] Force-pushing {args.branch} to {args.remote} ...")
             subprocess.run(
-                ["git", "push", "--force", args.remote, f"{args.branch}:{args.branch}"],
+                [
+                    "git",
+                    "-c", "http.postBuffer=52428800",
+                    "-c", "http.version=HTTP/1.1",
+                    "push", "--force", args.remote, f"{args.branch}:{args.branch}",
+                ],
                 cwd=repo_root,
                 check=True,
             )
