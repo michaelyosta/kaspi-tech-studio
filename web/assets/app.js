@@ -1,4 +1,4 @@
-import { uiSvg } from "./icons.js";
+import { uiSvg, paretoLogoSvg } from "./icons.js";
 import {
   esc,
   stripEmoji,
@@ -97,8 +97,8 @@ function buildNav() {
     <div class="studio-nav-inner">
       <div class="nav-left">
         <a class="studio-brand" href="/">
-          <span class="studio-brand-dot">K</span>
-          <span class="brand-text">Studio</span>
+          ${paretoLogoSvg(28)}
+          <span class="brand-text">Pareto</span>
         </a>
         <div class="nav-groups">
           <a class="studio-link nav-pin" href="/" data-nav-root="hub">
@@ -377,7 +377,7 @@ function renderError(message, onRetry) {
 }
 
 function renderNotFound(path) {
-  document.title = "Категория не найдена — Kaspi Tech Studio";
+  document.title = "Категория не найдена — Pareto";
   appRoot.innerHTML = `
     <div class="shell-state">
       <div class="shell-state-card">
@@ -444,7 +444,7 @@ async function renderRoute(rawPath) {
     teardownCurrentView();
     if (seq !== navSeq) return;
     const count = manifest?.category_count ?? categoryBySlug.size;
-    document.title = `Kaspi Tech Studio — Бенчмарк техники Kaspi + DNS (${count} категорий)`;
+    document.title = `Pareto — Точка, где заканчивается переплата (${count} категорий)`;
     appRoot.innerHTML = "";
     resetScrollTop();
     activeCleanup = mountHub(appRoot, { manifest, navigate });
@@ -476,7 +476,7 @@ async function renderRoute(rawPath) {
       if (seq !== navSeq) return;
       teardownCurrentView();
       const pageTitle = stripEmoji(payload?.cfg?.title || title);
-      document.title = `${pageTitle} — Kaspi Tech Studio`;
+      document.title = `${pageTitle} — Pareto`;
       appRoot.innerHTML = "";
       resetScrollTop();
       const meth = methodologyMap[route.slug] || payload?.cfg?.methodology || {};

@@ -124,6 +124,50 @@ export function mountHub(root, { manifest, navigate } = {}) {
   const kaspiClean = Number(storeTotals["Kaspi.kz"] || 0);
   const dnsClean = Number(storeTotals["DNS-Shop.kz"] || 0);
   const discountedTotal = Number(totals.discounted ?? categories.reduce((s, c) => s + Number(c.discounted_count || 0), 0));
+  const topDeals = Array.isArray(manifest?.top_deals) ? manifest.top_deals : [];
+  const catLabelBySlug = new Map(categories.map((c) => [c.slug, stripEmoji(c.label || c.title || c.slug)]));
+
+  const dealsSectionHtml = topDeals.length ? `
+    <section class="hub-deals-section" id="hubDealsSection" aria-label="Находки дня: перекосы Kaspi и DNS">
+      <div class="hub-section-head">
+        <h2>${uiSvg("radar", 16)} Находки дня: одна модель, разная цена</h2>
+        <span class="hub-section-cnt">Kaspi vs DNS · до −${esc(fmtInt(Math.max(...topDeals.map((d) => Number(d.save_pct) || 0))))}%</span>
+      </div>
+      <div class="deal-radar-grid">
+        ${topDeals.slice(0, 8).map((dl) => {
+          const maxP = Math.max(Number(dl.dear_p) || 1, Number(dl.cheap_p) || 1);
+          const cheapW = Math.max(14, Math.round((Number(dl.cheap_p) / maxP) * 100));
+          const cm = getStoreMeta(dl.cheap_store);
+          const dm = getStoreMeta(dl.dear_store);
+          const catName = catLabelBySlug.get(dl.slug) || dl.slug;
+          const href = `/${esc(dl.slug)}?item=${encodeURIComponent(dl.cheap_id || "")}`;
+          return `
+            <a class="deal-radar-card" href="${href}" data-nav="${href}">
+              <div class="dr-top">
+                <span class="dr-cat">${esc(catName)}</span>
+                <span class="dr-pct mono">−${esc(fmtInt(dl.save_pct))}%</span>
+              </div>
+              <div class="dr-title" title="${esc(dl.title)}">${esc(dl.title)}</div>
+              <div class="dr-bars">
+                <div class="dr-bar-row">
+                  <span class="dr-st">${esc(cm.short)}</span>
+                  <div class="dr-track"><div class="dr-fill ${cm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:${cheapW}%"></div></div>
+                  <span class="dr-p mono">${esc(fmtKzt(dl.cheap_p))}</span>
+                </div>
+                <div class="dr-bar-row">
+                  <span class="dr-st">${esc(dm.short)}</span>
+                  <div class="dr-track"><div class="dr-fill ${dm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:100%"></div></div>
+                  <span class="dr-p mono is-dear">${esc(fmtKzt(dl.dear_p))}</span>
+                </div>
+              </div>
+              <div class="dr-foot mono">
+                <span class="dr-save">Экономия ${esc(fmtKzt(dl.save_kzt))}</span>
+                <span class="dr-idx">Индекс ${Number(dl.idx || 0).toFixed(1)}</span>
+              </div>
+            </a>`;
+        }).join("")}
+      </div>
+    </section>` : "";
 
   let activeGroup = "ALL";
   let searchQuery = "";
@@ -150,13 +194,14 @@ export function mountHub(root, { manifest, navigate } = {}) {
     <div class="view-hub">
       <section class="hero">
         <div class="hero-inner">
-          <div class="hero-badge"><span class="sdot" style="background:var(--kaspi);"></span>Kaspi.kz<span style="opacity:0.45;">+</span><span class="sdot" style="background:var(--dns);"></span>DNS-Shop.kz</div>
-          <h1>Бенчмарк техники Казахстана</h1>
-          <p>Комплектующие ПК, ноутбуки и гаджеты, периферия и техника для дома: очищенные характеристики, индекс качества 0–100 без цены, раздельные границы Парето по магазинам, лестница апгрейдов под бюджет и аудит аномалий по ${esc(fmtInt(catCount))} категориям.</p>
+          <div class="hero-badge"><span class="sdot" style="background:var(--kaspi);"></span>Kaspi.kz<span style="opacity:0.45;">+</span><span class="sdot" style="background:var(--dns);"></span>DNS-Shop.kz<span style="opacity:0.45;">·</span>pareto.showalove.ru</div>
+          <h1>Точка, где заканчивается переплата</h1>
+          <p>Сравниваем реальные характеристики, а не витринные скидки. ${esc(fmtInt(catCount))} категорий, две независимые линии Парето по магазинам, перекосы цен между Kaspi и DNS и честный аудит каждой карточки.</p>
           <div class="hero-stats" id="heroStats">${heroStats}</div>
         </div>
       </section>
       <main>
+        ${dealsSectionHtml}
         <section class="hub-controls" aria-label="Фильтр категорий">
           <div class="hub-groups" id="hubGroups" role="tablist" aria-label="Группы категорий">${groupPills}</div>
           <div class="hub-search-wrap">

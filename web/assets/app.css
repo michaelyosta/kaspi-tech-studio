@@ -1217,8 +1217,23 @@ svg { flex-shrink: 0; }
 
 /* Desktop view visibility */
 .view-cat[data-desktop-view="chart"] .decision-card,
-.view-cat[data-desktop-view="chart"] .ladder-card { display: none; }
-.view-cat[data-desktop-view="ladder"] .chart-card { display: none; }
+.view-cat[data-desktop-view="chart"] .ladder-card,
+.view-cat[data-desktop-view="chart"] .small-mult-card,
+.view-cat[data-desktop-view="chart"] .bump-card { display: none; }
+.view-cat[data-desktop-view="ladder"] .chart-card,
+.view-cat[data-desktop-view="ladder"] .deal-radar-section,
+.view-cat[data-desktop-view="ladder"] .small-mult-card,
+.view-cat[data-desktop-view="ladder"] .bump-card { display: none; }
+.view-cat[data-desktop-view="specs"] .chart-card,
+.view-cat[data-desktop-view="specs"] .deal-radar-section,
+.view-cat[data-desktop-view="specs"] .decision-card,
+.view-cat[data-desktop-view="specs"] .ladder-card,
+.view-cat[data-desktop-view="specs"] .bump-card { display: none; }
+.view-cat[data-desktop-view="scenarios"] .chart-card,
+.view-cat[data-desktop-view="scenarios"] .deal-radar-section,
+.view-cat[data-desktop-view="scenarios"] .decision-card,
+.view-cat[data-desktop-view="scenarios"] .ladder-card,
+.view-cat[data-desktop-view="scenarios"] .small-mult-card { display: none; }
 
 .view-cat header {
   background: var(--header-bg);
@@ -2119,17 +2134,43 @@ svg { flex-shrink: 0; }
   /* Mobile tab visibility (overrides desktop view rules!) */
   .view-cat[data-mobile-view="ladder"] .decision-card,
   .view-cat[data-mobile-view="ladder"] .ladder-card { display: flex; flex-direction: column; }
+  .view-cat[data-mobile-view="ladder"] .deal-radar-section,
+  .view-cat[data-mobile-view="ladder"] .small-mult-card,
+  .view-cat[data-mobile-view="ladder"] .bump-card,
   .view-cat[data-mobile-view="ladder"] .chart-card,
   .view-cat[data-mobile-view="ladder"] .catalog-card { display: none; }
+
+  .view-cat[data-mobile-view="deals"] .deal-radar-section { display: block; }
+  .view-cat[data-mobile-view="deals"] .deal-radar-section[hidden] { display: none; }
+  .view-cat[data-mobile-view="deals"] .decision-card,
+  .view-cat[data-mobile-view="deals"] .ladder-card,
+  .view-cat[data-mobile-view="deals"] .small-mult-card,
+  .view-cat[data-mobile-view="deals"] .bump-card,
+  .view-cat[data-mobile-view="deals"] .chart-card,
+  .view-cat[data-mobile-view="deals"] .catalog-card { display: none; }
+
+  .view-cat[data-mobile-view="specs"] .small-mult-card,
+  .view-cat[data-mobile-view="specs"] .bump-card { display: block; }
+  .view-cat[data-mobile-view="specs"] .decision-card,
+  .view-cat[data-mobile-view="specs"] .ladder-card,
+  .view-cat[data-mobile-view="specs"] .deal-radar-section,
+  .view-cat[data-mobile-view="specs"] .chart-card,
+  .view-cat[data-mobile-view="specs"] .catalog-card { display: none; }
 
   .view-cat[data-mobile-view="catalog"] .catalog-card { display: block; }
   .view-cat[data-mobile-view="catalog"] .decision-card,
   .view-cat[data-mobile-view="catalog"] .ladder-card,
+  .view-cat[data-mobile-view="catalog"] .deal-radar-section,
+  .view-cat[data-mobile-view="catalog"] .small-mult-card,
+  .view-cat[data-mobile-view="catalog"] .bump-card,
   .view-cat[data-mobile-view="catalog"] .chart-card { display: none; }
 
   .view-cat[data-mobile-view="chart"] .chart-card { display: block; }
   .view-cat[data-mobile-view="chart"] .decision-card,
   .view-cat[data-mobile-view="chart"] .ladder-card,
+  .view-cat[data-mobile-view="chart"] .deal-radar-section,
+  .view-cat[data-mobile-view="chart"] .small-mult-card,
+  .view-cat[data-mobile-view="chart"] .bump-card,
   .view-cat[data-mobile-view="chart"] .catalog-card { display: none; }
 
   .view-cat .chart-price-slice {
@@ -2236,4 +2277,411 @@ svg { flex-shrink: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; }
+}
+
+/* ==========================================================================
+   Pareto v3 — Logo #3, Deal Radar (C), Small Multiples & Bump Chart (B),
+   Plain-Language Verdicts, Standout Inspector Bars & Radar Compare (E)
+   ========================================================================== */
+.pareto-logo-svg {
+  display: block;
+  flex-shrink: 0;
+  transition: transform 180ms var(--ease);
+}
+.studio-brand:hover .pareto-logo-svg { transform: translateY(-1px); }
+.studio-brand .brand-text {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+/* Caret-anchored report popover under quiet OS-style flag icon */
+.report-popover { position: relative; }
+.report-popover::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  right: 69px;
+  width: 10px;
+  height: 10px;
+  background: var(--card-soft);
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  transform: rotate(45deg);
+}
+
+/* Concept C: Dual horizontal bar Deal Radar cards (Hub + Category) */
+.hub-deals-section { margin-bottom: 24px; }
+.hub-deals-section .hub-section-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.deal-radar-section {
+  margin-bottom: 14px;
+}
+.deal-radar-section[hidden] { display: none; }
+.deal-radar-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.hub-deals-section .deal-radar-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 1180px) {
+  .hub-deals-section .deal-radar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .deal-radar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.deal-radar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  text-decoration: none;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
+}
+.deal-radar-card:hover {
+  border-color: var(--border-strong);
+  background: var(--card-soft);
+}
+.dr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dr-cat {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.dr-pct {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green-ink);
+  border: 1px solid var(--green-border);
+}
+.dr-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dr-bars { display: flex; flex-direction: column; gap: 5px; }
+.dr-bar-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.dr-st {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.dr-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bar-track);
+  overflow: hidden;
+}
+.dr-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+.dr-fill.is-dns { background: var(--dns); }
+.dr-fill.is-kaspi { background: var(--kaspi); }
+.dr-fill.is-muted { background: var(--muted); opacity: 0.48; }
+.dr-p { font-size: 11.5px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.dr-p.is-dear { font-weight: 400; color: var(--muted); text-decoration: line-through; }
+.dr-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+}
+.dr-save { color: var(--green-ink); font-weight: 500; }
+
+/* Concept A: Calibrated tick-ruler under budget slider */
+.budget-ruler {
+  height: 6px;
+  margin-top: 1px;
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border-strong);
+  border-right: 1px solid var(--border-strong);
+  position: relative;
+}
+.budget-ruler::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 1px;
+  height: 5px;
+  background: var(--border-strong);
+}
+
+/* Plain-language verdict pills & +/- trait chips */
+.verdict-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green-ink);
+  border: 1px solid var(--green-border);
+  white-space: nowrap;
+}
+.verdict-pill.is-mid {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: var(--accent-border);
+}
+.verdict-pill.is-low {
+  background: var(--card-soft);
+  color: var(--muted);
+  border-color: var(--border-strong);
+}
+.verdict-deal { font-size: 11.5px; font-weight: 500; color: var(--green-ink); }
+.verdict-muted { font-size: 11.5px; color: var(--muted); }
+.trait-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--card-soft);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.trait-chip.pro {
+  background: var(--green-soft);
+  border-color: var(--green-border);
+  color: var(--green-ink);
+}
+.trait-chip.con {
+  background: var(--card-soft);
+  border-color: var(--border-strong);
+  color: var(--text-2);
+}
+
+/* Chart toolbar icon buttons & friendly Pareto explainer */
+.chart-ico-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+}
+.pareto-help-box {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sweet-zone);
+  border: 1px solid var(--sweet-zone-border);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.pareto-help-box[hidden] { display: none; }
+
+/* Inspector plain-language verdict, dual-store pills & >=92 standout bar (Concept E) */
+.ins-verdict {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card-soft);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ins-verdict-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ins-verdict-med { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.ins-store-compare {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ins-sc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--card-soft);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+.ins-sc-pill.is-best {
+  color: var(--text);
+  border-color: var(--border-strong);
+  font-weight: 600;
+}
+.bd-fill-standout { background: var(--bar-standout) !important; }
+
+/* Concept B: 2x2 Small Multiples real-unit bar charts */
+.sm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.sm-panel {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card-soft);
+  min-width: 0;
+}
+.sm-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.sm-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.sm-hint { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.sm-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(36px, 1fr));
+  gap: 6px;
+  align-items: end;
+  height: 142px;
+}
+.sm-col {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  cursor: pointer;
+  min-width: 0;
+}
+.sm-val { font-size: 10px; color: var(--text-2); font-weight: 500; white-space: nowrap; }
+.sm-col.is-focal .sm-val { color: var(--text); font-weight: 600; }
+.sm-bar-track {
+  width: 100%;
+  max-width: 34px;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+}
+.sm-bar {
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: var(--bar-track);
+  transition: opacity 140ms var(--ease);
+}
+.sm-col:hover .sm-bar { opacity: 0.85; }
+.sm-bar.is-focal {
+  background: var(--green);
+  border-top: 3px solid var(--bar-cap);
+}
+.sm-lbl {
+  font-size: 9.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.sm-col.is-focal .sm-lbl { color: var(--text); font-weight: 600; }
+.sm-empty { font-size: 12.5px; color: var(--muted); padding: 12px 0; }
+
+/* Concept B: 5-scenario inline SVG Bump Chart */
+.bump-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.bump-svg {
+  width: 100%;
+  min-width: 660px;
+  height: auto;
+  display: block;
+}
+.bump-series {
+  cursor: pointer;
+  transition: opacity 150ms var(--ease);
+}
+.bump-series.dim { opacity: 0.16; }
+
+/* 8-axis Radar SVG inside Compare modal */
+.radar-card {
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.radar-svg { width: 100%; max-width: 520px; height: auto; display: block; }
+.radar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 14px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.radar-leg-item { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Mobile v3 tuning for 5-tab rail & Deal Radar & Small Multiples */
+@media (max-width: 680px) {
+  .view-cat { padding-bottom: 92px; }
+  .view-cat .mobile-view-tabs {
+    display: flex;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 2px;
+  }
+  .view-cat .mobile-view-tabs::-webkit-scrollbar { display: none; }
+  .view-cat .mobile-view-tabs .vt-btn {
+    flex: 0 0 auto;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+  .deal-radar-grid { grid-template-columns: 1fr; }
+  .sm-grid { grid-template-columns: 1fr; }
+  .small-mult-card, .bump-card { margin-bottom: 12px; }
+  .view-cat .ladder-card { padding-bottom: 20px; }
+  .chart-ico-btn { width: 38px; height: 38px; }
 }

@@ -14,6 +14,9 @@ import {
   getStoreMeta,
   discountPct,
   computeStoreParetos,
+  computePeerVerdict,
+  renderRadarSvg,
+  computeMultiScenarioRanks,
 } from "./utils.js";
 import { uiSvg } from "./icons.js";
 
@@ -70,6 +73,10 @@ function themeVars() {
     card: g("--card") || "#ffffff",
     text: g("--text") || "#171717",
     muted: g("--muted") || "#666666",
+    sweetZone: g("--sweet-zone") || "rgba(22,163,74,0.08)",
+    sweetZoneBorder: g("--sweet-zone-border") || "rgba(22,163,74,0.22)",
+    sweetZoneInk: g("--sweet-zone-ink") || "#15803d",
+    targetRing: g("--target-ring") || "#1d4ed8",
     fontMono: g("--font-mono") || "ui-monospace, monospace",
     fontSans: g("--font-sans") || "sans-serif",
   };
@@ -222,17 +229,31 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
 
     <div class="view-switcher-row">
       <div class="mobile-view-tabs" id="mobileViewTabs" role="tablist" aria-label="Режим просмотра">
-        <button type="button" class="vt-btn active" data-mobile-view="ladder" role="tab" aria-selected="true">${uiSvg("ladder", 15)} <span>Ступени Парето</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="catalog" role="tab" aria-selected="false">${uiSvg("list", 15)} <span>Каталог</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="chart" role="tab" aria-selected="false">${uiSvg("chart", 15)} <span>График</span></button>
+        <button type="button" class="vt-btn active" data-mobile-view="ladder" role="tab" aria-selected="true">${uiSvg("ladder", 14)} <span>Выбор</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="deals" role="tab" aria-selected="false">${uiSvg("radar", 14)} <span>Находки</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="chart" role="tab" aria-selected="false">${uiSvg("chart", 14)} <span>Парето</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="specs" role="tab" aria-selected="false">${uiSvg("layers", 14)} <span>Параметры</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="catalog" role="tab" aria-selected="false">${uiSvg("list", 14)} <span>Каталог</span></button>
       </div>
       <div class="desktop-view-tabs" id="desktopViewTabs" role="tablist" aria-label="Вид анализа">
-        <button type="button" class="vt-btn active" data-desktop-view="chart" role="tab" aria-selected="true">${uiSvg("chart", 14)} <span>Карта 2D</span></button>
-        <button type="button" class="vt-btn" data-desktop-view="ladder" role="tab" aria-selected="false">${uiSvg("ladder", 14)} <span>Лестница Парето</span></button>
+        <button type="button" class="vt-btn active" data-desktop-view="chart" role="tab" aria-selected="true">${uiSvg("chart", 14)} <span>Карта Парето</span></button>
+        <button type="button" class="vt-btn" data-desktop-view="specs" role="tab" aria-selected="false">${uiSvg("layers", 14)} <span>По параметрам</span></button>
+        <button type="button" class="vt-btn" data-desktop-view="scenarios" role="tab" aria-selected="false">${uiSvg("sliders", 14)} <span>По сценариям</span></button>
+        <button type="button" class="vt-btn" data-desktop-view="ladder" role="tab" aria-selected="false">${uiSvg("ladder", 14)} <span>Лестница</span></button>
       </div>
     </div>
 
     <div class="picks-grid" id="picksGrid"></div>
+
+    <section class="card deal-radar-section" id="dealRadarSection" hidden>
+      <div class="card-header">
+        <div>
+          <div class="card-title" id="dealRadarTitle">Находки: выгоднее рынка</div>
+          <div class="card-subtitle" id="dealRadarSub">Одна модель — разная цена в магазинах</div>
+        </div>
+      </div>
+      <div class="deal-radar-grid" id="dealRadarGrid"></div>
+    </section>
 
     <section class="card decision-card" id="decisionSection">
       <div class="budget-slider-box">
@@ -245,6 +266,7 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
         </div>
         <div class="budget-range-wrap">
           <input type="range" id="budgetSlider" min="0" max="1000" step="1" value="1000" aria-label="Ограничение бюджета (логарифмическая шкала)" />
+          <div class="budget-ruler" aria-hidden="true"></div>
           <div class="budget-ticks mono" id="budgetTicks"></div>
         </div>
       </div>
@@ -262,11 +284,31 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
       <div class="pareto-ladder" id="paretoLadder"></div>
     </section>
 
+    <section class="card small-mult-card" id="smallMultiplesSection">
+      <div class="card-header">
+        <div>
+          <div class="card-title">По параметрам: реальные характеристики</div>
+          <div class="card-subtitle">Топ-8 моделей текущей выборки в физических единицах — белая шапка выделяет Sweet Spot / выбранную</div>
+        </div>
+      </div>
+      <div class="sm-grid" id="smallMultiplesGrid"></div>
+    </section>
+
+    <section class="card bump-card" id="bumpChartSection">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Рейтинг по сценариям</div>
+          <div class="card-subtitle">Как меняются места топ-8 моделей при переключении приоритетов — наведите для подсветки</div>
+        </div>
+      </div>
+      <div class="bump-wrap" id="bumpChartWrap"></div>
+    </section>
+
     <section class="card chart-card" id="chartSection">
       <div class="card-header">
         <div>
-          <div class="card-title">Карта выбора: качество и цена</div>
-          <div class="card-subtitle">Клик по точке открывает разбор критериев, характеристики, альтернативы и сравнение</div>
+          <div class="card-title">Карта Парето: качество и цена</div>
+          <div class="card-subtitle">Выше — лучше, левее — дешевле. Клик по точке открывает разбор и альтернативы</div>
         </div>
         <div class="card-tools">
           <div class="fg">
@@ -275,9 +317,16 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
           </div>
           <button type="button" class="pill-btn accent-active" id="btnStoreLines" style="display:none;">Кривые магазинов</button>
           <button type="button" class="pill-btn accent-active" id="btnLogScale">Лог. цена</button>
-          <button type="button" class="pill-btn accent-active" id="btnShowLabels">Подписи Парето</button>
+          <button type="button" class="pill-btn accent-active" id="btnShowLabels">Подписи</button>
           <button type="button" class="pill-btn" id="btnOnlyPareto" title="Показывать на графике только точки границы Парето (каталог не фильтруется)">Только Парето</button>
+          <button type="button" class="btn-sm chart-ico-btn" id="btnParetoHelp" title="Что такое линия Парето?" aria-label="Что такое линия Парето?" aria-expanded="false">${uiSvg("help", 14)}</button>
+          <button type="button" class="btn-sm chart-ico-btn" id="btnChartPng" title="Скачать PNG графика" aria-label="Скачать PNG графика">${uiSvg("image", 14)}</button>
+          <button type="button" class="btn-sm chart-ico-btn" id="btnChartShare" title="Скопировать ссылку с фильтрами" aria-label="Скопировать ссылку">${uiSvg("link", 14)}</button>
         </div>
+      </div>
+
+      <div class="pareto-help-box" id="paretoHelpBox" hidden>
+        <strong>Что такое линия Парето?</strong> Это подборка моделей, для которых нет варианта одновременно <em>и лучше, и дешевле</em>. Зелёная зона слева сверху — самые выгодные покупки; каждая точка правее дороже, но реально превосходит все более дешёвые аналоги.
       </div>
 
       <div class="filter-box" id="filterBox">
@@ -410,6 +459,12 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
 export function mountCategory(root, { slug, payload, methodology }) {
   const CFG = (payload && payload.cfg) || { slug };
   const RAW_DATA = Array.isArray(payload && payload.records) ? payload.records : [];
+  const RAW_DEALS = Array.isArray(payload && payload.deals) ? payload.deals : [];
+  const DEAL_BY_ITEM_ID = new Map();
+  for (const dl of RAW_DEALS) {
+    if (dl.cheap_id) DEAL_BY_ITEM_ID.set(dl.cheap_id, dl);
+    if (dl.dear_id && !DEAL_BY_ITEM_ID.has(dl.dear_id)) DEAL_BY_ITEM_ID.set(dl.dear_id, dl);
+  }
   const AUDIT = (payload && payload.audit) || {
     counts: {},
     breakdown: { errors: 0, inferred: 0, duplicates: 0, separated: 0, by_bucket: {} },
@@ -755,7 +810,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
   }
 
   function setMobileView(nextView) {
-    const valid = ["ladder", "catalog", "chart"].includes(nextView) ? nextView : "ladder";
+    const valid = ["ladder", "deals", "chart", "specs", "catalog"].includes(nextView) ? nextView : "ladder";
     state.mobileView = valid;
     view.dataset.mobileView = valid;
     view.querySelectorAll("#mobileViewTabs [data-mobile-view]").forEach((btn) => {
@@ -767,11 +822,14 @@ export function mountCategory(root, { slug, payload, methodology }) {
       requestAnimationFrame(() => {
         if (!disposed) renderChart();
       });
+    } else if (valid === "specs") {
+      renderSmallMultiples();
+      renderBumpChart();
     }
   }
 
   function setDesktopView(nextView) {
-    const valid = ["chart", "ladder"].includes(nextView) ? nextView : "chart";
+    const valid = ["chart", "specs", "scenarios", "ladder"].includes(nextView) ? nextView : "chart";
     state.desktopView = valid;
     view.dataset.desktopView = valid;
     view.querySelectorAll("#desktopViewTabs [data-desktop-view]").forEach((btn) => {
@@ -783,6 +841,10 @@ export function mountCategory(root, { slug, payload, methodology }) {
       requestAnimationFrame(() => {
         if (!disposed) renderChart();
       });
+    } else if (valid === "specs") {
+      renderSmallMultiples();
+    } else if (valid === "scenarios") {
+      renderBumpChart();
     }
   }
 
@@ -1428,22 +1490,33 @@ export function mountCategory(root, { slug, payload, methodology }) {
         </div>`;
     } else {
       const cm = confMeta(optimum);
+      const vOpt = computePeerVerdict(optimum, filtered, scoreLabels);
+      const medPhrase = vOpt.vsMedPct <= -6
+        ? `<span class="verdict-deal">на ${Math.abs(vOpt.vsMedPct)}% дешевле аналогов</span>`
+        : (vOpt.vsMedPct >= 6 ? `<span class="verdict-muted">на ${vOpt.vsMedPct}% дороже аналогов</span>` : "");
+      const traitsHtml = [
+        ...vOpt.pros.slice(0, 2).map((p) => `<span class="trait-chip pro">+ ${esc(p)}</span>`),
+        ...vOpt.cons.slice(0, 1).map((c) => `<span class="trait-chip con">− ${esc(c)}</span>`),
+      ].join("");
       const specs = [cleanText(optimum.grp), cleanText(optimum.c1), cleanText(optimum.c2)].filter(Boolean).join(" · ");
       optHtml = `
         <div class="dp-card is-opt" data-open="${esc(optimum.id)}">
           <div class="dp-top">
             ${optTag}
-            <span class="dp-idx">${optimum.idx.toFixed(1)}<span class="den">/100</span></span>
+            <span class="verdict-pill">${esc(vOpt.badgeLabel)}</span>
           </div>
           <div class="dp-title" title="${esc(optimum.n)}">${esc(optimum.n)}</div>
           <div class="dp-price-row">
             <span class="dp-price">${fmtPrice(optimum.p)}\u00a0₸</span>
             ${discountInlineHtml(optimum)}
+            <span class="dp-idx mono">${optimum.idx.toFixed(1)}<span class="den">/100</span></span>
           </div>
           <div class="dp-meta-row">
             ${storeBadge(optimum)}
             <span class="tag ${cm.cls}"><span class="sdot" style="background:${cm.dot};"></span>${esc(cm.short)}</span>
+            ${medPhrase}
           </div>
+          ${traitsHtml ? `<div class="dp-chips">${traitsHtml}</div>` : ""}
           <div class="dp-specs">${esc(specs)}</div>
         </div>`;
     }
@@ -1732,12 +1805,319 @@ export function mountCategory(root, { slug, payload, methodology }) {
     syncFilterControlsUI();
     renderBudgetSliderUI();
     renderPicks();
+    renderDealRadar();
     renderDecisionPair();
     renderParetoLadder();
+    renderSmallMultiples();
+    renderBumpChart();
     renderChartLegend();
     renderChart();
     renderTable();
     renderCompareTray();
+  }
+
+  function renderDealRadar() {
+    const sec = $("dealRadarSection");
+    const grid = $("dealRadarGrid");
+    const titleEl = $("dealRadarTitle");
+    const subEl = $("dealRadarSub");
+    if (!sec || !grid) return;
+
+    const cleanIds = new Set(filtered.map((d) => d.id));
+    const pairDeals = (state.store === "ALL" && RAW_DEALS.length)
+      ? RAW_DEALS.filter((dl) => cleanIds.has(dl.cheap_id) || cleanIds.has(dl.dear_id)).slice(0, 6)
+      : [];
+
+    if (pairDeals.length) {
+      sec.hidden = false;
+      if (titleEl) titleEl.textContent = "Находки: перекосы Kaspi vs DNS";
+      if (subEl) subEl.textContent = `Одна модель — разная цена в магазинах (${pairDeals.length})`;
+      grid.innerHTML = pairDeals.map((dl) => {
+        const maxP = Math.max(Number(dl.dear_p) || 1, Number(dl.cheap_p) || 1);
+        const cheapW = Math.max(14, Math.round((Number(dl.cheap_p) / maxP) * 100));
+        const cm = getStoreMeta(dl.cheap_store);
+        const dm = getStoreMeta(dl.dear_store);
+        const openId = cleanIds.has(dl.cheap_id) ? dl.cheap_id : dl.dear_id;
+        return `
+          <article class="deal-radar-card" data-open="${esc(openId)}" role="button" tabindex="0">
+            <div class="dr-top">
+              <span class="dr-cat">${esc(cm.short)} дешевле</span>
+              <span class="dr-pct mono">−${esc(fmtInt(dl.save_pct))}%</span>
+            </div>
+            <div class="dr-title" title="${esc(dl.title)}">${esc(dl.title)}</div>
+            <div class="dr-bars">
+              <div class="dr-bar-row">
+                <span class="dr-st">${esc(cm.short)}</span>
+                <div class="dr-track"><div class="dr-fill ${cm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:${cheapW}%"></div></div>
+                <span class="dr-p mono">${fmtPrice(dl.cheap_p)}\u00a0₸</span>
+              </div>
+              <div class="dr-bar-row">
+                <span class="dr-st">${esc(dm.short)}</span>
+                <div class="dr-track"><div class="dr-fill ${dm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:100%"></div></div>
+                <span class="dr-p mono is-dear">${fmtPrice(dl.dear_p)}\u00a0₸</span>
+              </div>
+            </div>
+            <div class="dr-foot mono">
+              <span class="dr-save">−${fmtPrice(dl.save_kzt)}\u00a0₸</span>
+              <span class="dr-idx">Индекс ${Number(dl.idx || 0).toFixed(1)}</span>
+            </div>
+          </article>`;
+      }).join("");
+      grid.querySelectorAll("[data-open]").forEach((el) => {
+        el.addEventListener("click", () => openInspector(el.dataset.open));
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openInspector(el.dataset.open);
+          }
+        });
+      });
+      return;
+    }
+
+    // Fallback for single-store DNS categories: real store discounts (`op > p`) or below-median bargains
+    const discounted = filtered
+      .filter((d) => discountPct(d) >= 5)
+      .sort((a, b) => discountPct(b) - discountPct(a) || b.idx - a.idx)
+      .slice(0, 6);
+    if (discounted.length) {
+      sec.hidden = false;
+      if (titleEl) titleEl.textContent = "Находки: заметные скидки";
+      if (subEl) subEl.textContent = "Сравнение текущей цены с прошлой ценой карточки";
+      grid.innerHTML = discounted.map((d) => {
+        const pct = discountPct(d);
+        const save = Math.max(0, Number(d.op) - Number(d.p));
+        const cheapW = Math.max(18, Math.round((Number(d.p) / Number(d.op)) * 100));
+        const sm = getStoreMeta(d.st);
+        return `
+          <article class="deal-radar-card" data-open="${esc(d.id)}" role="button" tabindex="0">
+            <div class="dr-top">
+              <span class="dr-cat">${esc(sm.short)} · скидка</span>
+              <span class="dr-pct mono">−${pct}%</span>
+            </div>
+            <div class="dr-title" title="${esc(d.n)}">${esc(d.n)}</div>
+            <div class="dr-bars">
+              <div class="dr-bar-row">
+                <span class="dr-st">Сейчас</span>
+                <div class="dr-track"><div class="dr-fill ${sm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:${cheapW}%"></div></div>
+                <span class="dr-p mono">${fmtPrice(d.p)}\u00a0₸</span>
+              </div>
+              <div class="dr-bar-row">
+                <span class="dr-st">Было</span>
+                <div class="dr-track"><div class="dr-fill is-muted" style="width:100%"></div></div>
+                <span class="dr-p mono is-dear">${fmtPrice(d.op)}\u00a0₸</span>
+              </div>
+            </div>
+            <div class="dr-foot mono">
+              <span class="dr-save">−${fmtPrice(save)}\u00a0₸</span>
+              <span class="dr-idx">Индекс ${d.idx.toFixed(1)}</span>
+            </div>
+          </article>`;
+      }).join("");
+      grid.querySelectorAll("[data-open]").forEach((el) => {
+        el.addEventListener("click", () => openInspector(el.dataset.open));
+      });
+      return;
+    }
+
+    sec.hidden = true;
+    grid.innerHTML = "";
+  }
+
+  function pickTopChartModels(maxN = 8) {
+    const out = [];
+    const seen = new Set();
+    const pushUnique = (d) => {
+      if (!d || seen.has(d.id)) return;
+      seen.add(d.id);
+      out.push(d);
+    };
+    const focal = (state.activeId && filtered.find((x) => x.id === state.activeId)) || sweetSpotItem;
+    if (focal) pushUnique(focal);
+    for (const d of [...paretoList].reverse()) {
+      if (out.length >= maxN) break;
+      pushUnique(d);
+    }
+    if (out.length < maxN) {
+      for (const d of [...filtered].sort((a, b) => b.idx - a.idx || a.p - b.p)) {
+        if (out.length >= maxN) break;
+        pushUnique(d);
+      }
+    }
+    return out;
+  }
+
+  function shortModelLabel(name, maxLen = 14) {
+    let s = cleanText(name || "").replace(GENERIC_NOUN_RE, "");
+    s = s.replace(/\s*(черный|белый|серый|серебристый|синий|розовый|золотой|зеленый|фиолетовый|оранжевый|красный)\b/gi, "").trim();
+    return s.length > maxLen ? s.slice(0, maxLen - 1) + "…" : s;
+  }
+
+  function renderSmallMultiples() {
+    const grid = $("smallMultiplesGrid");
+    if (!grid) return;
+    const models = pickTopChartModels(8);
+    if (models.length < 2) {
+      grid.innerHTML = `<div class="sm-empty">Недостаточно моделей в выборке для сравнения характеристик.</div>`;
+      return;
+    }
+    const focalId = (state.activeId && models.some((m) => m.id === state.activeId))
+      ? state.activeId
+      : (sweetSpotItem ? sweetSpotItem.id : models[0].id);
+
+    // Pick highest-variance criterion among s[0..7] for chart 3
+    let bestCritIdx = 0;
+    let bestVar = -1;
+    for (let i = 0; i < Math.min(8, scoreLabels.length); i++) {
+      const vals = models.map((m) => Number((m.s || [])[i]) || 0);
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const v = vals.reduce((a, x) => a + (x - mean) ** 2, 0);
+      if (v > bestVar) {
+        bestVar = v;
+        bestCritIdx = i;
+      }
+    }
+
+    const m1Lbl = cleanText(yAxes[1]?.label || "Параметр 1");
+    const m2Lbl = cleanText(yAxes[2]?.label || "Параметр 2");
+    const m1Lower = /шум|дб|вес|задерж|время/i.test(m1Lbl);
+    const m2Lower = /шум|дб|вес|задерж|время/i.test(m2Lbl);
+    const hasM1 = models.some((m) => Number(m.m1) > 0);
+    const hasM2 = models.some((m) => Number(m.m2) > 0);
+
+    const panels = [
+      hasM1
+        ? { title: m1Lbl, hint: m1Lower ? "Ниже — лучше" : "Выше — лучше", get: (m) => Number(m.m1) || 0, fmt: (v) => String(Math.round(v)) }
+        : { title: "Индекс качества", hint: "Выше — лучше", get: (m) => Number(m.idx) || 0, fmt: (v) => v.toFixed(0) },
+      hasM2
+        ? { title: m2Lbl, hint: m2Lower ? "Ниже — лучше" : "Выше — лучше", get: (m) => Number(m.m2) || 0, fmt: (v) => String(Math.round(v)) }
+        : { title: "Доверие / Отзывы", hint: "Выше — лучше", get: (m) => Number(m.tr) || 0, fmt: (v) => String(Math.round(v)) },
+      {
+        title: cleanText(scoreLabels[bestCritIdx] || "Ключевой критерий"),
+        hint: "Выше — лучше (0–100)",
+        get: (m) => Number((m.s || [])[bestCritIdx]) || 0,
+        fmt: (v) => String(Math.round(v)),
+      },
+      {
+        title: "Цена (₸)",
+        hint: "Ниже — лучше",
+        get: (m) => Number(m.p) || 0,
+        fmt: (v) => fmtShortKzt(v),
+      },
+    ];
+
+    grid.innerHTML = panels.map((pn) => {
+      const sorted = [...models].sort((a, b) =>
+        pn.hint.startsWith("Ниже") ? pn.get(a) - pn.get(b) : pn.get(b) - pn.get(a)
+      );
+      const maxV = Math.max(1, ...sorted.map(pn.get));
+      const barsHtml = sorted.map((m) => {
+        const val = pn.get(m);
+        const hPct = Math.max(8, Math.round((val / maxV) * 100));
+        const isFocal = m.id === focalId;
+        const sm = getStoreMeta(m.st);
+        const lbl = shortModelLabel(m.n, 11);
+        return `
+          <button type="button" class="sm-col${isFocal ? " is-focal" : ""}" data-open="${esc(m.id)}" title="${esc(m.n)} · ${esc(pn.fmt(val))}">
+            <span class="sm-val mono">${esc(pn.fmt(val))}</span>
+            <span class="sm-bar-track">
+              <span class="sm-bar${isFocal ? " is-focal" : ""}" style="height:${hPct}%;${!isFocal ? `background:${sm.short === "DNS" ? "rgba(96,165,250,0.40)" : (sm.short === "Kaspi" ? "rgba(248,113,113,0.40)" : "var(--bar-track)")};` : ""}"></span>
+            </span>
+            <span class="sm-lbl">${esc(lbl)}</span>
+          </button>`;
+      }).join("");
+      return `
+        <div class="sm-panel">
+          <div class="sm-head">
+            <span class="sm-title">${esc(pn.title)}</span>
+            <span class="sm-hint">${esc(pn.hint)}</span>
+          </div>
+          <div class="sm-bars">${barsHtml}</div>
+        </div>`;
+    }).join("");
+
+    grid.querySelectorAll(".sm-col[data-open]").forEach((el) => {
+      el.addEventListener("click", () => openInspector(el.dataset.open));
+    });
+  }
+
+  function renderBumpChart() {
+    const wrap = $("bumpChartWrap");
+    if (!wrap) return;
+    const models = pickTopChartModels(8);
+    const { scenarios } = computeMultiScenarioRanks(models, presets, 8);
+    if (models.length < 2 || scenarios.length < 2) {
+      wrap.innerHTML = `<div class="sm-empty">Недостаточно сценариев или моделей для построения рейтинга.</div>`;
+      return;
+    }
+
+    const BUMP_COLORS = ["#4cc38a", "#60a5fa", "#f87171", "#e5a93c", "#a78bfa", "#38bdf8", "#fb923c", "#94a3b8"];
+    const nRows = models.length;
+    const nCols = scenarios.length;
+    const W = 960;
+    const padL = 68;
+    const padR = 192;
+    const padT = 34;
+    const padB = 18;
+    const rowGap = 34;
+    const H = padT + padB + Math.max(1, nRows - 1) * rowGap;
+    const colW = (W - padL - padR) / Math.max(1, nCols - 1);
+
+    const xAt = (ci) => padL + ci * colW;
+    const yAt = (rank) => padT + (rank - 1) * rowGap;
+
+    const colHeaders = scenarios.map((sc, ci) => {
+      const lbl = sc.label.length > 16 ? sc.label.slice(0, 15) + "…" : sc.label;
+      return `<text x="${xAt(ci).toFixed(1)}" y="16" text-anchor="middle" fill="var(--text-2)" font-size="11.5" font-weight="500">${esc(lbl)}</text>`;
+    }).join("");
+
+    const seriesSvg = models.map((m, mi) => {
+      const col = BUMP_COLORS[mi % BUMP_COLORS.length];
+      let pathD = "";
+      let nodesSvg = "";
+      scenarios.forEach((sc, ci) => {
+        const rk = sc.rankById[m.id] || nRows;
+        const x = xAt(ci);
+        const y = yAt(rk);
+        if (ci === 0) {
+          pathD = `M ${x.toFixed(1)} ${y.toFixed(1)}`;
+        } else {
+          const prevRk = scenarios[ci - 1].rankById[m.id] || nRows;
+          const px = xAt(ci - 1);
+          const py = yAt(prevRk);
+          const mx = (px + x) / 2;
+          pathD += ` C ${mx.toFixed(1)} ${py.toFixed(1)}, ${mx.toFixed(1)} ${y.toFixed(1)}, ${x.toFixed(1)} ${y.toFixed(1)}`;
+        }
+        nodesSvg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="10.5" fill="var(--card)" stroke="${col}" stroke-width="2"/>` +
+          `<text x="${x.toFixed(1)}" y="${(y + 3.8).toFixed(1)}" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">${rk}</text>`;
+      });
+      const lastRank = scenarios[nCols - 1].rankById[m.id] || nRows;
+      const ly = yAt(lastRank);
+      const lbl = shortModelLabel(m.n, 21);
+      return `
+        <g class="bump-series" data-open="${esc(m.id)}" data-mid="${esc(m.id)}" tabindex="0" role="button" aria-label="${esc(m.n)}">
+          <path d="${pathD}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round"/>
+          ${nodesSvg}
+          <text x="${(xAt(nCols - 1) + 18).toFixed(1)}" y="${(ly + 4).toFixed(1)}" fill="var(--text)" font-size="11.5" font-weight="500">${esc(lbl)}</text>
+        </g>`;
+    }).join("");
+
+    wrap.innerHTML = `<svg class="bump-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Рейтинг топ-моделей по сценариям">${colHeaders}${seriesSvg}</svg>`;
+    const allGroups = wrap.querySelectorAll(".bump-series");
+    allGroups.forEach((g) => {
+      const mid = g.dataset.mid;
+      const highlight = () => allGroups.forEach((x) => x.classList.toggle("dim", x.dataset.mid !== mid));
+      const clear = () => allGroups.forEach((x) => x.classList.remove("dim"));
+      g.addEventListener("mouseenter", highlight);
+      g.addEventListener("mouseleave", clear);
+      g.addEventListener("click", () => openInspector(g.dataset.open));
+      g.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openInspector(g.dataset.open);
+        }
+      });
+    });
   }
 
   function renderPicks() {
@@ -1864,6 +2244,26 @@ export function mountCategory(root, { slug, payload, methodology }) {
       ? pad.l + ((Math.log10(Math.max(1, p)) - Math.log10(minP)) / (Math.log10(maxP) - Math.log10(minP))) * plotW
       : pad.l + ((p - minP) / (maxP - minP)) * plotW;
     const yScale = (y) => pad.t + plotH - ((y - minY) / (maxY - minY)) * plotH;
+
+    // Shaded friendly emerald "Выгодная зона" (upper-left: higher quality + lower price)
+    ctx.save();
+    const zw = plotW * 0.36;
+    const zh = plotH * 0.36;
+    ctx.beginPath();
+    ctx.moveTo(pad.l, pad.t);
+    ctx.lineTo(pad.l + zw, pad.t);
+    ctx.quadraticCurveTo(pad.l + zw * 0.85, pad.t + zh * 0.85, pad.l, pad.t + zh);
+    ctx.closePath();
+    ctx.fillStyle = tv.sweetZone;
+    ctx.fill();
+    ctx.strokeStyle = tv.sweetZoneBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = tv.sweetZoneInk;
+    ctx.font = `600 ${isNarrow ? 10 : 11}px ${tv.fontSans}`;
+    ctx.textAlign = "left";
+    ctx.fillText("Выгодная зона", pad.l + 8, pad.t + (isNarrow ? 14 : 18));
+    ctx.restore();
 
     // Grid Y
     ctx.strokeStyle = tv.chartGrid;
@@ -2008,16 +2408,17 @@ export function mountCategory(root, { slug, payload, methodology }) {
           const y = yScale(getYVal(d));
           plottedPoints.push({ x, y, d, r: frontierDotR + 3 });
           const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
-          if (isSweet) {
+          const isFocalActive = state.activeId && d.id === state.activeId;
+          if (isSweet || isFocalActive) {
             ctx.save();
             ctx.beginPath();
-            ctx.arc(x, y, frontierDotR + 5.5, 0, Math.PI * 2);
-            ctx.globalAlpha = 0.20;
-            ctx.fillStyle = tv.gold;
+            ctx.arc(x, y, frontierDotR + 6.5, 0, Math.PI * 2);
+            ctx.globalAlpha = 0.22;
+            ctx.fillStyle = isFocalActive ? tv.targetRing : tv.gold;
             ctx.fill();
             ctx.globalAlpha = 1;
-            ctx.strokeStyle = tv.gold;
-            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = isFocalActive ? tv.targetRing : tv.gold;
+            ctx.lineWidth = 1.8;
             ctx.stroke();
             ctx.restore();
           }
@@ -2406,9 +2807,10 @@ export function mountCategory(root, { slug, payload, methodology }) {
       const wp = Math.round((hw[i] || 0) * 100);
       const c = critList[i];
       const tip = c ? `${c.specs} · ${c.anchors}` : "";
+      const fillCls = val >= 92 ? "bd-fill bd-fill-standout" : "bd-fill";
       return `<div class="bd-row">
         <span class="${tip ? "has-tip" : ""}" style="color:var(--text-2);font-weight:500;" title="${esc(tip)}">${esc(cleanText(lbl))}</span>
-        <div class="bd-track"><div class="bd-fill" style="width:${val}%"></div></div>
+        <div class="bd-track"><div class="${fillCls}" style="width:${val}%"></div></div>
         <span class="num" style="text-align:right;font-weight:500;">${val.toFixed(0)}</span>
         <span class="num" style="color:var(--muted);text-align:right;">+${contrib} (${wp}%)</span>
       </div>`;
@@ -2457,12 +2859,40 @@ export function mountCategory(root, { slug, payload, methodology }) {
       </div>`).join("") : `<div style="font-size:12px;color:var(--muted);">Нет совместимых альтернатив в ±22% по цене</div>`;
 
     const sm = getStoreMeta(d.st);
+    const twinDeal = DEAL_BY_ITEM_ID.get(d.id);
+    const verdict = computePeerVerdict(d, filtered.length >= 4 ? filtered : computed.filter((x) => x.main && !x.dup && !x.susp), scoreLabels);
+    const medText = verdict.vsMedPct <= -6
+      ? `на ${Math.abs(verdict.vsMedPct)}% дешевле аналогов`
+      : (verdict.vsMedPct >= 6 ? `на ${verdict.vsMedPct}% дороже аналогов` : "в цене своего класса");
+    const verdictTraits = [
+      ...verdict.pros.map((p) => `<span class="trait-chip pro">+ ${esc(p)}</span>`),
+      ...verdict.cons.map((c) => `<span class="trait-chip con">− ${esc(c)}</span>`),
+    ].join("");
+    const verdictBox = `
+      <div class="ins-verdict">
+        <div class="ins-verdict-top">
+          <span class="verdict-pill is-${esc(verdict.tier || "mid")}">${esc(verdict.badgeLabel)} · #${verdict.rank} из ${fmtInt(verdict.total)}</span>
+          <span class="ins-verdict-med">${esc(medText)}</span>
+        </div>
+        ${verdictTraits ? `<div class="dp-chips">${verdictTraits}</div>` : ""}
+      </div>`;
+    const twinPills = twinDeal ? (() => {
+      const cm = getStoreMeta(twinDeal.cheap_store);
+      const dm = getStoreMeta(twinDeal.dear_store);
+      return `<div class="ins-store-compare">
+        <span class="ins-sc-pill is-best"><span class="sdot" style="background:${cm.color};"></span>${esc(cm.short)} ${fmtPrice(twinDeal.cheap_p)}\u00a0₸</span>
+        <span class="ins-sc-pill"><span class="sdot" style="background:${dm.color};"></span>${esc(dm.short)} ${fmtPrice(twinDeal.dear_p)}\u00a0₸</span>
+        <span class="dr-pct mono">−${twinDeal.save_pct}%</span>
+      </div>`;
+    })() : "";
     const priceBanner = pct
       ? `<div class="ins-price-banner"><span class="ins-cur-price mono">${fmtPrice(d.p)}\u00a0₸</span><s class="old-price">${fmtPrice(d.op)}\u00a0₸</s><span class="discount-badge">−${pct}%</span></div>`
       : "";
     const openCls = sm.short === "DNS" ? "btn-primary store-dns" : (sm.short === "Kaspi" ? "btn-primary store-kaspi" : "btn-primary");
     $("insBody").innerHTML = `
       ${priceBanner}
+      ${twinPills}
+      ${verdictBox}
       <div class="cta-row">
         <a class="${openCls}" href="${esc(safeUrl(d.u))}" target="_blank" rel="noopener">Открыть на ${esc(storeLabel(d))} ↗</a>
         <button type="button" class="pill-btn ${isCmp ? "accent-active" : ""}" id="insCmpBtn">${uiSvg("scale", 14)} ${isCmp ? "В сравнении" : "К сравнению"}</button>
@@ -2585,7 +3015,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
       return `<tr><th style="width:196px;text-align:left;">${esc(r.lbl)}</th>` +
         items.map((d) => `<td class="${r.best && items.length > 1 && !allEq && r.get(d) === bv ? "win" : ""}">${r.fmt(d)}</td>`).join("") + `</tr>`;
     }).join("");
-    $("compareBody").innerHTML = `<div class="compare-table-wrap"><table class="cmp-table"><thead><tr><th>Параметр</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    const radarHtml = items.length >= 2 ? renderRadarSvg(items, scoreLabels) : "";
+    $("compareBody").innerHTML = `${radarHtml}<div class="compare-table-wrap"><table class="cmp-table"><thead><tr><th>Параметр</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
     $("compareModal").classList.add("open");
     syncModalBodyClass();
   }
@@ -2743,6 +3174,60 @@ export function mountCategory(root, { slug, payload, methodology }) {
   });
   $("btnExportCsv").addEventListener("click", exportCsv);
 
+  // Friendly Pareto explainer toggle, PNG export with Pareto footer, & shareable deep-link
+  $("btnParetoHelp")?.addEventListener("click", () => {
+    const box = $("paretoHelpBox");
+    const btn = $("btnParetoHelp");
+    if (!box) return;
+    box.hidden = !box.hidden;
+    if (btn) btn.setAttribute("aria-expanded", String(!box.hidden));
+  });
+  $("btnChartPng")?.addEventListener("click", () => {
+    const src = $("paretoCanvas");
+    if (!src || !src.width || !src.height) return;
+    const footerH = 44;
+    const out = document.createElement("canvas");
+    out.width = src.width;
+    out.height = src.height + footerH * (window.devicePixelRatio || 1);
+    const ctx = out.getContext("2d");
+    const tv = themeVars();
+    const dpr = window.devicePixelRatio || 1;
+    ctx.fillStyle = tv.card;
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(src, 0, 0);
+    ctx.fillStyle = tv.muted;
+    ctx.font = `500 ${12 * dpr}px ${tv.fontSans}`;
+    ctx.textAlign = "left";
+    ctx.fillText(`${cleanTitle} · Pareto`, 16 * dpr, src.height + 26 * dpr);
+    ctx.textAlign = "right";
+    ctx.fillText("pareto.showalove.ru", out.width - 16 * dpr, src.height + 26 * dpr);
+    const a = document.createElement("a");
+    a.href = out.toDataURL("image/png");
+    a.download = `pareto-${activeSlug}.png`;
+    a.click();
+  });
+  $("btnChartShare")?.addEventListener("click", async () => {
+    const btn = $("btnChartShare");
+    const sp = new URLSearchParams();
+    if (state.preset && state.preset !== presets[0]?.id) sp.set("preset", state.preset);
+    if (state.store && state.store !== "ALL") sp.set("store", state.store);
+    if (state.decisionBudget != null) sp.set("budget", String(state.decisionBudget));
+    if (state.activeId) sp.set("item", state.activeId);
+    const qs = sp.toString();
+    const shareUrl = `${location.origin}/${activeSlug}${qs ? "?" + qs : ""}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      if (btn) {
+        btn.classList.add("accent-active");
+        const oldTitle = btn.title;
+        btn.title = "Ссылка скопирована!";
+        setTimeout(() => { btn.classList.remove("accent-active"); btn.title = oldTitle; }, 1600);
+      }
+    } catch {
+      window.prompt("Скопируйте ссылку:", shareUrl);
+    }
+  });
+
   // Strict single-layer Escape order: #cmdPaletteModal -> #filterSheet -> #methodologyModal -> #compareModal/#auditModal -> #inspectorDrawer
   // Each handler acts ONLY if it owns the topmost open layer, then stops propagation so exactly one layer closes per keypress.
   onGlobal(document, "keydown", (e) => {
@@ -2809,9 +3294,26 @@ export function mountCategory(root, { slug, payload, methodology }) {
   };
   window.__STUDIO_DEBUG__ = debugApi;
 
+  // Apply optional deep-link params (?preset=&store=&budget=&item=)
+  const urlParams = new URLSearchParams(window.location.search || "");
+  const qPreset = urlParams.get("preset");
+  if (qPreset && presets.some((p) => p.id === qPreset)) {
+    state.preset = qPreset;
+    const pr = presets.find((p) => p.id === qPreset);
+    if (pr && Array.isArray(pr.w)) state.weights = [...pr.w];
+  }
+  const qStore = urlParams.get("store");
+  if (qStore && AVAILABLE_STORES.includes(qStore)) state.store = qStore;
+  const qBudget = Number(urlParams.get("budget"));
+  if (Number.isFinite(qBudget) && qBudget > 0) state.decisionBudget = Math.round(qBudget);
+
   // Boot view
   renderWeightsGrid();
   applyFiltersAndRender();
+  const qItem = urlParams.get("item");
+  if (qItem && computed.some((x) => x.id === qItem)) {
+    openInspector(qItem);
+  }
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => {
       if (!disposed) renderChart();

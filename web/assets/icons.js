@@ -54,6 +54,10 @@ export const SVG_PATHS = {
   arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>',
   tag: '<path d="M12 2H2v10l9.3 9.3a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4L12 2Z"/><circle cx="7" cy="7" r="1"/>',
   flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  radar: '<circle cx="12" cy="12" r="9"/><path d="M12 12 18.5 5.5"/><circle cx="12" cy="12" r="5"/>',
 };
 
 export function uiSvg(name, size = 16, cls = "") {
@@ -63,5 +67,21 @@ export function uiSvg(name, size = 16, cls = "") {
     `<svg${c} width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" ` +
     `stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" ` +
     `aria-hidden="true">${body}</svg>`
+  );
+}
+
+/**
+ * Logo #3: dark graphite rounded squircle with red (Kaspi) & blue (DNS) dot eyes
+ * and a smooth upward white Pareto frontier smile ending in a sweet-spot node.
+ */
+export function paretoLogoSvg(size = 28) {
+  return (
+    `<svg class="pareto-logo-svg" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" aria-hidden="true">` +
+    `<rect x="1.5" y="1.5" width="29" height="29" rx="8.5" fill="#17181c" stroke="rgba(244,244,245,0.18)" stroke-width="1.2"/>` +
+    `<circle class="pl-eye pl-eye-l" cx="11.2" cy="12.2" r="2.65" fill="#ef4444"/>` +
+    `<circle class="pl-eye pl-eye-r" cx="20.8" cy="12.2" r="2.65" fill="#3b82f6"/>` +
+    `<path class="pl-curve" d="M 8.2 19.6 Q 16.5 23.4 23.2 16.4" stroke="#f4f4f5" stroke-width="2.1" stroke-linecap="round"/>` +
+    `<circle class="pl-apex" cx="23.4" cy="16.2" r="2.05" fill="#f4f4f5"/>` +
+    `</svg>`
   );
 }

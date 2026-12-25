@@ -772,6 +772,52 @@ class TestStudioBuild(unittest.TestCase):
                                 "rep_status": rep_status,
                             }
 
+                            # --- 8b. Pareto v3 checks: Logo #3, Hub deals, Deal Radar, Small Multiples, Bump Chart, Radar Compare & 5 mobile tabs ---
+                            await set_vp(1440, 900, dpr=1, mobile=False)
+                            await spa_nav("/", "document.querySelectorAll('.cat-card').length === 25")
+                            v3_hub = await ev("""(() => ({
+                                hasLogoSvg: Boolean(document.querySelector('.pareto-logo-svg')),
+                                hubTitle: document.title,
+                                h1: document.querySelector('h1')?.textContent || '',
+                                hubDealCards: document.querySelectorAll('#hubDealsSection .deal-radar-card').length,
+                                hasBrandFavicon: (document.querySelector('link[rel=\"icon\"]')?.getAttribute('href') || '').includes('ef4444'),
+                            }))()""")
+                            await spa_nav("/monitors", "window.__STUDIO_DEBUG__?.slug === 'monitors' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
+                            await set_theme("dark")
+                            v3_mon = await ev("""(() => {
+                                const dbg = window.__STUDIO_DEBUG__;
+                                const dealCards = document.querySelectorAll('#dealRadarSection .deal-radar-card').length;
+                                dbg.setDesktopView('specs');
+                                const smPanels = document.querySelectorAll('#smallMultiplesGrid .sm-panel').length;
+                                dbg.setDesktopView('scenarios');
+                                const bumpSeries = document.querySelectorAll('#bumpChartWrap .bump-series').length;
+                                const bumpNodes = document.querySelectorAll('#bumpChartWrap circle').length;
+                                dbg.setDesktopView('chart');
+                                const items = dbg.getFiltered();
+                                dbg.openInspector(items[0].id);
+                                const hasVerdict = Boolean(document.querySelector('#insBody .ins-verdict .verdict-pill'));
+                                const hasStandout = Boolean(document.querySelector('#insBody .bd-fill-standout'));
+                                const st = dbg.getState();
+                                st.compare = [items[0].id, items[1].id];
+                                document.getElementById('btnOpenCompare').click();
+                                const hasRadar = Boolean(document.querySelector('#compareBody .radar-svg'));
+                                dbg.closeAllOverlays();
+                                st.compare = [];
+                                return { dealCards, smPanels, bumpSeries, bumpNodes, hasVerdict, hasStandout, hasRadar };
+                            })()""")
+                            await set_vp(390, 844, dpr=2, mobile=True)
+                            v3_mob_tabs = await ev("""(() => {
+                                const dbg = window.__STUDIO_DEBUG__;
+                                const out = {};
+                                for (const t of ['ladder', 'deals', 'chart', 'specs', 'catalog']) {
+                                    dbg.setMobileView(t);
+                                    out[t] = { sw: document.documentElement.scrollWidth, iw: window.innerWidth };
+                                }
+                                dbg.setMobileView('ladder');
+                                return out;
+                            })()""")
+                            results["v3"] = {"hub": v3_hub, "mon": v3_mon, "mob_tabs": v3_mob_tabs}
+
                             # --- 8. Responsive sweep: 390x844 (light/dark), 768x1024, 1440x900 ---
                             pages = [
                                 ("/", "document.querySelectorAll('.cat-card').length === 25"),
@@ -933,6 +979,22 @@ class TestStudioBuild(unittest.TestCase):
         self.assertFalse(dr["rep_esc"]["popVisible"], "Escape should close #reportPopover first")
         self.assertTrue(dr["rep_esc"]["insOpen"], "Escape on #reportPopover must NOT close #inspectorDrawer")
         self.assertIn("Записано", dr["rep_status"])
+
+        # --- Pareto v3 assertions ---
+        v3 = res["v3"]
+        self.assertTrue(v3["hub"]["hasLogoSvg"], "Missing Logo #3 inline SVG")
+        self.assertTrue(v3["hub"]["hasBrandFavicon"], "Missing Logo #3 SVG favicon")
+        self.assertIn("Pareto", v3["hub"]["hubTitle"])
+        self.assertIn("переплата", v3["hub"]["h1"])
+        self.assertGreaterEqual(v3["hub"]["hubDealCards"], 4, "Hub Deal Radar should show >= 4 cross-store deals")
+        self.assertGreaterEqual(v3["mon"]["dealCards"], 2, "Monitors Deal Radar should show >= 2 deals")
+        self.assertEqual(v3["mon"]["smPanels"], 4, "Small Multiples should render 4 real-unit panels")
+        self.assertGreaterEqual(v3["mon"]["bumpSeries"], 2, "Bump Chart should render model series")
+        self.assertGreaterEqual(v3["mon"]["bumpNodes"], 8, "Bump Chart should render numbered rank nodes")
+        self.assertTrue(v3["mon"]["hasVerdict"], "Inspector missing plain-language verdict")
+        self.assertTrue(v3["mon"]["hasRadar"], "Compare modal missing 8-axis Radar SVG")
+        for tab, m in v3["mob_tabs"].items():
+            self.assertLessEqual(m["sw"], m["iw"] + 1, f"Mobile tab {tab!r} overflowed: {m}")
 
         # --- Responsive sweep ---
         for route_path, pr in res["responsive"].items():

@@ -421,3 +421,168 @@ export function openMethodologyModal({
   modal.classList.add("open");
   document.body.classList.add("modal-open");
 }
+
+function medianOf(nums) {
+  if (!nums.length) return 0;
+  const s = [...nums].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+/**
+ * Translate an opaque 0-100 index into plain-language buyer verdicts:
+ * percentile rank ("Топ-6%"), price vs peer median ("на 18% дешевле аналогов"),
+ * and concrete pros (+) / cons (-).
+ */
+export function computePeerVerdict(item, peers, scoreLabels = []) {
+  if (!item || !Array.isArray(peers) || !peers.length) {
+    return { rank: 1, total: 1, topPct: 1, badgeLabel: "Топ-1%", vsMedPct: 0, pros: [], cons: [] };
+  }
+  const total = peers.length;
+  let betterCount = 0;
+  for (const x of peers) {
+    if ((Number(x.idx) || 0) > (Number(item.idx) || 0)) betterCount++;
+  }
+  const rank = betterCount + 1;
+  const topPct = Math.max(1, Math.min(100, Math.round((rank / total) * 100)));
+  const tier = topPct <= 25 ? "top" : (topPct <= 55 ? "mid" : "low");
+  const badgeLabel = topPct <= 25 ? `Топ-${topPct}%` : (topPct <= 55 ? `Лучше ${100 - topPct}%` : `Нижний сегмент`);
+
+  const sameSeg = peers.filter((x) => x.seg === item.seg && x.id !== item.id && x.p > 0);
+  const pool = sameSeg.length >= 5 ? sameSeg : peers.filter((x) => x.id !== item.id && x.p > 0);
+  const nearQual = pool.filter((x) => (Number(x.idx) || 0) >= (Number(item.idx) || 0) - 4 && (Number(x.idx) || 0) <= (Number(item.idx) || 0) + 6);
+  const medBase = nearQual.length >= 4 ? nearQual : (pool.length >= 4 ? pool : []);
+  let vsMedPct = 0;
+  if (medBase.length >= 4 && item.p > 0) {
+    const medP = medianOf(medBase.map((x) => Number(x.p)));
+    if (medP > 0) {
+      const diffPct = Math.round(((item.p - medP) / medP) * 100);
+      if (Math.abs(diffPct) >= 6 && Math.abs(diffPct) <= 80) vsMedPct = diffPct;
+    }
+  }
+
+  const s = Array.isArray(item.s) ? item.s : [];
+  const labelPairs = scoreLabels.map((lbl, i) => ({
+    label: stripEmoji(lbl || "").replace(/\s*\([^)]*\)/g, "").trim(),
+    val: Number(s[i]) || 0,
+    i,
+  })).filter((x) => x.label);
+
+  const pros = labelPairs
+    .filter((x) => x.val >= 72)
+    .sort((a, b) => b.val - a.val)
+    .slice(0, 3)
+    .map((x) => x.label);
+
+  const cons = [];
+  if (medBase.length >= 4) {
+    const weakCands = labelPairs
+      .filter((x) => x.val <= 50)
+      .map((x) => {
+        const medS = medianOf(medBase.map((p) => Number((p.s || [])[x.i]) || 0));
+        return { ...x, gap: medS - x.val };
+      })
+      .filter((x) => x.gap >= 12)
+      .sort((a, b) => b.gap - a.gap);
+    for (const w of weakCands.slice(0, 2)) cons.push(w.label);
+  } else {
+    const weak = labelPairs.filter((x) => x.val <= 42).sort((a, b) => a.val - b.val);
+    for (const w of weak.slice(0, 1)) cons.push(w.label);
+  }
+
+  return { rank, total, topPct, tier, badgeLabel, vsMedPct, pros, cons };
+}
+
+const RADAR_COLORS = ["#60a5fa", "#4cc38a", "#f87171", "#e5a93c"];
+
+/**
+ * Pure inline SVG 8-axis Radar / Spider chart for comparing 2-4 models.
+ */
+export function renderRadarSvg(items, scoreLabels = []) {
+  if (!Array.isArray(items) || items.length < 2) return "";
+  const axes = (scoreLabels || []).slice(0, 8).map((l) =>
+    stripEmoji(l || "").replace(/\s*\([^)]*\)/g, "").trim()
+  );
+  const n = axes.length;
+  if (n < 3) return "";
+  const W = 540;
+  const H = 310;
+  const cx = W / 2;
+  const cy = H / 2 + 4;
+  const R = 104;
+
+  const pt = (idx, frac) => {
+    const ang = -Math.PI / 2 + (Math.PI * 2 * idx) / n;
+    return [cx + Math.cos(ang) * R * frac, cy + Math.sin(ang) * R * frac];
+  };
+
+  let grid = "";
+  for (const frac of [0.25, 0.5, 0.75, 1]) {
+    const poly = axes.map((_, i) => pt(i, frac).map((v) => v.toFixed(1)).join(",")).join(" ");
+    grid += `<polygon points="${poly}" fill="none" stroke="var(--chart-grid)" stroke-width="1"/>`;
+  }
+  let spokes = "";
+  let labels = "";
+  axes.forEach((lbl, i) => {
+    const [ex, ey] = pt(i, 1);
+    const [lx, ly] = pt(i, 1.24);
+    const shortLbl = lbl.length > 16 ? lbl.slice(0, 15) + "…" : lbl;
+    const anchor = lx < cx - 18 ? "end" : (lx > cx + 18 ? "start" : "middle");
+    spokes += `<line x1="${cx}" y1="${cy}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`;
+    labels += `<text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-2)" font-size="11" font-weight="500">${esc(shortLbl)}</text>`;
+  });
+
+  const polys = items.slice(0, 4).map((d, di) => {
+    const col = RADAR_COLORS[di % RADAR_COLORS.length];
+    const pts = axes.map((_, i) => {
+      const v = Math.max(0.05, Math.min(1, (Number((d.s || [])[i]) || 0) / 100));
+      return pt(i, v).map((z) => z.toFixed(1)).join(",");
+    }).join(" ");
+    const dots = axes.map((_, i) => {
+      const v = Math.max(0.05, Math.min(1, (Number((d.s || [])[i]) || 0) / 100));
+      const [dx, dy] = pt(i, v);
+      return `<circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="3" fill="${col}"/>`;
+    }).join("");
+    return `<polygon points="${pts}" fill="${col}" fill-opacity="0.14" stroke="${col}" stroke-width="2"/>${dots}`;
+  }).join("");
+
+  const legend = items.slice(0, 4).map((d, di) => {
+    const col = RADAR_COLORS[di % RADAR_COLORS.length];
+    const nm = stripEmoji(d.n || "").slice(0, 32);
+    return `<span class="radar-leg-item"><span class="sdot" style="background:${col};"></span>${esc(nm)}</span>`;
+  }).join("");
+
+  return `
+    <div class="radar-card">
+      <svg class="radar-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Сравнение моделей по 8 критериям">
+        ${grid}${spokes}${polys}${labels}
+      </svg>
+      <div class="radar-legend">${legend}</div>
+    </div>`;
+}
+
+/**
+ * Compute per-scenario rankings (1..N) for the top `maxModels` candidates
+ * to feed the Bump Chart ("По сценариям").
+ */
+export function computeMultiScenarioRanks(candidates, presets = [], maxModels = 8) {
+  if (!Array.isArray(candidates) || !candidates.length || !Array.isArray(presets) || presets.length < 2) {
+    return { models: [], scenarios: [] };
+  }
+  const top = candidates.slice(0, Math.max(2, Math.min(maxModels, candidates.length)));
+  const scenarios = presets.map((p) => {
+    const rawW = Array.isArray(p.w) && p.w.length ? p.w : [12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5];
+    const wSum = rawW.reduce((a, b) => a + Math.max(0, Number(b) || 0), 0) || 1;
+    const scored = top.map((m, idx) => {
+      const s = Array.isArray(m.s) ? m.s : [];
+      let total = 0;
+      for (let i = 0; i < rawW.length; i++) total += (Number(s[i]) || 0) * (Math.max(0, Number(rawW[i]) || 0) / wSum);
+      return { id: m.id, idx, score: total, p: m.p };
+    });
+    scored.sort((a, b) => b.score - a.score || a.p - b.p);
+    const rankById = {};
+    scored.forEach((entry, rIdx) => { rankById[entry.id] = rIdx + 1; });
+    return { id: p.id, label: stripEmoji(p.label || p.id), rankById };
+  });
+  return { models: top, scenarios };
+}

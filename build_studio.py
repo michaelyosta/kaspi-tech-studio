@@ -105,6 +105,10 @@ SVG_PATHS = {
     "alert": '<path d="m12 3 9 16H3l9-16Z"/><path d="M12 9v4M12 16h.01"/>',
     "ext": '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
     "flag": '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/>',
+    "link": '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    "image": '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+    "help": '<circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+    "radar": '<circle cx="12" cy="12" r="9"/><path d="M12 12 18.5 5.5"/><circle cx="12" cy="12" r="5"/>',
 }
 
 
@@ -561,6 +565,109 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
     return cfg, records, audit_norm
 
 
+_DEAL_BAD_TOK_RE = re.compile(
+    r"^(?:\d+(?:gb|tb|mb|w|hz|khz|mhz|mm|cm|kg|ml|l|v|a|p|k|ms|db|wh|mah|dpi|fps|bit|g|nm|m2|in|m)"
+    r"|ddr[345]|pcie\d|gen\d|usb\d|hdmi\d|dp\d|wifi\d|bt\d|202[0-9]|x\d+|v\d+"
+    r"|rtx\d{3,4}|rx\d{3,4}|gtx\d{3,4}|arc[ab]\d+|i[3579]\d{4,5}|ryzen\d|intel\d)$"
+)
+_DEAL_TOK_RE = re.compile(r"[a-z]{1,6}\d+[a-z0-9\-]{0,12}|\d+[a-z]{1,4}[a-z0-9\-]{0,8}")
+
+
+def _deal_model_key(rec: dict) -> tuple[str, tuple[str, ...]] | None:
+    brand = re.sub(r"[^a-z0-9]", "", str(rec.get("b") or "").lower())
+    if not brand or brand in {"nobrand", "oem"}:
+        return None
+    name = str(rec.get("n") or "").lower()
+    toks = _DEAL_TOK_RE.findall(name)
+    sig: list[str] = []
+    for t in toks:
+        tc = t.replace("-", "")
+        if len(tc) < 4 or _DEAL_BAD_TOK_RE.match(tc):
+            continue
+        if tc not in sig:
+            sig.append(tc)
+    if not sig:
+        return None
+    # Require either one strong >=5-char code or two distinct >=4-char codes
+    if len(sig[0]) < 5 and len(sig) < 2:
+        return None
+    return (brand, tuple(sig[:2]))
+
+
+def compute_cross_store_deals(
+    records: list[dict],
+    weights: list[int],
+    slug: str = "",
+    max_deals: int = 16,
+) -> list[dict]:
+    """Find strict same-model price gaps between Kaspi.kz and DNS-Shop.kz."""
+    s_w = sum(weights) or 1
+    nw = [w / s_w for w in weights]
+    by_key: dict[tuple[str, tuple[str, ...]], dict[str, list[dict]]] = {}
+    for d in records:
+        if not d.get("main") or d.get("susp") or d.get("dup"):
+            continue
+        st = str(d.get("st") or "Kaspi.kz")
+        if st not in ("Kaspi.kz", "DNS-Shop.kz"):
+            continue
+        p = float(d.get("p") or 0)
+        if p <= 0:
+            continue
+        k = _deal_model_key(d)
+        if not k:
+            continue
+        idx = sum((d["s"][i] or 0) * nw[i] for i in range(min(8, len(d.get("s") or []))))
+        entry = {**d, "_idx": round(idx, 2)}
+        by_key.setdefault(k, {}).setdefault(st, []).append(entry)
+
+    deals: list[dict] = []
+    for smap in by_key.values():
+        if "Kaspi.kz" not in smap or "DNS-Shop.kz" not in smap:
+            continue
+        rk = min(smap["Kaspi.kz"], key=lambda x: x["p"])
+        rd = min(smap["DNS-Shop.kz"], key=lambda x: x["p"])
+        # Guard against mismatched configs/generations
+        if abs(rk["_idx"] - rd["_idx"]) > 7.0:
+            continue
+        for mk in ("m1", "m2"):
+            vk, vd = float(rk.get(mk) or 0), float(rd.get(mk) or 0)
+            if vk > 0 and vd > 0 and abs(vk - vd) / max(vk, vd) > 0.10:
+                vk = -1.0
+                break
+        if vk == -1.0:
+            continue
+        cheap, dear = (rk, rd) if rk["p"] <= rd["p"] else (rd, rk)
+        save_kzt = int(round(dear["p"] - cheap["p"]))
+        save_pct = int(round((1.0 - float(cheap["p"]) / float(dear["p"])) * 100.0))
+        if save_pct < 6 or save_pct > 55 or save_kzt < 3000:
+            continue
+        avg_idx = round((rk["_idx"] + rd["_idx"]) / 2.0, 1)
+        rank_score = min(save_pct, 45) * (0.5 + avg_idx / 100.0)
+        deals.append(
+            {
+                "slug": slug,
+                "title": strip_emoji(str(cheap.get("n") or "")),
+                "cheap_id": str(cheap["id"]),
+                "cheap_store": str(cheap.get("st") or ""),
+                "cheap_p": int(round(cheap["p"])),
+                "dear_id": str(dear["id"]),
+                "dear_store": str(dear.get("st") or ""),
+                "dear_p": int(round(dear["p"])),
+                "save_kzt": save_kzt,
+                "save_pct": save_pct,
+                "idx": avg_idx,
+                "_rank": rank_score,
+            }
+        )
+
+    deals.sort(key=lambda x: (-x["_rank"], -x["save_kzt"]))
+    trimmed = []
+    for item in deals[:max_deals]:
+        out = {k: v for k, v in item.items() if k != "_rank"}
+        trimmed.append(out)
+    return trimmed
+
+
 def compute_hub_picks(records: list[dict], weights: list[int]) -> dict:
     s_w = sum(weights) or 1
     nw = [w / s_w for w in weights]
@@ -680,6 +787,7 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
     total_errors = total_inferred = total_dups = total_discounted = 0
     total_stores: Counter[str] = Counter()
     categories_meta: list[dict] = []
+    all_deals_pool: list[dict] = []
     built_slugs: list[str] = []
 
     for cfg, records, audit in bundles:
@@ -694,9 +802,15 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
         if not clean_audit.get("data_updated_at"):
             clean_audit["data_updated_at"] = get_dataset_freshness(slug)
 
+        cross_deals = compute_cross_store_deals(clean_records, clean_cfg["presets"][0]["w"], slug=slug, max_deals=16)
+        all_deals_pool.extend(cross_deals[:3])
+
         cat_out = categories_dir / f"{slug}.json"
-        cat_bytes = _atomic_write_json(cat_out, {"cfg": clean_cfg, "records": clean_records, "audit": clean_audit})
-        print(f"  Exported {cat_out} ({cat_bytes:,} bytes, {len(clean_records)} records)")
+        cat_bytes = _atomic_write_json(
+            cat_out,
+            {"cfg": clean_cfg, "records": clean_records, "audit": clean_audit, "deals": cross_deals},
+        )
+        print(f"  Exported {cat_out} ({cat_bytes:,} bytes, {len(clean_records)} records, {len(cross_deals)} deals)")
 
         hp = compute_hub_picks(clean_records, clean_cfg["presets"][0]["w"])
         bd = clean_audit["breakdown"]
@@ -740,6 +854,18 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
     meth_out = studio_path / "data" / "methodology.json"
     meth_bytes = _atomic_write_json(meth_out, methodology_map)
 
+    # Pick top 12 cross-store arbitrage deals across categories (max 2 per category for diversity)
+    all_deals_pool.sort(key=lambda x: (-(min(x["save_pct"], 45) * (0.5 + x["idx"] / 100.0)), -x["save_kzt"]))
+    top_deals: list[dict] = []
+    cat_deal_counts: Counter[str] = Counter()
+    for deal in all_deals_pool:
+        if cat_deal_counts[deal["slug"]] >= 2:
+            continue
+        top_deals.append(deal)
+        cat_deal_counts[deal["slug"]] += 1
+        if len(top_deals) >= 12:
+            break
+
     manifest = {
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "category_count": len(categories_meta),
@@ -754,6 +880,7 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
             "inferred": total_inferred,
             "duplicates": total_dups,
         },
+        "top_deals": top_deals,
         "categories": categories_meta,
     }
     manifest_out = studio_path / "data" / "manifest.json"
