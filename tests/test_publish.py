@@ -1,4 +1,5 @@
 import gzip
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -6,13 +7,49 @@ import unittest
 
 import publish
 
+SAMPLE_HTML = b"<!doctype html><html><body>ok</body></html>"
+SAMPLE_JSON = b'{"ok":true,"items":[]}'
+SAMPLE_MANIFEST_JSON = json.dumps(
+    {
+        "category_count": len(publish.EXPECTED_CATEGORY_SLUGS),
+        "categories": [{"slug": slug} for slug in publish.EXPECTED_CATEGORY_SLUGS],
+    },
+    separators=(",", ":"),
+).encode("utf-8")
+SAMPLE_ASSET = b"/* asset */\n"
+SAMPLE_REDIRECTS = b"/gpus.html /gpus 301\n/global_monitors.html /global_monitors 301\n"
+SAMPLE_HEADERS = (
+    b"/*\n"
+    b"  X-Content-Type-Options: nosniff\n"
+    b"  X-Frame-Options: DENY\n"
+    b"  Content-Security-Policy: default-src 'self'\n"
+    b"\n"
+    b"/index.html\n"
+    b"  Cache-Control: public, max-age=0, must-revalidate\n"
+)
+SAMPLE_ROBOTS = b"User-agent: *\nAllow: /\n"
 
-def _create_valid_studio(studio_dir: Path, payload: bytes = b"<html><body>ok</body></html>") -> None:
+
+def _create_valid_studio(studio_dir: Path) -> None:
     studio_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("index.html", "global_monitors.html"):
-        (studio_dir / name).write_bytes(payload)
+    (studio_dir / "index.html").write_bytes(SAMPLE_HTML)
+    (studio_dir / "_redirects").write_bytes(SAMPLE_REDIRECTS)
+    (studio_dir / "_headers").write_bytes(SAMPLE_HEADERS)
+    (studio_dir / "robots.txt").write_bytes(SAMPLE_ROBOTS)
+
+    assets_dir = studio_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    for name in publish.EXPECTED_ASSET_FILES:
+        (assets_dir / name).write_bytes(SAMPLE_ASSET)
+
+    data_dir = studio_dir / "data"
+    cat_dir = data_dir / "categories"
+    cat_dir.mkdir(parents=True, exist_ok=True)
+    for name in publish.REQUIRED_DATA_FILES:
+        payload = SAMPLE_MANIFEST_JSON if name == "manifest.json" else SAMPLE_JSON
+        (data_dir / name).write_bytes(payload)
     for slug in publish.EXPECTED_CATEGORY_SLUGS:
-        (studio_dir / f"{slug}.html").write_bytes(payload)
+        (cat_dir / f"{slug}.json").write_bytes(SAMPLE_JSON)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -37,113 +74,184 @@ def _init_temp_repo(repo: Path) -> None:
 
 
 class TestPublishValidation(unittest.TestCase):
-    def test_expected_category_slugs_count_and_uniqueness(self):
+    def test_expected_spa_manifest_counts_and_uniqueness(self):
         self.assertEqual(len(publish.EXPECTED_CATEGORY_SLUGS), 17)
         self.assertEqual(len(set(publish.EXPECTED_CATEGORY_SLUGS)), 17)
+        self.assertEqual(len(publish.EXPECTED_ASSET_FILES), 8)
+        self.assertEqual(len(set(publish.EXPECTED_ASSET_FILES)), 8)
+        self.assertEqual(
+            set(publish.REQUIRED_ROOT_FILES),
+            {"index.html", "_redirects", "_headers", "robots.txt"},
+        )
+        self.assertEqual(
+            set(publish.REQUIRED_DATA_FILES),
+            {"manifest.json", "methodology.json", "global_monitors.json"},
+        )
 
     def test_valid_studio_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             studio = Path(tmp) / "studio"
             _create_valid_studio(studio)
-            html_files = publish.validate_studio_dir(studio)
-            self.assertEqual(len(html_files), 19)
+            files = publish.validate_studio_dir(studio)
+            # 4 root + 8 assets + 3 data root + 17 categories = 32 files
+            self.assertEqual(len(files), 32)
 
-    def test_missing_required_html_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            studio = Path(tmp) / "studio"
-            _create_valid_studio(studio)
-            (studio / "monitors.html").unlink()
-            with self.assertRaisesRegex(ValueError, "monitors.html"):
-                publish.validate_studio_dir(studio)
-
-    def test_missing_global_html_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            studio = Path(tmp) / "studio"
-            _create_valid_studio(studio)
-            (studio / "global_monitors.html").unlink()
-            with self.assertRaisesRegex(ValueError, "global_monitors.html"):
-                publish.validate_studio_dir(studio)
-
-    def test_probe_and_shot_temp_files_raise(self):
-        for name in ("_probe_test.html", "_shot_mobile.png"):
-            with self.subTest(temp_name=name):
+    def test_missing_required_files_raise(self):
+        missing_targets = (
+            "index.html",
+            "_redirects",
+            "_headers",
+            "robots.txt",
+            "assets/app.js",
+            "assets/monitors-db.js",
+            "data/manifest.json",
+            "data/methodology.json",
+            "data/global_monitors.json",
+            "data/categories/monitors.json",
+        )
+        for rel in missing_targets:
+            with self.subTest(missing=rel):
                 with tempfile.TemporaryDirectory() as tmp:
                     studio = Path(tmp) / "studio"
                     _create_valid_studio(studio)
-                    (studio / name).write_text("temp", encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, name):
+                    (studio / rel).unlink()
+                    with self.assertRaisesRegex(ValueError, Path(rel).name):
                         publish.validate_studio_dir(studio)
 
-    def test_nested_temp_file_raises(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            studio = Path(tmp) / "studio"
-            _create_valid_studio(studio)
-            nested = studio / "tmp"
-            nested.mkdir()
-            (nested / "_shot_nested.png").write_bytes(b"png")
-            with self.assertRaisesRegex(ValueError, "tmp/_shot_nested.png"):
-                publish.validate_studio_dir(studio)
+    def test_404_and_legacy_root_html_raise(self):
+        for bad_name in ("404.html", "gpus.html", "global_monitors.html"):
+            with self.subTest(bad_name=bad_name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    studio = Path(tmp) / "studio"
+                    _create_valid_studio(studio)
+                    (studio / bad_name).write_bytes(SAMPLE_HTML)
+                    with self.assertRaisesRegex(ValueError, bad_name):
+                        publish.validate_studio_dir(studio)
+
+    def test_probe_and_shot_temp_files_raise(self):
+        for rel in (
+            "_probe_test.html",
+            "_shot_mobile.png",
+            "assets/_probe_asset.js",
+            "data/_shot_nested.png",
+            "tmp/_shot_deep.png",
+        ):
+            with self.subTest(temp_rel=rel):
+                with tempfile.TemporaryDirectory() as tmp:
+                    studio = Path(tmp) / "studio"
+                    _create_valid_studio(studio)
+                    target = studio / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(b"temp")
+                    with self.assertRaisesRegex(ValueError, rel):
+                        publish.validate_studio_dir(studio)
 
     def test_oversized_file_raises_and_exact_limit_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             studio = Path(tmp) / "studio"
-            _create_valid_studio(studio, payload=b"a" * 1024)
+            _create_valid_studio(studio)
+            target = studio / "data" / "categories" / "cpus.json"
+            base = b'{"ok":true}'
+            padded_exact = base + b" " * (1024 - len(base))
+            target.write_bytes(padded_exact)
             # Exact limit passes.
             publish.validate_studio_dir(studio, max_file_bytes=1024)
             # Exceeding limit by 1 byte fails.
-            (studio / "cpus.html").write_bytes(b"a" * 1025)
-            with self.assertRaisesRegex(ValueError, "cpus.html"):
+            target.write_bytes(padded_exact + b" ")
+            with self.assertRaisesRegex(ValueError, "cpus.json"):
                 publish.validate_studio_dir(studio, max_file_bytes=1024)
+
+    def test_global_monitors_json_budget_raises_at_3_5_mb(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = Path(tmp) / "studio"
+            _create_valid_studio(studio)
+            gm = studio / "data" / "global_monitors.json"
+            base = b'{"records":[]}'
+            gm.write_bytes(base + b" " * (3_500_000 - len(base)))
+            with self.assertRaisesRegex(ValueError, "global_monitors"):
+                publish.validate_studio_dir(studio)
+
+    def test_invalid_json_raises(self):
+        for rel in (
+            "data/manifest.json",
+            "data/methodology.json",
+            "data/global_monitors.json",
+            "data/categories/gpus.json",
+        ):
+            with self.subTest(bad_json=rel):
+                with tempfile.TemporaryDirectory() as tmp:
+                    studio = Path(tmp) / "studio"
+                    _create_valid_studio(studio)
+                    (studio / rel).write_text("{broken json", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, Path(rel).name):
+                        publish.validate_studio_dir(studio)
 
 
 class TestPublishStagingAndStats(unittest.TestCase):
-    def test_stage_publish_dir_copies_only_html_and_writes_metadata(self):
+    def test_stage_publish_dir_recursive_preserves_metadata_and_skips_junk(self):
         with tempfile.TemporaryDirectory() as tmp:
             studio = Path(tmp) / "studio"
             staging = Path(tmp) / "staging"
-            studio.mkdir()
-            (studio / "index.html").write_text("<h1>Index</h1>", encoding="utf-8")
-            (studio / "monitors.html").write_text("<h1>Monitors</h1>", encoding="utf-8")
+            _create_valid_studio(studio)
+
+            # Add junk that must NOT be staged
             (studio / ".hidden.html").write_text("secret", encoding="utf-8")
             (studio / "notes.txt").write_text("ignore me", encoding="utf-8")
+            (studio / "legacy.html").write_text("ignore me", encoding="utf-8")
+            (studio / "assets" / ".DS_Store").write_bytes(b"junk")
+            (studio / "assets" / "__pycache__").mkdir()
+            (studio / "assets" / "__pycache__" / "x.pyc").write_bytes(b"pyc")
+            (studio / "data" / ".secret.json").write_text("{}", encoding="utf-8")
+            (studio / "data" / "__pycache__").mkdir()
+            (studio / "data" / "__pycache__" / "y.pyc").write_bytes(b"pyc")
+            (studio / "data" / "_probe_tmp.json").write_text("{}", encoding="utf-8")
+            (studio / "data" / "categories" / "_shot_x.png").write_bytes(b"png")
             (studio / "subdir").mkdir()
             (studio / "subdir" / "junk.html").write_text("nested junk", encoding="utf-8")
-            (studio / "dir.html").mkdir()
 
             publish.stage_publish_dir(studio, staging)
 
-            names = sorted(p.relative_to(staging).as_posix() for p in staging.rglob("*"))
-            self.assertEqual(names, ["_headers", "index.html", "monitors.html", "robots.txt"])
+            staged_files = sorted(
+                p.relative_to(staging).as_posix() for p in staging.rglob("*") if p.is_file()
+            )
+            expected = sorted(
+                [
+                    *publish.REQUIRED_ROOT_FILES,
+                    *(f"assets/{name}" for name in publish.EXPECTED_ASSET_FILES),
+                    *(f"data/{name}" for name in publish.REQUIRED_DATA_FILES),
+                    *(f"data/categories/{slug}.json" for slug in publish.EXPECTED_CATEGORY_SLUGS),
+                ]
+            )
+            self.assertEqual(staged_files, expected)
 
-            headers = (staging / "_headers").read_text(encoding="utf-8")
-            self.assertIn("X-Content-Type-Options: nosniff", headers)
-            self.assertIn("Referrer-Policy: strict-origin-when-cross-origin", headers)
-            self.assertIn("Cache-Control: public, max-age=300, must-revalidate", headers)
-            self.assertEqual(headers, publish.HEADERS_CONTENT)
+            # Generated Cloudflare metadata preserved verbatim
+            self.assertEqual((staging / "_headers").read_bytes(), SAMPLE_HEADERS)
+            self.assertEqual((staging / "_redirects").read_bytes(), SAMPLE_REDIRECTS)
+            self.assertEqual((staging / "robots.txt").read_bytes(), SAMPLE_ROBOTS)
 
-            robots = (staging / "robots.txt").read_text(encoding="utf-8")
-            self.assertEqual(robots, "User-agent: *\nAllow: /\n")
-
-    def test_compute_bundle_stats_accurate_metrics(self):
+    def test_compute_bundle_stats_recursive_metrics(self):
         with tempfile.TemporaryDirectory() as tmp:
             bundle = Path(tmp) / "bundle"
-            bundle.mkdir()
+            (bundle / "assets").mkdir(parents=True)
+            (bundle / "data" / "categories").mkdir(parents=True)
             small = b"hello world"
-            large = b"kaspi benchmark html " * 500
-            (bundle / "small.html").write_bytes(small)
-            (bundle / "large.html").write_bytes(large)
+            large = b"kaspi benchmark json " * 500
+            (bundle / "index.html").write_bytes(small)
+            (bundle / "assets" / "app.js").write_bytes(b"console.log(1);")
+            (bundle / "data" / "categories" / "gpus.json").write_bytes(large)
 
             stats = publish.compute_bundle_stats(bundle)
-            expected_raw = len(small) + len(large)
-            expected_gzip = len(gzip.compress(small, compresslevel=6, mtime=0)) + len(
-                gzip.compress(large, compresslevel=6, mtime=0)
+            mid = b"console.log(1);"
+            expected_raw = len(small) + len(mid) + len(large)
+            expected_gzip = sum(
+                len(gzip.compress(chunk, compresslevel=6, mtime=0)) for chunk in (small, mid, large)
             )
-            self.assertEqual(stats["file_count"], 2)
+            self.assertEqual(stats["file_count"], 3)
             self.assertEqual(stats["total_raw_bytes"], expected_raw)
             self.assertEqual(stats["total_gzip_bytes"], expected_gzip)
             self.assertAlmostEqual(stats["total_raw_mb"], expected_raw / (1024 * 1024))
             self.assertAlmostEqual(stats["total_gzip_mb"], expected_gzip / (1024 * 1024))
-            self.assertEqual(stats["largest_file"], "large.html")
+            self.assertEqual(stats["largest_file"], "data/categories/gpus.json")
             self.assertEqual(stats["largest_raw_bytes"], len(large))
             self.assertEqual(
                 stats["largest_gzip_bytes"],
@@ -176,25 +284,36 @@ class TestOrphanCommit(unittest.TestCase):
             main_sha_before = _git(repo, "rev-parse", "main")
             index_bytes_before = (repo / ".git" / "index").read_bytes()
 
-            staging1.mkdir()
+            (staging1 / "assets").mkdir(parents=True)
+            (staging1 / "data").mkdir(parents=True)
             (staging1 / "index.html").write_text("v1", encoding="utf-8")
-            (staging1 / "robots.txt").write_text("User-agent: *\nAllow: /\n", encoding="utf-8")
+            (staging1 / "_redirects").write_text("/gpus.html /gpus 301\n", encoding="utf-8")
+            (staging1 / "_headers").write_text("/*\n  X-Content-Type-Options: nosniff\n", encoding="utf-8")
+            (staging1 / "assets" / "app.js").write_text("/* v1 */", encoding="utf-8")
+            (staging1 / "data" / "manifest.json").write_text('{"v":1}', encoding="utf-8")
 
             sha1 = publish.create_orphan_commit(repo, staging1, "deploy", "snapshot 1")
             self.assertEqual(_git(repo, "rev-list", "--count", "deploy"), "1")
             self.assertEqual(_git(repo, "show", "-s", "--format=%P", "deploy"), "")
             self.assertEqual(_git(repo, "show", "deploy:index.html"), "v1")
+            self.assertEqual(_git(repo, "show", "deploy:assets/app.js"), "/* v1 */")
+            self.assertEqual(_git(repo, "show", "deploy:data/manifest.json"), '{"v":1}')
 
             # Run a second time: must still be a single orphan commit with updated content.
-            staging2.mkdir()
+            (staging2 / "assets").mkdir(parents=True)
             (staging2 / "index.html").write_text("v2", encoding="utf-8")
+            (staging2 / "assets" / "app.js").write_text("/* v2 */", encoding="utf-8")
             sha2 = publish.create_orphan_commit(repo, staging2, "deploy", "snapshot 2")
 
             self.assertNotEqual(sha1, sha2)
             self.assertEqual(_git(repo, "rev-list", "--count", "deploy"), "1")
             self.assertEqual(_git(repo, "show", "-s", "--format=%P", "deploy"), "")
             self.assertEqual(_git(repo, "show", "deploy:index.html"), "v2")
-            self.assertEqual(_git(repo, "ls-tree", "--name-only", "deploy"), "index.html")
+            self.assertEqual(_git(repo, "show", "deploy:assets/app.js"), "/* v2 */")
+            self.assertEqual(
+                sorted(_git(repo, "ls-tree", "-r", "--name-only", "deploy").splitlines()),
+                ["assets/app.js", "index.html"],
+            )
 
             # Current branch, index, and working tree must be completely untouched.
             self.assertEqual(_git(repo, "symbolic-ref", "--short", "HEAD"), "main")

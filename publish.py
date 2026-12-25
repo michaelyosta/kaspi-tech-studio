@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Release CLI for publishing generated Kaspi Tech Studio HTML to an orphan git branch.
+"""Release CLI for publishing generated Kaspi Tech Studio SPA to an orphan git branch.
 
-Builds (optionally), tests (optionally), validates, stages static HTML with
-Cloudflare Pages metadata (`_headers`, `robots.txt`), creates a single-commit
-orphan snapshot on the target branch without touching the active branch or
-working tree, and force-pushes it to the configured remote.
+Builds (optionally), tests (optionally), validates, stages the SPA shell,
+assets, lazy JSON datasets, and Cloudflare Pages metadata (`_redirects`,
+`_headers`, `robots.txt`), creates a single-commit orphan snapshot on the target
+branch without touching the active branch or working tree, and force-pushes it
+to the configured remote.
 
 Uses only the Python standard library.
 """
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import gzip
+import json
 import os
 from pathlib import Path
 import shutil
@@ -41,36 +43,73 @@ EXPECTED_CATEGORY_SLUGS: tuple[str, ...] = (
     "meat_grinders",
 )
 
-REQUIRED_EXTRA_FILES: tuple[str, ...] = (
-    "index.html",
-    "global_monitors.html",
+EXPECTED_ASSET_FILES: tuple[str, ...] = (
+    "theme.css",
+    "app.css",
+    "icons.js",
+    "utils.js",
+    "app.js",
+    "hub.js",
+    "category.js",
+    "monitors-db.js",
 )
 
+REQUIRED_ROOT_FILES: tuple[str, ...] = (
+    "index.html",
+    "_redirects",
+    "_headers",
+    "robots.txt",
+)
+
+REQUIRED_DATA_FILES: tuple[str, ...] = (
+    "manifest.json",
+    "methodology.json",
+    "global_monitors.json",
+)
+
+STAGE_SUBDIRS: tuple[str, ...] = ("assets", "data")
 TEMP_FILE_PREFIXES: tuple[str, ...] = ("_probe_", "_shot_")
 DEFAULT_MAX_FILE_BYTES = 24 * 1024 * 1024
+MAX_GLOBAL_MONITORS_JSON_BYTES = 3_500_000
 DEFAULT_BRANCH = "deploy"
 DEFAULT_REMOTE = "origin"
 DEFAULT_STUDIO_DIR = "studio"
 DEFAULT_URL = "https://bench.showalove.ru"
 
-HEADERS_CONTENT = (
-    "/*\n"
-    "  X-Content-Type-Options: nosniff\n"
-    "  Referrer-Policy: strict-origin-when-cross-origin\n"
-    "\n"
-    "/*.html\n"
-    "  Cache-Control: public, max-age=300, must-revalidate\n"
-)
 
-ROBOTS_CONTENT = "User-agent: *\nAllow: /\n"
+def _required_rel_paths() -> tuple[str, ...]:
+    paths: list[str] = list(REQUIRED_ROOT_FILES)
+    paths.extend(f"assets/{name}" for name in EXPECTED_ASSET_FILES)
+    paths.extend(f"data/{name}" for name in REQUIRED_DATA_FILES)
+    paths.extend(f"data/categories/{slug}.json" for slug in EXPECTED_CATEGORY_SLUGS)
+    return tuple(paths)
 
 
-def _required_html_names() -> tuple[str, ...]:
-    return REQUIRED_EXTRA_FILES + tuple(f"{slug}.html" for slug in EXPECTED_CATEGORY_SLUGS)
+def _is_skipped_entry(rel_parts: tuple[str, ...]) -> bool:
+    return any(
+        part.startswith(".") or part == "__pycache__" or part.startswith(TEMP_FILE_PREFIXES)
+        for part in rel_parts
+    )
 
 
-def _is_publishable_html(path: Path) -> bool:
-    return path.is_file() and not path.name.startswith(".") and path.name.endswith(".html")
+def _collect_stageable_files(studio_path: Path) -> list[Path]:
+    found: list[Path] = []
+    for name in REQUIRED_ROOT_FILES:
+        src = studio_path / name
+        if src.is_file():
+            found.append(src)
+    for subdir_name in STAGE_SUBDIRS:
+        subdir = studio_path / subdir_name
+        if not subdir.is_dir():
+            continue
+        for entry in sorted(subdir.rglob("*")):
+            if not entry.is_file():
+                continue
+            rel = entry.relative_to(studio_path)
+            if _is_skipped_entry(rel.parts):
+                continue
+            found.append(entry)
+    return sorted(found, key=lambda p: p.relative_to(studio_path).as_posix())
 
 
 def validate_studio_dir(
@@ -78,15 +117,30 @@ def validate_studio_dir(
     *,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
 ) -> list[Path]:
-    """Validate studio output before staging and return top-level HTML files."""
+    """Validate SPA studio output before staging and return publishable files."""
     studio_path = Path(studio_dir)
     if not studio_path.is_dir():
         raise ValueError(f"Studio directory does not exist or is not a directory: {studio_path}")
 
-    missing = [name for name in _required_html_names() if not (studio_path / name).is_file()]
+    missing = [rel for rel in _required_rel_paths() if not (studio_path / rel).is_file()]
     if missing:
         raise ValueError(
-            f"Missing required HTML file(s) in {studio_path}: {', '.join(missing)}"
+            f"Missing required SPA file(s) in {studio_path}: {', '.join(missing)}"
+        )
+
+    if (studio_path / "404.html").exists():
+        raise ValueError(
+            f"Forbidden top-level 404.html found in {studio_path} (breaks Cloudflare Pages SPA fallback)."
+        )
+
+    extra_html = sorted(
+        p.name
+        for p in studio_path.iterdir()
+        if p.is_file() and p.suffix.lower() == ".html" and p.name != "index.html"
+    )
+    if extra_html:
+        raise ValueError(
+            f"Unexpected legacy top-level HTML file(s) in {studio_path}: {', '.join(extra_html)}"
         )
 
     temp_artifacts: list[str] = []
@@ -111,34 +165,61 @@ def validate_studio_dir(
             f"File(s) exceed Cloudflare Pages safety limit in {studio_path}: {', '.join(oversized)}"
         )
 
-    return sorted(
-        (p for p in studio_path.iterdir() if _is_publishable_html(p)),
-        key=lambda p: p.name,
+    gm_path = studio_path / "data" / "global_monitors.json"
+    gm_size = gm_path.stat().st_size
+    if gm_size >= MAX_GLOBAL_MONITORS_JSON_BYTES:
+        raise ValueError(
+            f"data/global_monitors.json exceeds {MAX_GLOBAL_MONITORS_JSON_BYTES:,} byte budget ({gm_size:,} bytes)"
+        )
+
+    parsed_data: dict[str, object] = {}
+    all_json_paths = (
+        "data/manifest.json",
+        "data/methodology.json",
+        "data/global_monitors.json",
+        *(f"data/categories/{slug}.json" for slug in EXPECTED_CATEGORY_SLUGS),
     )
+    for rel_json in all_json_paths:
+        jp = studio_path / rel_json
+        try:
+            obj = json.loads(jp.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Invalid JSON in {rel_json}: {exc}") from exc
+        if not isinstance(obj, dict):
+            raise ValueError(f"Expected JSON object in {rel_json}, got {type(obj).__name__}")
+        parsed_data[rel_json] = obj
+
+    manifest = parsed_data["data/manifest.json"]
+    expected_count = len(EXPECTED_CATEGORY_SLUGS)
+    if manifest.get("category_count") != expected_count:
+        raise ValueError(
+            f"manifest.json category_count mismatch: got {manifest.get('category_count')!r}, expected {expected_count}"
+        )
+    cats = manifest.get("categories")
+    if not isinstance(cats, list) or len(cats) != expected_count:
+        got_len = len(cats) if isinstance(cats, list) else type(cats).__name__
+        raise ValueError(
+            f"manifest.json categories length mismatch: got {got_len!r}, expected {expected_count}"
+        )
+
+    return _collect_stageable_files(studio_path)
 
 
 def stage_publish_dir(studio_dir: Path | str, staging_dir: Path | str) -> list[Path]:
-    """Copy only top-level non-hidden `*.html` files and write `_headers` & `robots.txt`."""
+    """Copy clean SPA tree (`index.html`, `_redirects`, `_headers`, `robots.txt`, `assets/`, `data/`)."""
     studio_path = Path(studio_dir)
     staging_path = Path(staging_dir)
     staging_path.mkdir(parents=True, exist_ok=True)
 
     staged: list[Path] = []
-    for src in sorted(studio_path.iterdir(), key=lambda p: p.name):
-        if _is_publishable_html(src):
-            dst = staging_path / src.name
-            shutil.copy2(src, dst)
-            staged.append(dst)
+    for src in _collect_stageable_files(studio_path):
+        rel = src.relative_to(studio_path)
+        dst = staging_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        staged.append(dst)
 
-    headers_path = staging_path / "_headers"
-    headers_path.write_text(HEADERS_CONTENT, encoding="utf-8", newline="\n")
-    staged.append(headers_path)
-
-    robots_path = staging_path / "robots.txt"
-    robots_path.write_text(ROBOTS_CONTENT, encoding="utf-8", newline="\n")
-    staged.append(robots_path)
-
-    return sorted(staged, key=lambda p: p.name)
+    return sorted(staged, key=lambda p: p.relative_to(staging_path).as_posix())
 
 
 def compute_bundle_stats(directory: Path | str) -> dict[str, object]:
@@ -224,7 +305,6 @@ def create_orphan_commit(
     git_dir_out = _run_git(["rev-parse", "--absolute-git-dir"], cwd=repo_path).stdout.strip()
     git_dir = Path(git_dir_out)
 
-    # Guard against overwriting the user's currently checked-out branch ref.
     head_check = subprocess.run(
         ["git", f"--git-dir={git_dir}", "symbolic-ref", "--quiet", "--short", "HEAD"],
         cwd=repo_path,
@@ -273,17 +353,17 @@ def create_orphan_commit(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build, verify, and publish studio/ HTML to an orphan deploy branch."
+        description="Build, verify, and publish studio/ SPA bundle to an orphan deploy branch."
     )
     parser.add_argument(
         "--with-global",
         action="store_true",
-        help="Also rebuild global_monitors.html using global_monitors.py --offline.",
+        help="Rebuild global_monitors.json (and meta) via global_monitors.py --offline before build_studio.py.",
     )
     parser.add_argument(
         "--skip-build",
         action="store_true",
-        help="Skip running build_studio.py (and global_monitors.py).",
+        help="Skip running global_monitors.py / build_studio.py.",
     )
     parser.add_argument(
         "--skip-tests",
@@ -313,7 +393,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--studio-dir",
         default=DEFAULT_STUDIO_DIR,
-        help=f"Path to generated studio HTML directory (default: {DEFAULT_STUDIO_DIR}).",
+        help=f"Path to generated studio SPA directory (default: {DEFAULT_STUDIO_DIR}).",
     )
     parser.add_argument(
         "--url",
@@ -363,8 +443,6 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if not args.skip_build:
-            print(f"[1/5] Building studio via {sys.executable} build_studio.py ...")
-            subprocess.run([sys.executable, "build_studio.py"], cwd=repo_root, check=True)
             if args.with_global:
                 print(
                     f"[1/5] Rebuilding global monitors via {sys.executable} global_monitors.py --offline ..."
@@ -374,6 +452,8 @@ def main(argv: list[str] | None = None) -> int:
                     cwd=repo_root,
                     check=True,
                 )
+            print(f"[1/5] Building studio via {sys.executable} build_studio.py ...")
+            subprocess.run([sys.executable, "build_studio.py"], cwd=repo_root, check=True)
 
         if not args.skip_tests:
             print(f"[2/5] Running tests via {sys.executable} -m unittest discover -s tests ...")
@@ -388,7 +468,7 @@ def main(argv: list[str] | None = None) -> int:
 
         with tempfile.TemporaryDirectory(prefix="kaspi_publish_") as tmp_dir:
             staging_dir = Path(tmp_dir) / "site"
-            print(f"[4/5] Staging HTML, _headers, and robots.txt into {staging_dir} ...")
+            print(f"[4/5] Staging SPA bundle into {staging_dir} ...")
             stage_publish_dir(studio_dir, staging_dir)
             stats = compute_bundle_stats(staging_dir)
 
@@ -396,7 +476,7 @@ def main(argv: list[str] | None = None) -> int:
             if not message:
                 stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 message = (
-                    f"Deploy studio snapshot ({stamp}) — "
+                    f"Deploy studio SPA snapshot ({stamp}) — "
                     f"{stats['file_count']} files, {stats['total_raw_mb']:.2f} MiB"
                 )
 

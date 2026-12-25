@@ -6,8 +6,10 @@ import unittest
 
 from global_monitors import (
     PRESETS,
+    _safe_json_for_script,
     analyze_global_monitors,
     build_global_monitors_dashboard,
+    export_global_monitors_json,
     filter_global_monitors_for_preset,
     parse_buildcores_monitor,
     parse_kaspi_monitor,
@@ -286,21 +288,39 @@ class TestGlobalMonitors(unittest.TestCase):
             _sample_open_db_monitors(), usd_lookup={"tok:pg32ucdm": 1199.0}, kaspi_csv=None, kaspi_raw=None
         )
         with tempfile.TemporaryDirectory() as td:
-            out = build_global_monitors_dashboard(records, meta, out_path=Path(td) / "global_monitors.html")
-            self.assertTrue(out.exists())
-            txt = out.read_text(encoding="utf-8")
-            self.assertIn("Единая база мониторов: Open DB + Kaspi / Китай", txt)
-            self.assertIn("sourceBar", txt)
-            self.assertIn("selPsu", txt)
-            self.assertIn("vizTabs", txt)
-            self.assertIn("pane_heatmap", txt)
-            self.assertIn("pane_ladder", txt)
-            self.assertIn("pane_scale", txt)
-            self.assertIn("buildRadarSVG", txt)
-            self.assertIn("findSmartAlternatives", txt)
-            self.assertIn("buildScaleSVG", txt)
-            self.assertIn("PG32UCDM", txt)
-            self.assertNotIn("__DATA_JSON__", txt)
+            out_compat = build_global_monitors_dashboard(records, meta, out_path=Path(td) / "global_monitors.json")
+            out_direct = export_global_monitors_json(records, meta, out_path=Path(td) / "gm_direct.json")
+            self.assertTrue(out_compat.exists())
+            self.assertTrue(out_direct.exists())
+            raw_text = out_compat.read_text(encoding="utf-8")
+            self.assertEqual(raw_text, out_direct.read_text(encoding="utf-8"))
+            self.assertLess(len(raw_text.encode("utf-8")), 3_500_000)
+            self.assertTrue(raw_text.startswith("{"))
+            self.assertNotIn("<script", raw_text.lower())
+
+            payload = json.loads(raw_text)
+            for key in ("meta", "presets", "score_labels", "methodology", "records"):
+                self.assertIn(key, payload)
+            self.assertEqual(payload["meta"]["clean_total"], len(payload["records"]))
+            self.assertEqual(len(payload["score_labels"]), 8)
+            self.assertEqual(len(payload["methodology"]["criteria"]), 8)
+            self.assertGreaterEqual(len(payload["presets"]), 4)
+            self.assertTrue(any("PG32UCDM" in r["n"] for r in payload["records"]))
+
+        # Verify SPA module retains dashboard views & interactive builders
+        gm_js = Path("web/assets/monitors-db.js").read_text(encoding="utf-8")
+        for token in (
+            "sourceBar",
+            "selPsu",
+            "vizTabs",
+            "pane_heatmap",
+            "pane_ladder",
+            "pane_scale",
+            "buildRadarSVG",
+            "buildScaleSVG",
+            "findSmartAlternatives",
+        ):
+            self.assertIn(token, gm_js, f"Missing {token} in web/assets/monitors-db.js")
 
     def test_panel_classification_avoids_philips_ips_and_va1903h_va(self):
         philips_va = {
@@ -360,19 +380,38 @@ class TestGlobalMonitors(unittest.TestCase):
 
     def test_xss_script_breakout_escaped_and_ui_fixes_present(self):
         evil = _sample_open_db_monitors()[0]
-        evil["metadata"]["name"] = 'ASUS PG32UCDM </script><script>alert(1)</script>'
+        evil["metadata"]["name"] = "ASUS PG32UCDM </script><script>alert(1)</script>"
         records, meta = analyze_global_monitors([evil], kaspi_csv=None, kaspi_raw=None)
         with tempfile.TemporaryDirectory() as td:
-            out = build_global_monitors_dashboard(records, meta, out_path=Path(td) / "evil.html")
-            html_txt = out.read_text(encoding="utf-8")
-            self.assertNotIn("</script><script>alert(1)", html_txt)
-            self.assertIn("\\u003c/script\\u003e", html_txt)
-            # Verify P0 UI fixes in emitted template
-            self.assertIn('res: "FHD 1080p"', html_txt)
-            self.assertIn("function heatmapResBucket(d)", html_txt)
-            self.assertIn("function safeUrl(u)", html_txt)
-            self.assertIn("function csvCell(v)", html_txt)
-            self.assertIn("+ ((a.pk || 9e8) - (b.pk || 9e8)) / 50000", html_txt)
+            out = export_global_monitors_json(records, meta, out_path=Path(td) / "evil.json")
+            raw_json = out.read_text(encoding="utf-8")
+            # Output is pure valid JSON (no HTML shell / unescaped structure corruption)
+            self.assertTrue(raw_json.startswith("{"))
+            parsed = json.loads(raw_json)
+            self.assertEqual(parsed["records"][0]["n"], evil["metadata"]["name"])
+            self.assertEqual(len(parsed["records"]), 1)
+
+        escaped_inline = _safe_json_for_script({"n": evil["metadata"]["name"]})
+        self.assertNotIn("</script><script>alert(1)", escaped_inline)
+        self.assertIn("\\u003c/script\\u003e", escaped_inline)
+
+        # Verify P0 UI/XSS fixes retained in SPA JS modules
+        gm_js = Path("web/assets/monitors-db.js").read_text(encoding="utf-8")
+        utils_js = Path("web/assets/utils.js").read_text(encoding="utf-8")
+
+        for token in (
+            "FHD 1080p",
+            "function heatmapResBucket(d)",
+            "buildRadarSVG",
+            "buildScaleSVG",
+            "findSmartAlternatives",
+            "cmdPaletteModal",
+            "+ ((a.pk || 9e8) - (b.pk || 9e8)) / 50000",
+        ):
+            self.assertIn(token, gm_js, f"Missing {token} in web/assets/monitors-db.js")
+
+        for token in ("export function safeUrl(u)", "export function csvCell(v)", "cmdPaletteModal"):
+            self.assertIn(token, utils_js, f"Missing {token} in web/assets/utils.js")
 
 
 if __name__ == "__main__":

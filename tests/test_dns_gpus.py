@@ -82,7 +82,7 @@ class TestDnsGpus(unittest.TestCase):
         self.assertEqual(rec["specs"]["videocards*gpu memory type"], "GDDR6")
         self.assertEqual(rec["specs"]["videocards*number of fans"], "3")
 
-    def test_studio_gpus_bundle_and_html_include_both_stores(self):
+    def test_studio_gpus_bundle_and_spa_json_include_both_stores(self):
         bundle = json.loads(Path("data/gpus_studio.json").read_text(encoding="utf-8"))
         recs = bundle["records"]
         stores = {r.get("st") for r in recs}
@@ -101,12 +101,21 @@ class TestDnsGpus(unittest.TestCase):
         self.assertFalse(egpu[0]["main"])
         self.assertEqual(egpu[0]["seg"], "Внешние eGPU-боксы")
 
-        # Verify Studio GPU HTML includes store switcher & DNS links
-        html_txt = Path("studio/gpus.html").read_text(encoding="utf-8")
-        self.assertIn("Видеокарты (Kaspi + DNS)", html_txt)
-        self.assertIn("storeBar", html_txt)
-        self.assertIn("DNS-Shop.kz", html_txt)
-        self.assertIn("dns-shop.kz/product/", html_txt)
+        # Verify Studio SPA category JSON includes multi-store title & DNS product links (and no legacy HTML)
+        self.assertFalse(Path("studio/gpus.html").exists(), "Legacy studio/gpus.html should be removed")
+        spa_path = Path("studio/data/categories/gpus.json")
+        self.assertTrue(spa_path.is_file(), f"Missing {spa_path}")
+        spa_bundle = json.loads(spa_path.read_text(encoding="utf-8"))
+        self.assertIn("Видеокарты (Kaspi + DNS)", spa_bundle["cfg"]["title"])
+        spa_recs = spa_bundle["records"]
+        spa_stores = {r.get("st") for r in spa_recs}
+        self.assertIn("Kaspi.kz", spa_stores)
+        self.assertIn("DNS-Shop.kz", spa_stores)
+        self.assertTrue(any("dns-shop.kz/product/" in str(r.get("u", "")) for r in spa_recs))
+
+        # Store switcher UI stays present in SPA category module
+        cat_js = Path("web/assets/category.js").read_text(encoding="utf-8")
+        self.assertIn("storeBar", cat_js)
 
     def test_dns_audit_fixes_rating_ddr4_fans_and_high_confidence(self):
         # 1. Brand rating placeholder must NOT produce fake 5.0 rating

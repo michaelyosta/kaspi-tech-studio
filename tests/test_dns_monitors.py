@@ -95,16 +95,26 @@ class TestDnsMonitors(unittest.TestCase):
         self.assertIn("DNS-Shop.kz", stores)
         self.assertGreaterEqual(int((df["store"] == "DNS-Shop.kz").sum()), 600)
 
-        mon_html = Path("studio/monitors.html").read_text(encoding="utf-8")
-        self.assertIn("Мониторы (Kaspi + DNS)", mon_html)
-        self.assertIn("DNS-Shop.kz", mon_html)
-        self.assertIn("dns-shop.kz/product/", mon_html)
+        self.assertFalse(Path("studio/monitors.html").exists(), "Legacy studio/monitors.html should be removed")
+        mon_path = Path("studio/data/categories/monitors.json")
+        self.assertTrue(mon_path.is_file(), f"Missing {mon_path}")
+        mon_bundle = json.loads(mon_path.read_text(encoding="utf-8"))
+        self.assertIn("Мониторы (Kaspi + DNS)", mon_bundle["cfg"]["title"])
+        mon_recs = mon_bundle["records"]
+        mon_stores = {r.get("st") for r in mon_recs}
+        self.assertIn("Kaspi.kz", mon_stores)
+        self.assertIn("DNS-Shop.kz", mon_stores)
+        self.assertGreaterEqual(sum(1 for r in mon_recs if r.get("st") == "DNS-Shop.kz"), 600)
+        self.assertTrue(any("dns-shop.kz/product/" in str(r.get("u", "")) for r in mon_recs))
 
-        gm_path = Path("studio/global_monitors.html")
-        gm_html = gm_path.read_text(encoding="utf-8")
-        self.assertLess(gm_path.stat().st_size, 3_500_000)
-        self.assertIn("DNS-Shop.kz", gm_html)
-        self.assertIn("dns-shop.kz/product/", gm_html)
+        self.assertFalse(Path("studio/global_monitors.html").exists(), "Legacy studio/global_monitors.html should be removed")
+        gm_path = Path("studio/data/global_monitors.json")
+        self.assertTrue(gm_path.is_file(), f"Missing {gm_path}")
+        self.assertLess(gm_path.stat().st_size, 3_500_000, "global_monitors.json exceeds 3.5MB budget")
+        gm_data = json.loads(gm_path.read_text(encoding="utf-8"))
+        gm_recs = gm_data["records"]
+        self.assertTrue(any(r.get("st") == "DNS-Shop.kz" for r in gm_recs))
+        self.assertTrue(any("dns-shop.kz/product/" in str(r.get("ku", "")) for r in gm_recs))
 
 
 if __name__ == "__main__":

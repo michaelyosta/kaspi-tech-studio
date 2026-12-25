@@ -82,7 +82,7 @@ class TestDnsCpus(unittest.TestCase):
         self.assertEqual(rec["specs"]["cpus*socket"], "AM5")
         self.assertEqual(rec["specs"]["cpus*l3 cache capacity"], "192 МБ")
 
-    def test_studio_cpus_bundle_and_html_include_both_stores(self):
+    def test_studio_cpus_bundle_and_spa_json_include_both_stores(self):
         bundle = json.loads(Path("data/cpus_studio.json").read_text(encoding="utf-8"))
         recs = bundle["records"]
         stores = {r.get("st") for r in recs}
@@ -100,11 +100,19 @@ class TestDnsCpus(unittest.TestCase):
         self.assertEqual(r_13490[0]["f1"], "LGA1700")
         self.assertGreaterEqual(r_13490[0]["s"][0], 70)
 
-        # Verify Studio CPU HTML has multi-store title & DNS links
-        html_txt = Path("studio/cpus.html").read_text(encoding="utf-8")
-        self.assertIn("Процессоры (Kaspi + DNS)", html_txt)
-        self.assertIn("DNS-Shop.kz", html_txt)
-        self.assertIn("dns-shop.kz/product/", html_txt)
+        # Verify Studio SPA category JSON has multi-store title & DNS product links (and no legacy HTML)
+        self.assertFalse(Path("studio/cpus.html").exists(), "Legacy studio/cpus.html should be removed")
+        spa_path = Path("studio/data/categories/cpus.json")
+        self.assertTrue(spa_path.is_file(), f"Missing {spa_path}")
+        spa_bundle = json.loads(spa_path.read_text(encoding="utf-8"))
+        self.assertIn("Процессоры (Kaspi + DNS)", spa_bundle["cfg"]["title"])
+        spa_recs = spa_bundle["records"]
+        spa_stores = {r.get("st") for r in spa_recs}
+        self.assertIn("Kaspi.kz", spa_stores)
+        self.assertIn("DNS-Shop.kz", spa_stores)
+        spa_dns = [r for r in spa_recs if r.get("st") == "DNS-Shop.kz"]
+        self.assertGreaterEqual(len(spa_dns), 200)
+        self.assertTrue(any("dns-shop.kz/product/" in str(r.get("u", "")) for r in spa_dns))
 
 
 if __name__ == "__main__":

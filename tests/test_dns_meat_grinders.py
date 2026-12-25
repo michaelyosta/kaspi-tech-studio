@@ -106,7 +106,7 @@ class TestDnsMeatGrinders(unittest.TestCase):
             self.assertIsNotNone(rec_b)
             self.assertFalse(rec_b["in_stock"], f"Expected unavailable for avail={bad_avail!r}, url={bad_url!r}")
 
-    def test_studio_bundle_presets_methodology_and_html(self):
+    def test_studio_bundle_presets_methodology_and_spa_json(self):
         bundle = json.loads(Path("data/meat_grinders_studio.json").read_text(encoding="utf-8"))
         cfg, recs, audit = bundle["cfg"], bundle["records"], bundle["audit"]
 
@@ -135,12 +135,25 @@ class TestDnsMeatGrinders(unittest.TestCase):
             elif pr["id"] == "home":
                 self.assertTrue(all(r["b1"] is True for r in sub))
 
-        # Studio HTML check
-        html_txt = Path("studio/meat_grinders.html").read_text(encoding="utf-8")
-        self.assertIn("Мясорубки DNS", html_txt)
-        self.assertIn("dns-shop.kz/product/", html_txt)
-        self.assertIn('id="methodologyModal"', html_txt)
-        self.assertIn("Производительность (кг/мин)", html_txt)
+        # Studio SPA category JSON & methodology check (no legacy HTML)
+        self.assertFalse(Path("studio/meat_grinders.html").exists(), "Legacy studio/meat_grinders.html should be removed")
+        spa_path = Path("studio/data/categories/meat_grinders.json")
+        self.assertTrue(spa_path.is_file(), f"Missing {spa_path}")
+        spa_bundle = json.loads(spa_path.read_text(encoding="utf-8"))
+        self.assertIn("Мясорубки DNS", spa_bundle["cfg"]["title"])
+        self.assertIn("Производительность (кг/мин)", spa_bundle["cfg"]["score_labels"])
+        spa_recs = spa_bundle["records"]
+        self.assertGreaterEqual(len(spa_recs), 140)
+        self.assertTrue(all(r.get("st") == "DNS-Shop.kz" for r in spa_recs))
+        self.assertTrue(all("dns-shop.kz/product/" in str(r.get("u", "")) for r in spa_recs))
+        self.assertTrue(all("/product/analog/" not in str(r.get("u", "")).lower() for r in spa_recs))
+
+        meth_all = json.loads(Path("studio/data/methodology.json").read_text(encoding="utf-8"))
+        self.assertIn("meat_grinders", meth_all)
+        self.assertEqual(len(meth_all["meat_grinders"]["criteria"]), 8)
+
+        shell_html = Path("web/index.html").read_text(encoding="utf-8")
+        self.assertIn('id="methodologyModal"', shell_html)
 
 
 if __name__ == "__main__":
