@@ -87,6 +87,69 @@ class TestCommonUtilities(unittest.TestCase):
         res2 = filter_records_for_preset(recs, combo_preset)
         self.assertEqual([r["id"] for r in res2], ["ddr5_32"])
 
+    def test_apply_dedup_is_scoped_per_store_kaspi_and_dns_same_mkey_kept_separately(self):
+        """Same model key in Kaspi.kz and DNS-Shop.kz must NEVER collapse into each other."""
+        def rec(rid, store, price, mkey="msi|mpg274|1", idx=60):
+            return {
+                "id": rid, "st": store, "p": price, "main": True, "susp": False, "dup": False,
+                "twp": None, "s": [idx] * 8, "_mkey": mkey,
+            }
+
+        records = [
+            rec("k1", "Kaspi.kz", 100000),
+            rec("d1", "DNS-Shop.kz", 90000),
+            rec("k2", "Kaspi.kz", 120000),       # pricier Kaspi twin -> dup within Kaspi only
+            rec("d2", "DNS-Shop.kz", 95000),     # pricier DNS twin -> dup within DNS only
+        ]
+        ac = Counter()
+        apply_dedup_and_pareto(records, [1] * 8, ac)
+        by_id = {r["id"]: r for r in records}
+        self.assertFalse(by_id["k1"]["dup"], "Cheapest Kaspi listing was collapsed into DNS")
+        self.assertFalse(by_id["d1"]["dup"], "Cheapest DNS listing was collapsed into Kaspi")
+        self.assertTrue(by_id["k2"]["dup"])
+        self.assertTrue(by_id["d2"]["dup"])
+        # Cheaper-twin price must come from the SAME store
+        self.assertEqual(by_id["k2"]["twp"], 100000)
+        self.assertEqual(by_id["d2"]["twp"], 90000)
+        self.assertEqual(ac["duplicates_flagged"], 2)
+
+        # Only one listing per store -> nothing flagged at all
+        solo = [rec("k", "Kaspi.kz", 100000), rec("d", "DNS-Shop.kz", 100000)]
+        ac2 = Counter()
+        apply_dedup_and_pareto(solo, [1] * 8, ac2)
+        self.assertEqual([r["dup"] for r in solo], [False, False])
+        self.assertEqual(ac2["duplicates_flagged"], 0)
+
+    def test_compute_spec_confidence_penalizes_missing_flags(self):
+        base_sp = [[f"F{i}", f"value {i}"] for i in range(8)]
+        clean = {"sp": base_sp, "fl": [], "c1": "A", "c2": "B", "c3": "C", "c4": "D", "susp": False}
+        one = dict(clean, fl=["missing_brightness"])
+        three = dict(clean, fl=["missing_brightness", "missing_hdmi_ver", "missing_body_material"])
+        _, pct_clean, _ = compute_spec_confidence(clean)
+        lv_one, pct_one, _ = compute_spec_confidence(one)
+        _, pct_three, _ = compute_spec_confidence(three)
+        self.assertEqual(pct_clean, 96)
+        self.assertLess(pct_one, pct_clean, "missing_* flag must lower spec confidence")
+        self.assertNotEqual(pct_one, 96)
+        self.assertLess(pct_three, pct_one, "More missing_* flags must lower confidence further")
+        self.assertIn(lv_one, ("high", "med"))
+        # Never penalize unrelated informational flags
+        info = dict(clean, fl=["intel_microcode_note"])
+        self.assertEqual(compute_spec_confidence(info)[1], 96)
+
+    def test_filter_records_for_preset_supports_seg_and_seg_in(self):
+        recs = [
+            {"id": "mob", "seg": "Мобильные геймпады"},
+            {"id": "pc", "seg": "ПК-геймпады"},
+            {"id": "console", "seg": "Консольные (PS5 / Xbox / Switch)"},
+        ]
+        seg_pr = {"id": "mobile", "constraints": {"seg": "Мобильные геймпады"}}
+        self.assertEqual([r["id"] for r in filter_records_for_preset(recs, seg_pr)], ["mob"])
+        seg_in_pr = {"id": "console", "constraints": {"seg_in": ["Консольные (PS5 / Xbox / Switch)", "ПК-геймпады"]}}
+        self.assertEqual([r["id"] for r in filter_records_for_preset(recs, seg_in_pr)], ["pc", "console"])
+        # Unknown segment => empty, never "match everything"
+        self.assertEqual(filter_records_for_preset(recs, {"constraints": {"seg": "Нет такого"}}), [])
+
     def test_compute_trust_penalizes_scam_and_danger(self):
         clean_tr = compute_trust("Seasonic", 4.9, 50, [], {"seasonic"})
         scam_tr = compute_trust("NoName", 4.9, 50, ["psu_danger_bomb"], {"seasonic"})

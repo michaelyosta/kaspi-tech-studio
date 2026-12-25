@@ -2,10 +2,10 @@
 """Release CLI for publishing generated Kaspi Tech Studio SPA to an orphan git branch.
 
 Builds (optionally), tests (optionally), validates, stages the SPA shell,
-assets, lazy JSON datasets, and Cloudflare Pages metadata (`_redirects`,
-`_headers`, `robots.txt`), creates a single-commit orphan snapshot on the target
-branch without touching the active branch or working tree, and force-pushes it
-to the configured remote.
+assets, lazy JSON datasets (25 KZ categories), and Cloudflare Pages metadata
+(`_redirects`, `_headers`, `robots.txt`), creates a single-commit orphan snapshot
+on the target branch without touching the active branch or working tree, and
+force-pushes it to the configured remote.
 
 Uses only the Python standard library.
 """
@@ -34,12 +34,20 @@ EXPECTED_CATEGORY_SLUGS: tuple[str, ...] = (
     "psu",
     "coolers",
     "cases",
+    "laptops",
+    "smartphones",
+    "tablets",
+    "tvs",
     "mice",
     "keyboards",
     "headphones",
     "controllers",
-    "smartphones",
-    "tablets",
+    "fridges",
+    "washers",
+    "vacuums",
+    "robot_vacuums",
+    "coffee",
+    "kettles",
     "meat_grinders",
 )
 
@@ -51,7 +59,6 @@ EXPECTED_ASSET_FILES: tuple[str, ...] = (
     "app.js",
     "hub.js",
     "category.js",
-    "monitors-db.js",
 )
 
 REQUIRED_ROOT_FILES: tuple[str, ...] = (
@@ -64,13 +71,18 @@ REQUIRED_ROOT_FILES: tuple[str, ...] = (
 REQUIRED_DATA_FILES: tuple[str, ...] = (
     "manifest.json",
     "methodology.json",
-    "global_monitors.json",
+)
+
+FORBIDDEN_LEGACY_PATHS: tuple[str, ...] = (
+    "404.html",
+    "global_monitors.html",
+    "data/global_monitors.json",
+    "assets/monitors-db.js",
 )
 
 STAGE_SUBDIRS: tuple[str, ...] = ("assets", "data")
 TEMP_FILE_PREFIXES: tuple[str, ...] = ("_probe_", "_shot_")
 DEFAULT_MAX_FILE_BYTES = 24 * 1024 * 1024
-MAX_GLOBAL_MONITORS_JSON_BYTES = 3_500_000
 DEFAULT_BRANCH = "deploy"
 DEFAULT_REMOTE = "origin"
 DEFAULT_STUDIO_DIR = "studio"
@@ -128,10 +140,11 @@ def validate_studio_dir(
             f"Missing required SPA file(s) in {studio_path}: {', '.join(missing)}"
         )
 
-    if (studio_path / "404.html").exists():
-        raise ValueError(
-            f"Forbidden top-level 404.html found in {studio_path} (breaks Cloudflare Pages SPA fallback)."
-        )
+    for rel in FORBIDDEN_LEGACY_PATHS:
+        if (studio_path / rel).exists():
+            raise ValueError(
+                f"Forbidden legacy file found in {studio_path}: {rel}"
+            )
 
     extra_html = sorted(
         p.name
@@ -165,18 +178,10 @@ def validate_studio_dir(
             f"File(s) exceed Cloudflare Pages safety limit in {studio_path}: {', '.join(oversized)}"
         )
 
-    gm_path = studio_path / "data" / "global_monitors.json"
-    gm_size = gm_path.stat().st_size
-    if gm_size >= MAX_GLOBAL_MONITORS_JSON_BYTES:
-        raise ValueError(
-            f"data/global_monitors.json exceeds {MAX_GLOBAL_MONITORS_JSON_BYTES:,} byte budget ({gm_size:,} bytes)"
-        )
-
-    parsed_data: dict[str, object] = {}
+    parsed_data: dict[str, dict] = {}
     all_json_paths = (
         "data/manifest.json",
         "data/methodology.json",
-        "data/global_monitors.json",
         *(f"data/categories/{slug}.json" for slug in EXPECTED_CATEGORY_SLUGS),
     )
     for rel_json in all_json_paths:
@@ -200,6 +205,17 @@ def validate_studio_dir(
         got_len = len(cats) if isinstance(cats, list) else type(cats).__name__
         raise ValueError(
             f"manifest.json categories length mismatch: got {got_len!r}, expected {expected_count}"
+        )
+
+    methodology = parsed_data["data/methodology.json"]
+    meth_keys = set(methodology.keys())
+    expected_keys = set(EXPECTED_CATEGORY_SLUGS)
+    if meth_keys != expected_keys:
+        missing_m = sorted(expected_keys - meth_keys)
+        extra_m = sorted(meth_keys - expected_keys)
+        raise ValueError(
+            f"methodology.json keys mismatch (got {len(meth_keys)}, expected {expected_count}): "
+            f"missing={missing_m}, extra={extra_m}"
         )
 
     return _collect_stageable_files(studio_path)
@@ -356,14 +372,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Build, verify, and publish studio/ SPA bundle to an orphan deploy branch."
     )
     parser.add_argument(
-        "--with-global",
-        action="store_true",
-        help="Rebuild global_monitors.json (and meta) via global_monitors.py --offline before build_studio.py.",
-    )
-    parser.add_argument(
         "--skip-build",
         action="store_true",
-        help="Skip running global_monitors.py / build_studio.py.",
+        help="Skip running build_studio.py.",
     )
     parser.add_argument(
         "--skip-tests",
@@ -443,32 +454,23 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if not args.skip_build:
-            if args.with_global:
-                print(
-                    f"[1/5] Rebuilding global monitors via {sys.executable} global_monitors.py --offline ..."
-                )
-                subprocess.run(
-                    [sys.executable, "global_monitors.py", "--offline"],
-                    cwd=repo_root,
-                    check=True,
-                )
-            print(f"[1/5] Building studio via {sys.executable} build_studio.py ...")
+            print(f"[1/4] Building studio via {sys.executable} build_studio.py ...")
             subprocess.run([sys.executable, "build_studio.py"], cwd=repo_root, check=True)
 
         if not args.skip_tests:
-            print(f"[2/5] Running tests via {sys.executable} -m unittest discover -s tests ...")
+            print(f"[2/4] Running tests via {sys.executable} -m unittest discover -s tests ...")
             subprocess.run(
                 [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
                 cwd=repo_root,
                 check=True,
             )
 
-        print(f"[3/5] Validating {studio_dir} ...")
+        print(f"[3/4] Validating {studio_dir} ...")
         validate_studio_dir(studio_dir)
 
         with tempfile.TemporaryDirectory(prefix="kaspi_publish_") as tmp_dir:
             staging_dir = Path(tmp_dir) / "site"
-            print(f"[4/5] Staging SPA bundle into {staging_dir} ...")
+            print(f"[4/4] Staging SPA bundle into {staging_dir} ...")
             stage_publish_dir(studio_dir, staging_dir)
             stats = compute_bundle_stats(staging_dir)
 
@@ -483,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
             commit_sha = create_orphan_commit(repo_root, staging_dir, args.branch, message)
 
         if not args.dry_run:
-            print(f"[5/5] Force-pushing {args.branch} to {args.remote} ...")
+            print(f"Force-pushing {args.branch} to {args.remote} ...")
             subprocess.run(
                 [
                     "git",
@@ -495,7 +497,7 @@ def main(argv: list[str] | None = None) -> int:
                 check=True,
             )
         else:
-            print("[5/5] Dry run enabled; skipping git push.")
+            print("Dry run enabled; skipping git push.")
 
         print(
             _format_summary(

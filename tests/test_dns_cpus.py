@@ -91,6 +91,8 @@ class TestDnsCpus(unittest.TestCase):
 
         dns_recs = [r for r in recs if r.get("st") == "DNS-Shop.kz"]
         self.assertGreaterEqual(len(dns_recs), 200)
+        # Fresh store.sqlite import: exactly 278 DNS CPUs
+        self.assertEqual(len(dns_recs), 278)
         high_cf = sum(1 for r in dns_recs if r.get("cf") == "high")
         self.assertGreater(high_cf / len(dns_recs), 0.95, "Expected >95% of DNS CPUs to have high confidence")
 
@@ -112,6 +114,7 @@ class TestDnsCpus(unittest.TestCase):
         self.assertIn("DNS-Shop.kz", spa_stores)
         spa_dns = [r for r in spa_recs if r.get("st") == "DNS-Shop.kz"]
         self.assertGreaterEqual(len(spa_dns), 200)
+        self.assertEqual(len(spa_dns), 278)
         self.assertTrue(any("dns-shop.kz/product/" in str(r.get("u", "")) for r in spa_dns))
 
 

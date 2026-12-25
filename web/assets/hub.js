@@ -1,16 +1,28 @@
 import { uiSvg } from "./icons.js";
-import { esc, safeUrl, stripEmoji, fmtInt, fmtKzt } from "./utils.js";
+import {
+  esc,
+  safeUrl,
+  stripEmoji,
+  fmtInt,
+  fmtKzt,
+  getStoreMeta,
+  sortStoreNames,
+  discountPct,
+} from "./utils.js";
 
 const DEFAULT_GROUPS = [
   { id: "pc", label: "ПК", full_label: "ПК-комплектующие" },
+  { id: "devices", label: "Устройства", full_label: "Ноутбуки и гаджеты" },
   { id: "peripherals", label: "Периферия", full_label: "Периферия" },
-  { id: "mobile", label: "Мобильные", full_label: "Мобильные устройства" },
-  { id: "appliances", label: "Бытовая", full_label: "Бытовая техника" },
+  { id: "home", label: "Дом и кухня", full_label: "Техника для дома и кухни" },
 ];
 
 function renderPickBlock(cls, dotVar, title, it) {
   if (!it) return "";
-  const stStr = it.st ? `${esc(stripEmoji(it.st))} · ` : "";
+  const sm = it.st ? getStoreMeta(it.st) : null;
+  const stDot = sm
+    ? `<span class="sdot" style="background:${sm.color};" title="${esc(sm.name)}"></span>${esc(sm.short)} · `
+    : "";
   const revStr = it.rev > 0
     ? `<span class="star-ico">${uiSvg("star", 12)}</span>${Number(it.rat || 0).toFixed(1)} (${fmtInt(it.rev)})`
     : "без отз.";
@@ -18,46 +30,38 @@ function renderPickBlock(cls, dotVar, title, it) {
   const grp = stripEmoji(it.grp || "");
   const c1 = stripEmoji(it.c1 || "");
   const idxVal = it.idx != null ? Number(it.idx).toFixed(1) : "—";
-  const subParts = [stStr ? `${stStr}Индекс ${idxVal}` : `Индекс ${idxVal}`, grp, c1].filter(Boolean).join(" · ");
+  const subParts = [`Индекс ${idxVal}`, grp, c1].filter(Boolean).join(" · ");
+  const pct = discountPct(it);
+  const discHtml = pct ? `<span class="discount-badge">−${pct}%</span>` : "";
   return `
     <div class="mini-pick">
       <div class="mp-lbl ${cls}"><span class="sdot" style="background:${dotVar};"></span>${esc(title)}</div>
       <div class="mp-row">
         <a class="mp-name" href="${esc(safeUrl(it.u))}" target="_blank" rel="noopener" title="${esc(name)}">${esc(name)}</a>
-        <span class="mp-price">${esc(fmtKzt(it.p))}</span>
+        <span class="mp-price-wrap">${discHtml}<span class="mp-price">${esc(fmtKzt(it.p))}</span></span>
       </div>
-      <div class="mp-sub"><span style="overflow:hidden;text-overflow:ellipsis;">${esc(subParts)}</span> · ${revStr}</div>
+      <div class="mp-sub"><span class="mp-sub-txt">${stDot}${esc(subParts)}</span> · ${revStr}</div>
     </div>`;
 }
 
-function renderGlobalBanner(gm) {
-  if (!gm) return "";
-  const tot = fmtInt(gm.clean_total || 0);
-  const glob = fmtInt(Number(gm.global_only_count || 0) + Number(gm.matched_both_count || 0));
-  const kasp = fmtInt(gm.kaspi_total_count || 0);
-  const both = fmtInt(gm.matched_both_count || 0);
-  const cn = fmtInt(gm.kaspi_only_count || 0);
-  return `
-    <section class="global-banner">
-      <div class="gb-left">
-        <div class="gb-icon">${uiSvg("global_monitors", 18)}</div>
-        <div>
-          <h2>Единая база мониторов: Open DB + Kaspi / Китай (${esc(tot)} моделей на одной шкале)</h2>
-          <p>Open DB: ${esc(glob)} заводских карточек · На Kaspi: ${esc(kasp)} (совпали: ${esc(both)}, локальные/китайские Sanc/ARDOR/Titan Army/TCL: ${esc(cn)}) · переключатель источника и Парето в ₸ и $</p>
-        </div>
-      </div>
-      <a class="open-btn primary" href="/global_monitors" data-nav="/global_monitors">Открыть базу →</a>
-    </section>`;
+function renderStorePills(storesObj) {
+  if (!storesObj || typeof storesObj !== "object") return "";
+  const names = sortStoreNames(Object.keys(storesObj).filter((k) => Number(storesObj[k]) > 0));
+  return names.map((st, idx) => {
+    const sm = getStoreMeta(st, idx);
+    return `<span class="stat-pill ${sm.cls}"><span class="sdot" style="background:${sm.color};"></span>${esc(sm.short)}: ${esc(fmtInt(storesObj[st]))}</span>`;
+  }).join("");
 }
 
 function renderCatCard(cat) {
   const cleanTitle = stripEmoji(cat.title || cat.label || cat.slug);
+  const discCnt = Number(cat.discounted_count || 0);
   const errCnt = Number(cat.errors || 0);
-  const infCnt = Number(cat.inferred || 0);
   const dupCnt = Number(cat.duplicates || 0);
+  const storePills = renderStorePills(cat.stores);
+  const discPill = discCnt > 0 ? `<span class="stat-pill discount">Скидки: ${esc(fmtInt(discCnt))}</span>` : "";
   const errPill = errCnt > 0 ? `<span class="stat-pill amber">Риски: ${esc(fmtInt(errCnt))}</span>` : "";
-  const infPill = infCnt > 0 ? `<span class="stat-pill">Эвристики: ${esc(fmtInt(infCnt))}</span>` : "";
-  const dupPill = dupCnt > 0 ? `<span class="stat-pill">Дубли: ${esc(fmtInt(dupCnt))}</span>` : "";
+  const dupPill = !storePills && dupCnt > 0 ? `<span class="stat-pill">Дубли: ${esc(fmtInt(dupCnt))}</span>` : "";
   const updStr = cat.data_updated_at ? `цены на ${esc(String(cat.data_updated_at))}` : "";
   const rawSlug = String(cat.slug || "");
   const safeSlug = /^[a-z0-9_]+$/.test(rawSlug) ? rawSlug : "";
@@ -75,13 +79,14 @@ function renderCatCard(cat) {
         </div>
       </div>
       <div class="cc-stats">
+        ${storePills}
         <span class="stat-pill red"><span class="sdot" style="background:var(--pareto);"></span>Парето: ${esc(fmtInt(cat.pareto_count || 0))}</span>
+        ${discPill}
         ${errPill}
-        ${infPill}
         ${dupPill}
       </div>
       <div class="cc-picks">
-        ${renderPickBlock("gold", "var(--gold)", "Sweet Spot (оптимум Парето)", cat.sweet)}
+        ${renderPickBlock("gold", "var(--gold)", "Sweet Spot", cat.sweet)}
         ${renderPickBlock("green", "var(--green)", "Народный выбор", cat.people)}
       </div>
       <div class="cc-foot">
@@ -101,22 +106,38 @@ export function mountHub(root, { manifest, navigate } = {}) {
   const rawGroups = Array.isArray(manifest?.groups) && manifest.groups.length ? manifest.groups : DEFAULT_GROUPS;
   const groups = rawGroups.map((g) => ({
     id: g.id,
+    label: stripEmoji(g.label || g.id),
     full_label: stripEmoji(g.full_label || g.label || g.id),
     count: categories.filter((c) => c.group === g.id).length,
   })).filter((g) => g.count > 0);
 
+  const storeTotals = totals.stores && typeof totals.stores === "object"
+    ? totals.stores
+    : categories.reduce((acc, c) => {
+      if (c.stores && typeof c.stores === "object") {
+        for (const [k, v] of Object.entries(c.stores)) {
+          acc[k] = (acc[k] || 0) + Number(v || 0);
+        }
+      }
+      return acc;
+    }, {});
+  const kaspiClean = Number(storeTotals["Kaspi.kz"] || 0);
+  const dnsClean = Number(storeTotals["DNS-Shop.kz"] || 0);
+  const discountedTotal = Number(totals.discounted ?? categories.reduce((s, c) => s + Number(c.discounted_count || 0), 0));
+
   let activeGroup = "ALL";
   let searchQuery = "";
 
-  const heroStats = `
-    <div class="hs"><div class="v">${esc(fmtInt(catCount))}</div><div class="l">категорий техники</div></div>
-    <div class="hs"><div class="v">${esc(fmtInt(totals.analyzed || 0))}</div><div class="l">моделей проанализировано</div></div>
-    <div class="hs"><div class="v">${esc(fmtInt(totals.clean || 0))}</div><div class="l">чистых моделей в рейтингах</div></div>
-    <div class="hs"><div class="v">${esc(fmtInt(totals.pareto || 0))}</div><div class="l">лидеров на границах Парето</div></div>
-    <div class="hs"><div class="v">${esc(fmtInt(totals.errors || 0))}</div><div class="l">ошибок, скама и опасных отсеяно</div></div>
-    <div class="hs"><div class="v">${esc(fmtInt(totals.inferred || 0))}</div><div class="l">спек восстановлено / эвристик</div></div>
-    <div class="hs"><div class="v">${esc(fmtInt(totals.duplicates || 0))}</div><div class="l">дублей карточек отсеяно</div></div>
-  `;
+  const heroStats = [
+    `<div class="hs"><div class="v">${esc(fmtInt(catCount))}</div><div class="l">категорий в 4 группах</div></div>`,
+    `<div class="hs"><div class="v">${esc(fmtInt(totals.clean || 0))}</div><div class="l">чистых из ${esc(fmtInt(totals.analyzed || 0))}</div></div>`,
+    kaspiClean > 0 ? `<div class="hs"><div class="v hs-kaspi">${esc(fmtInt(kaspiClean))}</div><div class="l"><span class="sdot" style="background:var(--kaspi);vertical-align:1px;margin-right:4px;"></span>Kaspi.kz (чистых)</div></div>` : "",
+    dnsClean > 0 ? `<div class="hs"><div class="v hs-dns">${esc(fmtInt(dnsClean))}</div><div class="l"><span class="sdot" style="background:var(--dns);vertical-align:1px;margin-right:4px;"></span>DNS-Shop.kz (чистых)</div></div>` : "",
+    `<div class="hs"><div class="v">${esc(fmtInt(totals.pareto || 0))}</div><div class="l">точек на границах Парето</div></div>`,
+    discountedTotal > 0
+      ? `<div class="hs"><div class="v">${esc(fmtInt(discountedTotal))}</div><div class="l">моделей со скидкой</div></div>`
+      : `<div class="hs"><div class="v">${esc(fmtInt(totals.errors || 0))}</div><div class="l">ошибок и скама отсеяно</div></div>`,
+  ].filter(Boolean).join("");
 
   const groupPills = [
     `<button type="button" class="hub-group-pill active" data-group="ALL">Все <span class="hub-cnt">${esc(fmtInt(categories.length))}</span></button>`,
@@ -129,26 +150,25 @@ export function mountHub(root, { manifest, navigate } = {}) {
     <div class="view-hub">
       <section class="hero">
         <div class="hero-inner">
-          <div class="hero-badge">Kaspi Tech Studio</div>
-          <h1>Каталог и бенчмарк техники Kaspi и DNS</h1>
-          <p>Комплектующие ПК, периферия, мобильные устройства и бытовая техника: очищенные характеристики, индекс качества 0–100, аудит аномалий, защита от скама, SMR и опасных БП, границы Парето и сравнение по ${esc(fmtInt(catCount))} категориям.</p>
+          <div class="hero-badge"><span class="sdot" style="background:var(--kaspi);"></span>Kaspi.kz<span style="opacity:0.45;">+</span><span class="sdot" style="background:var(--dns);"></span>DNS-Shop.kz</div>
+          <h1>Бенчмарк техники Казахстана</h1>
+          <p>Комплектующие ПК, ноутбуки и гаджеты, периферия и техника для дома: очищенные характеристики, индекс качества 0–100 без цены, раздельные границы Парето по магазинам, лестница апгрейдов под бюджет и аудит аномалий по ${esc(fmtInt(catCount))} категориям.</p>
           <div class="hero-stats" id="heroStats">${heroStats}</div>
         </div>
       </section>
       <main>
-        ${renderGlobalBanner(manifest?.global_monitors)}
         <section class="hub-controls" aria-label="Фильтр категорий">
           <div class="hub-groups" id="hubGroups" role="tablist" aria-label="Группы категорий">${groupPills}</div>
           <div class="hub-search-wrap">
             <span class="hub-search-ico" aria-hidden="true">${uiSvg("search", 14)}</span>
-            <input type="text" class="hub-search" id="hubSearch" placeholder="Найти категорию или модель (GPU, OLED, SSD…)" autocomplete="off" />
+            <input type="text" class="hub-search" id="hubSearch" placeholder="Найти категорию или модель (GPU, OLED, кофе…)" autocomplete="off" />
           </div>
         </section>
-        <div class="cat-grid" id="hubCatGrid"></div>
+        <div id="hubCatContainer"></div>
       </main>
     </div>`;
 
-  const gridEl = root.querySelector("#hubCatGrid");
+  const containerEl = root.querySelector("#hubCatContainer");
   const groupsEl = root.querySelector("#hubGroups");
   const searchEl = root.querySelector("#hubSearch");
 
@@ -166,13 +186,13 @@ export function mountHub(root, { manifest, navigate } = {}) {
     });
 
     if (!list.length) {
-      gridEl.innerHTML = `
+      containerEl.innerHTML = `
         <div class="hub-empty">
           <div class="hub-empty-title">Категории не найдены</div>
           <div class="hub-empty-sub">Попробуйте другой запрос или сбросьте фильтр группы</div>
           <button type="button" class="open-btn" id="hubResetBtn">Показать все категории</button>
         </div>`;
-      const rb = gridEl.querySelector("#hubResetBtn");
+      const rb = containerEl.querySelector("#hubResetBtn");
       if (rb) {
         rb.addEventListener("click", () => {
           activeGroup = "ALL";
@@ -187,7 +207,23 @@ export function mountHub(root, { manifest, navigate } = {}) {
       return;
     }
 
-    gridEl.innerHTML = list.map(renderCatCard).join("");
+    if (activeGroup === "ALL" && !q) {
+      const sectionsHtml = groups.map((g) => {
+        const items = list.filter((c) => c.group === g.id);
+        if (!items.length) return "";
+        return `
+          <section class="hub-section" data-group-section="${esc(g.id)}">
+            <div class="hub-section-head">
+              <h2>${esc(g.full_label)}</h2>
+              <span class="hub-section-cnt">${esc(fmtInt(items.length))}</span>
+            </div>
+            <div class="cat-grid">${items.map(renderCatCard).join("")}</div>
+          </section>`;
+      }).join("");
+      containerEl.innerHTML = sectionsHtml;
+    } else {
+      containerEl.innerHTML = `<div class="cat-grid" id="hubCatGrid">${list.map(renderCatCard).join("")}</div>`;
+    }
   }
 
   groupsEl.addEventListener("click", (e) => {

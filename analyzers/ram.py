@@ -65,7 +65,10 @@ def _parse_ram_cl(timings_raw: str, title: str, ddr: str) -> tuple[int | None, b
 
 
 def analyze_ram():
-    raw = load_raw("ram")
+    kaspi_raw = load_raw("ram")
+    dns_raw = load_raw("dns_ram")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     records = []
@@ -80,6 +83,8 @@ def analyze_ram():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
+        subcat = str(r.get("subcat") or "")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "").strip() or "Без бренда"
         t_low = title.lower()
@@ -87,30 +92,40 @@ def analyze_ram():
         flags = []
 
         ddr_raw = gspec(r, "ram*memory type", "Тип памяти").strip().upper()
-        ff_raw = gspec(r, "ram*form factor", "Форм-фактор").strip().upper()
-        tot_gb_raw = gspec(r, "ram*total amount of memory", "Суммарный объем памяти")
-        one_gb_raw = gspec(r, "ram*volume of a single module", "Объем одного модуля")
+        ff_raw = gspec(r, "ram*form factor", "Форм-фактор").strip().upper() or subcat.upper()
+        tot_gb_raw = gspec(r, "ram*total amount of memory", "Суммарный объем памяти всего комплекта", "Суммарный объем памяти", "Общий объем памяти")
+        one_gb_raw = gspec(r, "ram*volume of a single module", "Объем одного модуля памяти", "Объем одного модуля")
         kit_raw = gspec(r, "ram*number of modules in one kit", "Количество модулей в комплекте")
-        freq_raw = gspec(r, "ram*memory clock frequency", "Тактовая частота")
-        tim_raw = gspec(r, "ram*timings", "Тайминги")
+        freq_raw = gspec(r, "ram*memory clock frequency", "Тактовая частота", "Частота памяти")
+        tim_raw = gspec(r, "ram*timings", "CAS Latency (CL)", "Тайминги")
         volt_raw = gspec(r, "ram*supply voltage", "Напряжение питания")
-        rad_raw = gspec(r, "ram*radiator", "Радиатор").lower()
-        ecc_raw = gspec(r, "ram*ecc support", "Поддержка ECC").lower()
-        reg_raw = gspec(r, "ram*bufferized #registered#", "Буферизованная").lower()
-        lp_raw = gspec(r, "ram*low profile", "Низкопрофильная").lower()
-        ranks_raw = gspec(r, "ram*number of ranks", "Количество ранков")
+        rad_raw = gspec(r, "ram*radiator", "Наличие радиатора", "Радиатор").lower()
+        ecc_raw = gspec(r, "ram*ecc support", "ECC-память", "Поддержка ECC").lower()
+        reg_raw = gspec(r, "ram*bufferized #registered#", "Регистровая память", "Буферизованная", "Регистровая").lower()
+        lp_raw = gspec(r, "ram*low profile", "Низкопрофильная (Low Profile)", "Низкопрофильная").lower()
+        ranks_raw = gspec(r, "ram*number of ranks", "Ранговость", "Количество ранков")
         full = f"{title} | {ddr_raw} | {ff_raw} | {tim_raw}".lower()
 
-        # DDR generation clean
-        if "DDR5" in ddr_raw or "ddr5" in t_low or re.search(r"\bf5-|\bkf5|\bcm[a-z]\d+gx5|\bld5|\bad5|\bted5", t_low):
+        # DDR generation clean (check explicit ddr_raw BEFORE SKU regexes!)
+        if "DDR5" in ddr_raw:
             ddr = "DDR5"
-        elif "DDR4" in ddr_raw or "ddr4" in t_low or re.search(r"\bf4-|\bkf4|\bkvr\d{2}[sn]\d{2}", t_low):
+        elif "DDR4" in ddr_raw:
             ddr = "DDR4"
-        elif "DDR3L" in ddr_raw or "ddr3l" in t_low:
+        elif "DDR3L" in ddr_raw:
             ddr = "DDR3L"
-        elif "DDR3" in ddr_raw or "ddr3" in t_low:
+        elif "DDR3" in ddr_raw:
             ddr = "DDR3"
-        elif "DDR2" in ddr_raw or "ddr2" in t_low:
+        elif "DDR2" in ddr_raw:
+            ddr = "DDR2"
+        elif "ddr5" in t_low or re.search(r"\bf5-|\bkf5|\bcm[a-z]\d+gx5|\bld5|\bad5|\bted5", t_low):
+            ddr = "DDR5"
+        elif "ddr4" in t_low or re.search(r"\bf4-|\bkf4|\bkvr(?:21|24|26|29|32)[sn]\d{2}", t_low):
+            ddr = "DDR4"
+        elif "ddr3l" in t_low:
+            ddr = "DDR3L"
+        elif "ddr3" in t_low or re.search(r"\bkvr(?:10|13|16|18)[sn]\d{2}", t_low):
+            ddr = "DDR3"
+        elif "ddr2" in t_low:
             ddr = "DDR2"
         else:
             ddr = ddr_raw or "DDR4"
@@ -137,6 +152,14 @@ def analyze_ram():
                 tot_gb = fixed
             else:
                 m_gb = re.search(r"\b(192|128|96|64|48|32|24|16|8|4|2|1)\s*(?:гб|gb|g\b)", t_low)
+                if not m_gb:
+                    vol_fb = gspec(r, "Объем памяти", "Объем")
+                    if vol_fb:
+                        v_one = parse_num(vol_fb)
+                        if v_one and v_one in (1, 2, 4, 8, 12, 16, 24, 32, 48, 64):
+                            tot_gb = v_one * kit_n
+                if not tot_gb and not m_gb:
+                    m_gb = re.search(r"/(64|32|16|8|4|2)(?:wp|b|k\d?)?\]?\b", t_low)
                 if m_gb:
                     if tot_gb and tot_gb != float(m_gb.group(1)):
                         flags.append("cap_typo_fixed")
@@ -165,7 +188,7 @@ def analyze_ram():
         latency_ns = round((2000.0 * cl) / max(400.0, float(freq_i)), 2)
 
         # Form factor: Desktop DIMM vs Laptop SO-DIMM vs Server ECC/RDIMM
-        is_sodimm = ("SO" in ff_raw) or ("sodimm" in t_low) or ("so-dimm" in t_low) or ("для ноутбук" in t_low) or ("camm" in ff_raw.lower())
+        is_sodimm = ("SO-DIMM" in subcat.upper()) or ("SO" in ff_raw) or ("sodimm" in t_low) or ("so-dimm" in t_low) or ("для ноутбук" in t_low) or ("camm" in ff_raw.lower())
         is_server = (
             ff_raw in ("RDIMM", "LRDIMM", "FB-DIMM")
             or reg_raw == "true"
@@ -180,8 +203,8 @@ def analyze_ram():
             audit_c["server_ecc_separated"] += 1
 
         # Chip / Profile & Radiator
-        has_rad = rad_raw == "true" or (
-            rad_raw != "false" and any(k in t_low for k in (
+        has_rad = rad_raw in ("true", "есть", "да") or (
+            rad_raw not in ("false", "нет") and any(k in t_low for k in (
                 "fury", "beast", "renegade", "trident", "ripjaws", "flare", "vengeance", "dominator",
                 "lancer", "xpg", "viper", "vulcan", "delta", "ares", "pro overclocking", "ballistix",
                 "rgb", "vortex", "sharp blade", "kf4", "kf5", "hx4", "hx3", "-rs5", "-fx5", "-tz5",
@@ -267,7 +290,8 @@ def analyze_ram():
 
         is_main = (not is_sodimm) and (not is_server)
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, RAM_TIER1_BRANDS)
         is_susp = (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -293,14 +317,18 @@ def analyze_ram():
             ["Частота и тайминги", f"{freq_i} МТ/с · {cl_disp}" + (f" ({tim_raw})" if tim_raw and len(tim_raw) < 40 else "")],
             ["Истинная задержка", lat_disp + (" · Отборные чипы!" if is_hynix_bin else "")],
             ["Форм-фактор / Ранги", f"{ff_raw or 'DIMM'} · {ranks}R" + (" · ECC/REG" if is_server else "")],
-            ["Охлаждение / Напряжение", ("С радиатором" if has_rad else "Без радиатора") + (f" · {volt_raw}" if volt_raw else "") + (" · Низкопроф." if lp_raw == "true" else "")],
+            ["Охлаждение / Напряжение", ("С радиатором" if has_rad else "Без радиатора") + (f" · {volt_raw}" if volt_raw else "") + (" · Низкопроф." if lp_raw in ("true", "да", "есть") else "")],
             ["Профили", ("AMD EXPO / XMP" if has_expo else ("XMP / Радиатор" if has_rad else "JEDEC стандарт"))],
         ]
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        mkey = make_mkey(brand, title, f"{ddr}|{tot_gb_i}|{kit_n}|{freq_i}|{cl}|{'so' if is_sodimm else ('sv' if is_server else 'd')}")
+        base_mk = make_mkey(brand, title, f"{ddr}|{tot_gb_i}|{kit_n}|{freq_i}|{cl}|{'so' if is_sodimm else ('sv' if is_server else 'd')}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -314,32 +342,36 @@ def analyze_ram():
             "sp": sp,
             "s": [score_cap, score_bw, score_lat, score_kit, score_ic, score_cool, score_stab, score_brand],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "ram", "title": "Оперативная память Kaspi", "icon": "🧮",
-        "all_main_label": "🧮 Вся десктопная ОЗУ",
-        "search_placeholder": "Поиск: DDR5 6000 CL30, Kingston Fury, G.SKILL Trident, 32 ГБ, 64 ГБ, EXPO, SO-DIMM...",
+        "slug": "ram", "title": "Оперативная память (Kaspi + DNS)" if dns_loaded else "Оперативная память Kaspi", "icon": "ram",
+        "all_main_label": "Вся десктопная ОЗУ",
+        "search_placeholder": "Поиск: DDR5 6000 CL30, Kingston Fury, G.SKILL Trident, 32 ГБ, 64 ГБ, EXPO, SO-DIMM, DNS...",
         "score_labels": [
             "Объём (ГБ)", "Поколение и МГц", "Истинная задержка (нс)",
             "Комплект (Dual 2×)", "Чипы / EXPO / XMP", "Радиатор / Охлад",
             "Ранги / Стабильность", "Бренд и гарантия"
         ],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",       "w": [22, 20, 18, 14, 10, 6, 4, 6]},
-            {"id": "gaming",   "label": "🎮 Игры / AM5 (CL30 2×)", "w": [16, 22, 24, 16, 12, 6, 2, 2],
+            {"id": "balanced", "label": "Универсальный",       "w": [22, 20, 18, 14, 10, 6, 4, 6]},
+            {"id": "gaming",   "label": "Игры / AM5 (CL30 2×)", "w": [16, 22, 24, 16, 12, 6, 2, 2],
              "constraints": {"f1": "DDR5"}, "constraint_note": "Платформа AM5 поддерживает только DDR5 — DDR4/DDR3 скрыты"},
-            {"id": "work",     "label": "🎬 Монтаж / ИИ (64–128ГБ)","w": [40, 16, 10, 14,  6, 4, 6, 4],
+            {"id": "work",     "label": "Монтаж / ИИ (64–128ГБ)","w": [40, 16, 10, 14,  6, 4, 6, 4],
              "constraints": {"min_m2": 32}, "constraint_note": "Только комплекты от 32 ГБ и выше"},
-            {"id": "oc",       "label": "🚀 Оверклокинг / МГц",    "w": [14, 28, 24, 12, 14, 6, 2, 0]},
-            {"id": "value",    "label": "💰 Рациональный апгрейд", "w": [24, 18, 16, 18,  8, 6, 2, 8]},
+            {"id": "oc",       "label": "Оверклокинг / МГц",    "w": [14, 28, 24, 12, 14, 6, 2, 0]},
+            {"id": "value",    "label": "Рациональный апгрейд", "w": [24, 18, 16, 18,  8, 6, 2, 8]},
         ],
         "segments": [
-            {"id": "DDR5 (Десктоп · AM5 / LGA1700 / 1851)", "label": "🔥 DDR5 Десктоп"},
-            {"id": "DDR4 (Десктоп · AM4 / LGA1700)",        "label": "💚 DDR4 Десктоп"},
-            {"id": "DDR3 / DDR2 (Архив)",                   "label": "🗄️ DDR3 / DDR2"},
-            {"id": "SO-DIMM (Ноутбуки / Мини-ПК)",          "label": "💻 SO-DIMM (Ноутбуки)"},
-            {"id": "Серверная (ECC / RDIMM)",               "label": "🖥️ Серверная ECC"},
+            {"id": "DDR5 (Десктоп · AM5 / LGA1700 / 1851)", "label": "DDR5 Десктоп"},
+            {"id": "DDR4 (Десктоп · AM4 / LGA1700)",        "label": "DDR4 Десктоп"},
+            {"id": "DDR3 / DDR2 (Архив)",                   "label": "DDR3 / DDR2"},
+            {"id": "SO-DIMM (Ноутбуки / Мини-ПК)",          "label": "SO-DIMM (Ноутбуки)"},
+            {"id": "Серверная (ECC / RDIMM)",               "label": "Серверная ECC"},
         ],
         "budget_chips": [
             {"val": 40000, "label": "до 40k"}, {"val": 80000, "label": "до 80k"},
@@ -352,14 +384,14 @@ def analyze_ram():
             {"id": "tr",  "label": "Индекс доверия"},
         ],
         "f1_label": "Тип", "f2_label": "Объём",
-        "f3_label": "🧩 Комплект",
+        "f3_label": "Комплект",
         "f3_options": [
             ["ALL", "Любой"],
-            ["2 модуля (Dual)", "⚡ 2 модуля (Dual)"],
+            ["2 модуля (Dual)", "2 модуля (Dual)"],
             ["1 модуль", "1 модуль"],
             ["4 модуля", "4 модуля"],
         ],
-        "b1_label": "⚡ Задержка ≤10.5 нс", "b2_label": "❄️ С радиатором",
+        "b1_label": "Задержка ≤10.5 нс", "b2_label": "С радиатором",
         "grp_label": "Класс", "diamond_group": "DDR5 Топ (≤10.5 нс)",
         "cols": ["Тип / Объём", "Частота / CL", "Задержка", "Комплект / Охлад"],
         "color_map": {
@@ -367,11 +399,11 @@ def analyze_ram():
             "DDR3 / Архив": "#94a3b8", "SO-DIMM Ноутбук": "#2563eb", "Серверная ECC": "#7c3aed",
         },
         "flag_text": {
-            "cap_typo_fixed": "🔧 Исправлена опечатка объёма в карточке Kaspi (например, 9 ГБ → 8 ГБ)",
-            "cl_rescued": "🔍 Тайминг CL восстановлен эвристически из артикула (SKU) или названия",
-            "cl_estimated": "⚠️ Тайминг CL не указан в карточке — использована консервативная оценка",
-            "ddr5_8gb_x16_note": "⚠️ Планка DDR5 8 ГБ (чипы x16 с урезанной шиной) — лучше брать от 16 ГБ на планку (2×16 ГБ)",
-            "jedec_slow_note": "ℹ️ Базовый JEDEC-профиль с высокой задержкой (≥14 нс) — для игр лучше CL30–CL32",
+            "cap_typo_fixed": "Исправлена опечатка объёма в карточке (например, 9 ГБ → 8 ГБ)",
+            "cl_rescued": "Тайминг CL восстановлен эвристически из артикула (SKU) или названия",
+            "cl_estimated": "Тайминг CL не указан в карточке — использована консервативная оценка",
+            "ddr5_8gb_x16_note": "Планка DDR5 8 ГБ (чипы x16 с урезанной шиной) — лучше брать от 16 ГБ на планку (2×16 ГБ)",
+            "jedec_slow_note": "Базовый JEDEC-профиль с высокой задержкой (≥14 нс) — для игр лучше CL30–CL32",
         },
         "audit_labels": {
             "cl_rescued": "Таймингов CL спасено из парт-номеров",
@@ -385,9 +417,10 @@ def analyze_ram():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     top_d5 = sum(1 for r in records if r["main"] and r["grp"] == "DDR5 Топ (≤10.5 нс)" and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"Расчёт реальной задержки (нс) · {top_d5} китов DDR5 ≤10.5 нс · SO-DIMM и ECC разделены",
+        "summary_note": f"{store_note}Расчёт реальной задержки (нс) · {top_d5} китов DDR5 ≤10.5 нс · SO-DIMM и ECC разделены",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("ram", cfg, records, audit)

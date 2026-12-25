@@ -28,7 +28,10 @@ CASE_TIER1_BRANDS = {"lian li", "fractal design", "montech", "nzxt", "phanteks",
 
 
 def analyze_cases():
-    raw = load_raw("cases")
+    kaspi_raw = load_raw("cases")
+    dns_raw = load_raw("dns_cases")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     records = []
@@ -43,23 +46,34 @@ def analyze_cases():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "").strip() or "Без бренда"
         t_low = title.lower()
         b_low = brand.lower()
         flags = []
 
-        ff_raw = gspec(r, "computer cases*form-factor", "Форм-фактор")
-        sz_raw = gspec(r, "computer cases*standard size", "Типоразмер")
-        psu_loc = gspec(r, "computer cases*power supply location", "Расположение блока питания").lower()
-        gpu_len_raw = gspec(r, "computer cases*maximum videocard length", "Максимальная длина видеокарты")
+        ff_raw = gspec(r, "computer cases*form-factor", "Форм-фактор совместимых плат", "Форм-фактор")
+        sz_raw = gspec(r, "computer cases*standard size", "Типоразмер корпуса", "Типоразмер")
+        psu_loc = gspec(r, "computer cases*power supply location", "Размещение блока питания", "Расположение блока питания").lower()
+        gpu_len_raw = gspec(r, "computer cases*maximum videocard length", "Максимальная длина устанавливаемой видеокарты", "Максимальная длина видеокарты")
         cool_h_raw = gspec(r, "computer cases*maximum cpu cooler height", "Максимальная высота процессорного кулера")
-        fans_raw = gspec(r, "computer cases*built-in fans", "Встроенные вентиляторы")
-        ext_fans = gspec(r, "computer cases*ext. fans space", "Места для доп. вентиляторов")
-        front_raw = gspec(r, "computer cases*connectors on front panel", "Разъемы на лицевой панели")
-        filt_raw = gspec(r, "computer cases*particle filter", "Противопылевой фильтр").lower()
-        aio_raw = gspec(r, "computer cases*liquid cooling system installation", "Возможность установки системы жидкостного охлаждения").lower()
-        win_raw = gspec(r, "computer cases*side wall window", "Окно на боковой стенке").lower()
+        fans_raw = gspec(r, "computer cases*built-in fans", "Вентиляторы в комплекте", "Встроенные вентиляторы")
+        ext_fans = " | ".join(filter(None, [
+            gspec(r, "computer cases*ext. fans space", "Места для доп. вентиляторов"),
+            gspec(r, "Верхний монтажный размер радиатора СЖО"),
+            gspec(r, "Фронтальный монтажный размер радиатора СЖО"),
+            gspec(r, "Боковой монтажный размер радиатора СЖО"),
+            gspec(r, "Поддержка верхних вентиляторов"),
+            gspec(r, "Поддержка тыловых вентиляторов"),
+        ]))
+        front_raw = " | ".join(filter(None, [
+            gspec(r, "computer cases*connectors on front panel", "Разъемы на лицевой панели", "Интерфейсы"),
+            ("USB Type-C: " + gspec(r, "Порты USB Type-C")) if gspec(r, "Порты USB Type-C") and gspec(r, "Порты USB Type-C").lower() not in ("нет", "false", "0") else "",
+        ]))
+        filt_raw = gspec(r, "computer cases*particle filter", "Пылевой фильтр", "Противопылевой фильтр").lower()
+        aio_raw = gspec(r, "computer cases*liquid cooling system installation", "Возможность установки системы жидкостного охлаждения", "Возможность установки СЖО").lower()
+        win_raw = gspec(r, "computer cases*side wall window", "Материал боковой стенки", "Окно на боковой стенке").lower()
         wt_raw = gspec(r, "computer cases*weight", "Вес")
         mat_raw = gspec(r, "computer cases*case material", "Материал корпуса")
         full = f"{title} | {ff_raw} | {sz_raw} | {fans_raw} | {ext_fans} | {front_raw} | {filt_raw}".lower()
@@ -69,7 +83,8 @@ def analyze_cases():
         if is_server:
             rec_aud("server_cases_separated", title, price, f"Формат {sz_raw or 'серверный'} вынесен из десктопных корпусов")
 
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         is_nobrand_spam = (b_low == "без бренда" and rev == 0)
         if is_nobrand_spam:
             flags.append("nobrand_spam_case")
@@ -133,13 +148,13 @@ def analyze_cases():
             "shadow base", "pure base 500dx", "meshify", "xt pro", "nv5", "eclipse", "td500", "gt501", "ap201",
             "montech x5", "montech x3", "zalman z10", "mag forge", "gank360", "c3 b310"
         ))
-        has_bottom_psu = "внизу" in psu_loc or "сзади" in psu_loc
+        has_bottom_psu = any(k in psu_loc for k in ("внизу", "нижн", "сзади", "задн", "за материн"))
         has_usbc = any(k in front_raw.lower() for k in ("type-c", "usb-c", "usb c", "3.2 gen 2")) or "type-c" in t_low
-        has_filter = bool(filt_raw and filt_raw != "нет")
+        has_filter = bool(filt_raw and filt_raw not in ("нет", "false"))
         supports_360 = (
             "360" in ext_fans.lower()
             or ("360" in full and sz_raw not in ("Mini-Tower", "Micro-Tower", "Mini-ITX", "SFF"))
-            or (aio_raw == "true" and sz_raw in ("Midi-Tower", "Full-Tower", "Ultra Tower", "Super-Tower") and (gpu_mm or 0) >= 360)
+            or (aio_raw in ("true", "есть", "да") and sz_raw in ("Midi-Tower", "Mid-Tower", "Full-Tower", "Ultra Tower", "Super-Tower") and (gpu_mm or 0) >= 360)
         )
 
         # Motherboard format support
@@ -221,11 +236,15 @@ def analyze_cases():
         ]
         if ext_fans:
             sp.append(["Места под вентиляторы", ext_fans[:200]])
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        mkey = make_mkey(brand, title, f"{mb_fmt}|{int(gpu_mm or 0)//20}|{inc_fans}")
+        base_mk = make_mkey(brand, title, f"{mb_fmt}|{int(gpu_mm or 0)//20}|{inc_fans}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -239,35 +258,39 @@ def analyze_cases():
             "sp": sp,
             "s": [score_air, score_gpu, score_cool, score_fans, score_io, score_build, score_fmt, score_brand],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "cases", "title": "Корпуса для ПК Kaspi", "icon": "📦",
-        "all_main_label": "📦 Все ПК-корпуса",
-        "search_placeholder": "Поиск: Lian Li Lancool / O11, Montech Air 903 / King 95, Fractal, DeepCool, NZXT, Mesh...",
+        "slug": "cases", "title": "Корпуса для ПК (Kaspi + DNS)" if dns_loaded else "Корпуса для ПК Kaspi", "icon": "cases",
+        "all_main_label": "Все ПК-корпуса",
+        "search_placeholder": "Поиск: Lian Li Lancool / O11, Montech Air 903 / King 95, Fractal, DeepCool, NZXT, Mesh, DNS...",
         "score_labels": [
             "Продуваемость (Mesh/СЖО)", "Длина видеокарты (мм)", "Высота кулера / СЖО 360",
             "Комплектные вентиляторы", "Порты (USB-C спереди)", "Металл / Нижний БП / Фильтры",
             "Форм-фактор (ATX/E-ATX)", "Бренд и качество"
         ],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",       "w": [24, 16, 12, 14, 10, 10, 6, 8]},
-            {"id": "airflow",  "label": "🌬️ Макс. продуваемость",  "w": [38, 16, 14, 14,  4,  8, 2, 4],
+            {"id": "balanced", "label": "Универсальный",       "w": [24, 16, 12, 14, 10, 10, 6, 8]},
+            {"id": "airflow",  "label": "Макс. продуваемость",  "w": [38, 16, 14, 14,  4,  8, 2, 4],
              "constraints": {"f2": "Mesh (сетка)"}, "constraint_note": "Только продуваемые Mesh-корпуса"},
-            {"id": "big_gpu",  "label": "🎞️ Под огромные RTX 5080/90", "w": [20, 34, 18, 8, 6, 6, 4, 4],
+            {"id": "big_gpu",  "label": "Под огромные RTX 5080/90", "w": [20, 34, 18, 8, 6, 6, 4, 4],
              "constraints": {"min_m1": 360}, "constraint_note": "Только корпуса с запасом под видеокарту от 360 мм"},
-            {"id": "ready",    "label": "🌀 Готов из коробки (Вент.)", "w": [22, 12, 10, 32, 8, 8, 4, 4],
+            {"id": "ready",    "label": "Готов из коробки (Вент.)", "w": [22, 12, 10, 32, 8, 8, 4, 4],
              "constraints": {"b2": True}, "constraint_note": "Минимум 3 вентилятора в комплекте"},
-            {"id": "premium",  "label": "✨ Топ сборка / USB-C",    "w": [18, 14, 12, 10, 18, 14, 4, 10],
+            {"id": "premium",  "label": "Топ сборка / USB-C",    "w": [18, 14, 12, 10, 18, 14, 4, 10],
              "constraints": {"b1": True}, "constraint_note": "Только корпуса с USB-C на передней панели"},
         ],
         "segments": [
-            {"id": "Mesh (Макс. продуваемость)",      "label": "🌬️ Mesh (сетка)"},
-            {"id": "Аквариумы (Панорамное стекло)",   "label": "🐠 Аквариумы"},
+            {"id": "Mesh (Макс. продуваемость)",      "label": "Mesh (сетка)"},
+            {"id": "Аквариумы (Панорамное стекло)",   "label": "Аквариумы"},
             {"id": "ATX (Классические)",              "label": "ATX Классик"},
             {"id": "microATX (Компактные башни)",     "label": "microATX"},
-            {"id": "Компактные / Mini-ITX",           "label": "📐 Mini-ITX / SFF"},
-            {"id": "Серверные (1U–4U)",               "label": "🖥️ Серверные"},
+            {"id": "Компактные / Mini-ITX",           "label": "Mini-ITX / SFF"},
+            {"id": "Серверные (1U–4U)",               "label": "Серверные"},
         ],
         "budget_chips": [
             {"val": 20000, "label": "до 20k"}, {"val": 40000, "label": "до 40k"},
@@ -280,13 +303,13 @@ def analyze_cases():
             {"id": "tr",  "label": "Индекс доверия"},
         ],
         "f1_label": "Формат", "f2_label": "Тип панели",
-        "f3_label": "⚡ БП",
+        "f3_label": "БП",
         "f3_options": [
             ["ALL", "Любой"],
             ["Нижний БП", "Нижнее расположение БП"],
             ["Верхний БП", "Верхнее расположение БП"],
         ],
-        "b1_label": "🔌 USB-C спереди", "b2_label": "🌀 ≥3 вент. в комплекте",
+        "b1_label": "USB-C спереди", "b2_label": "≥3 вент. в комплекте",
         "grp_label": "Класс", "diamond_group": "Mesh Продуваемый",
         "cols": ["Формат / Тип", "Запас GPU / Кулер", "Вентиляторы", "USB-C / БП"],
         "color_map": {
@@ -294,8 +317,8 @@ def analyze_cases():
             "microATX": "#10b981", "Mini-ITX / SFF": "#ec4899", "Серверный": "#94a3b8",
         },
         "flag_text": {
-            "nobrand_spam_case": "🚫 Безбрендовая спам-карточка с 0 отзывами (автоимпорт Kaspi) — отсеяна",
-            "case_spec_typo": "⚠️ Нереалистичная высота кулера (>215 мм) в карточке Kaspi — скорректировано",
+            "nobrand_spam_case": "Безбрендовая спам-карточка с 0 отзывами (автоимпорт) — отсеяна",
+            "case_spec_typo": "Нереалистичная высота кулера (>215 мм) в карточке — скорректировано",
         },
         "audit_labels": {
             "nobrand_spam_case": "Спам-карточек «Без бренда» отсеяно",
@@ -308,9 +331,10 @@ def analyze_cases():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     mesh_cnt = sum(1 for r in records if r["main"] and r["grp"] == "Mesh Продуваемый" and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"{mesh_cnt} Mesh-корпусов · {audit_c.get('nobrand_spam_case', 0)} спам-карточек «Без бренда» отсеяно",
+        "summary_note": f"{store_note}{mesh_cnt} Mesh-корпусов · {audit_c.get('nobrand_spam_case', 0)} спам-карточек «Без бренда» отсеяно",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("cases", cfg, records, audit)

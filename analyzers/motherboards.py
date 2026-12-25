@@ -52,7 +52,10 @@ def _parse_mb_chipset(chip_raw: str, title: str) -> str:
 
 
 def analyze_motherboards():
-    raw = load_raw("motherboards")
+    kaspi_raw = load_raw("motherboards")
+    dns_raw = load_raw("dns_motherboards")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     records = []
@@ -67,6 +70,7 @@ def analyze_motherboards():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "").strip() or "Без бренда"
         t_low = title.lower()
@@ -74,20 +78,30 @@ def analyze_motherboards():
         flags = []
 
         sock_raw = gspec(r, "motherboards*socket", "Сокет")
-        chip_raw = gspec(r, "motherboards*chipset", "Чипсет")
+        chip_raw = gspec(r, "motherboards*chipset", "Чипсет Intel", "Чипсет AMD", "Чипсет")
         ff_raw = gspec(r, "motherboards*form factor", "Форм-фактор")
-        mtype_raw = gspec(r, "motherboards*memory type", "Тип памяти")
+        mtype_raw = gspec(r, "motherboards*memory type", "Тип поддерживаемой памяти", "Тип памяти")
         mslots_raw = gspec(r, "motherboards*number of memory slots", "Количество слотов памяти")
-        mfreq_raw = gspec(r, "motherboards*memory #combined", "Максимальная частота ОЗУ")
-        wifi_raw = gspec(r, "motherboards*wi-fi type", "Тип Wi-Fi")
-        bt_raw = gspec(r, "motherboards*bluetooth controller", "Контроллер Bluetooth")
-        eth_raw = gspec(r, "motherboards*ethernet controller", "Контроллер Ethernet")
-        sound_raw = gspec(r, "motherboards*sound", "Звук")
-        pwr_raw = gspec(r, "motherboards*power connectors", "Коннекторы питания")
-        exp_raw = gspec(r, "motherboards*expansion slots", "Слоты расширения")
-        int_raw = gspec(r, "motherboards*internal connectors", "Внутренние коннекторы")
-        back_raw = gspec(r, "motherboards*back panel", "Задняя панель")
-        sata_raw = gspec(r, "motherboards*number of sata slots", "Количество разъемов SATA")
+        mfreq_raw = gspec(r, "motherboards*memory #combined", "Максимальная частота памяти (JEDEC / без разгона)", "Максимальная частота памяти", "Максимальная частота ОЗУ")
+        wifi_raw = gspec(r, "motherboards*wi-fi type", "Стандарт Wi-Fi", "Версия Wi-Fi", "Тип Wi-Fi", "Wi-Fi")
+        bt_raw = gspec(r, "motherboards*bluetooth controller", "Версия Bluetooth", "Контроллер Bluetooth", "Bluetooth")
+        eth_raw = gspec(r, "motherboards*ethernet controller", "Скорость сетевого адаптера", "Сетевой адаптер", "Сетевой контроллер", "Контроллер Ethernet")
+        sound_raw = gspec(r, "motherboards*sound", "Чипсет звукового адаптера", "Аудиокодек", "Звуковая схема", "Звук")
+        pwr_raw = gspec(r, "motherboards*power connectors", "Разъем питания процессора", "Коннекторы питания")
+        exp_raw = gspec(r, "motherboards*expansion slots", "Слоты расширения", "Количество слотов M.2")
+        int_raw = " | ".join(filter(None, [
+            gspec(r, "motherboards*internal connectors", "Внутренние коннекторы"),
+            gspec(r, "Разъемы M.2 (M), PCIe линии процессора"),
+            gspec(r, "Разъемы M.2 (M), PCIe линии чипсета"),
+            gspec(r, "Внутренние USB Type-C разъемы"),
+        ]))
+        back_raw = " | ".join(filter(None, [
+            gspec(r, "motherboards*back panel", "Порты на задней панели", "Задняя панель"),
+            gspec(r, "Порты USB Type-A"),
+            ("USB Type-C: " + gspec(r, "Порты USB Type-C")) if gspec(r, "Порты USB Type-C") and gspec(r, "Порты USB Type-C").lower() not in ("нет", "false", "0") else "",
+        ]))
+        sata_raw = gspec(r, "motherboards*number of sata slots", "Количество портов SATA", "Портов SATA", "Количество разъемов SATA")
+        m2_direct_raw = gspec(r, "Количество разъемов M.2", "Количество слотов M.2")
         full = f"{title} | {chip_raw} | {wifi_raw} | {eth_raw} | {sound_raw} | {back_raw} | {int_raw} | {exp_raw}".lower()
 
         # Filter out non-PC motherboards (Canon camera boards, BTC mining boards, SBC/BGA)
@@ -207,13 +221,19 @@ def analyze_motherboards():
 
         # 5. M.2 / PCIe 5.0 / Storage slots
         m2_m = re.findall(r"(\d+)\s*[xх×]\s*m\.2", full)
-        m2_cnt = sum(int(x) for x in m2_m) if m2_m else (
-            4 if chip in ("X870E", "Z890", "Z790", "X670E") else (
-                3 if chip in ("X870", "B850", "B860", "X670", "B650E") else (
-                    2 if chip in ("B650", "B760", "B660", "B550", "X570") else 1
+        m2_direct = int(parse_num(m2_direct_raw) or 0)
+        if m2_direct > 0:
+            m2_cnt = m2_direct
+        elif m2_m:
+            m2_cnt = sum(int(x) for x in m2_m)
+        else:
+            m2_cnt = (
+                4 if chip in ("X870E", "Z890", "Z790", "X670E") else (
+                    3 if chip in ("X870", "B850", "B860", "X670", "B650E") else (
+                        2 if chip in ("B650", "B760", "B660", "B550", "X570") else 1
+                    )
                 )
             )
-        )
         m2_cnt = min(6, max(0, m2_cnt))
         has_pcie5 = chip in ("X870E", "X870", "B850", "B650E", "X670E", "Z890", "B860", "Z790", "Z690") or "pci-e 5.0" in full or "pcie 5.0" in full
         score_stor = min(100.0, 28.0 + m2_cnt * 15.0 + (16.0 if has_pcie5 else 0.0))
@@ -254,7 +274,8 @@ def analyze_motherboards():
 
         is_main = (not is_non_pc) and (not is_server_x99)
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, MB_TIER1_BRANDS)
         is_susp = is_non_pc or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -268,7 +289,7 @@ def analyze_motherboards():
         if has_pcie5:
             hl_parts.append("PCIe 5.0")
 
-        m2_disp = f"{m2_cnt}× M.2" if m2_m else f"~{m2_cnt}× M.2"
+        m2_disp = f"{m2_cnt}× M.2" if (m2_direct > 0 or m2_m) else f"~{m2_cnt}× M.2"
         sp = [
             ["Сокет и чипсет", f"{sock} · {chip}"],
             ["Класс VRM / Питание", f"{tier_lbl}" + (f" · {pwr_raw}" if pwr_raw else "")],
@@ -279,11 +300,15 @@ def analyze_motherboards():
         ]
         if back_raw:
             sp.append(["Задняя панель", back_raw[:220]])
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        mkey = make_mkey(brand, title, f"{sock}|{chip}|{ff_clean}|{'w' if has_wifi else 'n'}|{'d5' if is_ddr5 else 'd4'}")
+        base_mk = make_mkey(brand, title, f"{sock}|{chip}|{ff_clean}|{'w' if has_wifi else 'n'}|{'d5' if is_ddr5 else 'd4'}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -296,32 +321,36 @@ def analyze_motherboards():
             "s": [score_chip, round(vrm_sc, 1), round(score_mem, 1), score_net,
                   round(score_stor, 1), round(score_io, 1), round(score_aud, 1), round(score_brand, 1)],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "motherboards", "title": "Материнские платы Kaspi", "icon": "🧩",
-        "all_main_label": "🧩 Все десктопные платы",
-        "search_placeholder": "Поиск: B650, B850, X870E, Z890, B760, Tomahawk, AORUS, TUF, Wi-Fi 7, ITX...",
+        "slug": "motherboards", "title": "Материнские платы (Kaspi + DNS)" if dns_loaded else "Материнские платы Kaspi", "icon": "motherboards",
+        "all_main_label": "Все десктопные платы",
+        "search_placeholder": "Поиск: B650, B850, X870E, Z890, B760, Tomahawk, AORUS, TUF, Wi-Fi 7, ITX, DNS...",
         "score_labels": [
             "Чипсет / Сокет", "Питание VRM / Класс", "Память (DDR5 / Слоты)",
             "Сеть (Wi-Fi 7 / 2.5G+)", "M.2 / PCIe 5.0", "Порты (USB4 / USB-C)",
             "Аудиокодек", "Бренд и BIOS"
         ],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",   "w": [22, 22, 14, 14, 10, 8, 4, 6]},
-            {"id": "vrm",      "label": "⚡ Топ VRM / Разгон", "w": [22, 34, 16,  8, 10, 4, 2, 4]},
-            {"id": "gaming",   "label": "🎮 Игровой оптимум",  "w": [24, 24, 14, 14, 12, 4, 4, 4]},
-            {"id": "network",  "label": "📶 Сеть и USB4",      "w": [16, 14, 10, 28, 10, 14, 4, 4]},
-            {"id": "budget",   "label": "💰 Рациональный выбор","w": [24, 22, 16, 10, 10, 6, 4, 8]},
+            {"id": "balanced", "label": "Универсальный",   "w": [22, 22, 14, 14, 10, 8, 4, 6]},
+            {"id": "vrm",      "label": "Топ VRM / Разгон", "w": [22, 34, 16,  8, 10, 4, 2, 4]},
+            {"id": "gaming",   "label": "Игровой оптимум",  "w": [24, 24, 14, 14, 12, 4, 4, 4]},
+            {"id": "network",  "label": "Сеть и USB4",      "w": [16, 14, 10, 28, 10, 14, 4, 4]},
+            {"id": "budget",   "label": "Рациональный выбор","w": [24, 22, 16, 10, 10, 6, 4, 8]},
         ],
         "segments": [
-            {"id": "AM5 (DDR5 · Актуальная)",            "label": "🔥 AM5 (DDR5)"},
-            {"id": "LGA1851 (Core Ultra)",               "label": "⚡ LGA1851 (Ultra)"},
-            {"id": "LGA1700 (Intel 12–14 Gen)",          "label": "🔷 LGA1700"},
-            {"id": "AM4 (Бюджет / Апгрейд)",             "label": "💚 AM4"},
-            {"id": "Архивные (LGA1200 / 115x)",          "label": "🗄️ Архивные"},
-            {"id": "X99 / Серверные (LGA2011 / sTR5)",   "label": "🖥️ X99 / Сервер"},
-            {"id": "Не ПК (Canon / BTC / SBC)",          "label": "🚫 Не ПК"},
+            {"id": "AM5 (DDR5 · Актуальная)",            "label": "AM5 (DDR5)"},
+            {"id": "LGA1851 (Core Ultra)",               "label": "LGA1851 (Ultra)"},
+            {"id": "LGA1700 (Intel 12–14 Gen)",          "label": "LGA1700"},
+            {"id": "AM4 (Бюджет / Апгрейд)",             "label": "AM4"},
+            {"id": "Архивные (LGA1200 / 115x)",          "label": "Архивные"},
+            {"id": "X99 / Серверные (LGA2011 / sTR5)",   "label": "X99 / Сервер"},
+            {"id": "Не ПК (Canon / BTC / SBC)",          "label": "Не ПК"},
         ],
         "budget_chips": [
             {"val": 60000, "label": "до 60k"}, {"val": 100000, "label": "до 100k"},
@@ -334,7 +363,7 @@ def analyze_motherboards():
             {"id": "tr",  "label": "Индекс доверия"},
         ],
         "f1_label": "Сокет", "f2_label": "Чипсет",
-        "f3_label": "📐 Форм-фактор",
+        "f3_label": "Форм-фактор",
         "f3_options": [
             ["ALL", "Любой"],
             ["ATX", "ATX"],
@@ -342,7 +371,7 @@ def analyze_motherboards():
             ["mini-ITX", "mini-ITX"],
             ["E-ATX", "E-ATX"],
         ],
-        "b1_label": "📶 С Wi-Fi", "b2_label": "⚡ DDR5",
+        "b1_label": "С Wi-Fi", "b2_label": "DDR5",
         "grp_label": "Платформа", "diamond_group": "AM5 Топ (X870/X670)",
         "cols": ["Сокет / Чипсет", "VRM / Формат", "Память", "Сеть"],
         "color_map": {
@@ -351,8 +380,8 @@ def analyze_motherboards():
             "X99 / Сервер": "#ec4899", "Не ПК": "#cbd5e1",
         },
         "flag_text": {
-            "non_pc_board": "🚫 Не десктопная ПК-плата (плата фотоаппарата Canon / майнинг BTC / SBC)",
-            "b840_trap_note": "⚠️ Чипсет AMD B840 — урезанный A620 без разгона CPU и PCIe 5.0 (лучше B650/B850)",
+            "non_pc_board": "Не десктопная ПК-плата (плата фотоаппарата Canon / майнинг BTC / SBC)",
+            "b840_trap_note": "Чипсет AMD B840 — урезанный A620 без разгона CPU и PCIe 5.0 (лучше B650/B850)",
         },
         "audit_labels": {
             "non_pc_board": "Не-ПК плат (Canon/BTC/SBC) отсеяно",
@@ -365,9 +394,10 @@ def analyze_motherboards():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     wf7_cnt = sum(1 for r in records if r["main"] and "Wi-Fi 7" in r["hl"] and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"Оценка VRM/чипсетов · {wf7_cnt} плат с Wi-Fi 7 · X99 и Canon отсеяны",
+        "summary_note": f"{store_note}Оценка VRM/чипсетов · {wf7_cnt} плат с Wi-Fi 7 · X99 и Canon отсеяны",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("motherboards", cfg, records, audit)

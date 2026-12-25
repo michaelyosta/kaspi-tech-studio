@@ -121,8 +121,13 @@ class TestDnsMeatGrinders(unittest.TestCase):
             self.assertNotIn("аналог", av)
             self.assertNotIn("уведом", av)
             self.assertTrue(av, f"Expected non-empty availability status on {r['n']}")
-        self.assertEqual(audit["total_models"], 346)
-        self.assertEqual(audit["breakdown"]["separated"], 198)
+        # Fresh store.sqlite import: 148 DNS meat grinders (69 in stock, 79 on order), 144 clean
+        self.assertEqual(audit["total_models"], 148)
+        self.assertEqual(len(recs), 148)
+        self.assertEqual(audit["clean_main_models"], 144)
+        self.assertEqual(audit["breakdown"]["separated"], 0)
+        self.assertEqual(audit["store_totals"], {"DNS-Shop.kz": 148})
+        self.assertEqual(audit["store_counts"], {"DNS-Shop.kz": 144})
 
         # Every constrained preset must be non-empty and obey its constraints
         for pr in cfg["presets"]:
@@ -143,7 +148,8 @@ class TestDnsMeatGrinders(unittest.TestCase):
         self.assertIn("Мясорубки DNS", spa_bundle["cfg"]["title"])
         self.assertIn("Производительность (кг/мин)", spa_bundle["cfg"]["score_labels"])
         spa_recs = spa_bundle["records"]
-        self.assertGreaterEqual(len(spa_recs), 140)
+        self.assertEqual(len(spa_recs), 148)
+        self.assertEqual(spa_bundle["audit"]["total_models"], 148)
         self.assertTrue(all(r.get("st") == "DNS-Shop.kz" for r in spa_recs))
         self.assertTrue(all("dns-shop.kz/product/" in str(r.get("u", "")) for r in spa_recs))
         self.assertTrue(all("/product/analog/" not in str(r.get("u", "")).lower() for r in spa_recs))

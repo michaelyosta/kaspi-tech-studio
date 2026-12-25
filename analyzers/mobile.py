@@ -147,7 +147,10 @@ def score_soc(cpu_str: str, title: str, brand: str = "") -> tuple[float, str, bo
 
 
 def analyze_smartphones():
-    raw = load_raw("smartphones")
+    kaspi_raw = load_raw("smartphones")
+    dns_raw = load_raw("dns_smartphones")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     def rec_aud(k, n, p, d):
@@ -160,33 +163,46 @@ def analyze_smartphones():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "")
         t_low = title.lower()
         b_low = brand.lower()
         flags = []
 
-        cpu = gspec(r, "smartphones*processor", "Процессор")
-        ram_raw = gspec(r, "smartphones*smartphone ram size", "оперативной памяти")
-        rom_raw = gspec(r, "smartphones*memory size", "встроенной памяти")
-        disp_tech = gspec(r, "smartphones*technology", "smartphones*display type #combined", "Технология экрана")
-        diag_raw = gspec(r, "smartphones*display diagonal", "Диагональ")
-        res_raw = gspec(r, "smartphones*screen resolution #combined", "Разрешение дисплея")
-        hz_raw = gspec(r, "smartphones*screen refresh rate", "Частота обновления")
+        cpu = gspec(r, "smartphones*processor", "Модель процессора", "Процессор")
+        ram_raw = gspec(r, "smartphones*smartphone ram size", "Объем оперативной памяти", "оперативной памяти")
+        rom_raw = gspec(r, "smartphones*memory size", "Объем встроенной памяти", "встроенной памяти")
+        disp_tech = gspec(r, "smartphones*technology", "smartphones*display type #combined", "Технология изготовления экрана", "Технология экрана", "Дисплей")
+        diag_raw = gspec(r, "smartphones*display diagonal", "Диагональ экрана (дюйм)", "Диагональ")
+        res_raw = gspec(r, "smartphones*screen resolution #combined", "Разрешение экрана", "Разрешение дисплея")
+        hz_raw = gspec(r, "smartphones*screen refresh rate", "Частота обновления экрана", "Частота обновления")
         cam_raw = gspec(r, "smartphones*photocam #combined", "Фотокамера")
-        mp_raw = gspec(r, "smartphones*camera megapixels", "мегапикселей основной")
-        vid_raw = gspec(r, "smartphones*videocam #combined", "Видеосъемка")
+        mp_raw = gspec(r, "smartphones*camera megapixels", "Количество мегапикселей основной камеры", "мегапикселей основной")
+        vid_raw = gspec(r, "smartphones*videocam #combined", "Разрешение видео и частота кадров", "Разрешение видеосъемки", "Видеосъемка")
         bat_raw = gspec(r, "smartphones*battery capacity", "Емкость аккумулятора")
-        fast_chg = gspec(r, "smartphones*fast charging support", "быстрой зарядки").lower() == "true"
-        wl_chg = gspec(r, "smartphones*wireless charging support", "беспроводной зарядки").lower() == "true"
-        has_5g = gspec(r, "smartphones*5g", "Поддержка 5G").lower() == "true"
-        has_nfc = gspec(r, "smartphones*nfc technology", "NFC").lower() == "true"
-        sim = gspec(r, "smartphones*sim card type", "Тип SIM")
-        design = gspec(r, "smartphones*design", "Конструкция")
-        mat = gspec(r, "smartphones*material", "Материал")
-        wt_raw = gspec(r, "smartphones*weight", "Вес")
+        fast_chg = gspec(r, "smartphones*fast charging support", "Быстрая зарядка", "быстрой зарядки").lower() in ("true", "да", "есть")
+        wl_chg = gspec(r, "smartphones*wireless charging support", "Поддержка беспроводной зарядки", "беспроводной зарядки").lower() in ("true", "да", "есть")
+        net_raw = gspec(r, "Поддержка стандартов сотовой связи", "Связь")
+        has_5g = (gspec(r, "smartphones*5g", "Поддержка 5G").lower() in ("true", "да", "есть")) or ("5g" in net_raw.lower())
+        has_nfc = gspec(r, "smartphones*nfc technology", "NFC").lower() in ("true", "да", "есть")
+        ois_raw = gspec(r, "Оптическая стабилизация").lower()
+        esim_cnt_raw = gspec(r, "Количество eSIM")
+        ip_raw = gspec(r, "Степень защиты IP")
+        sim = gspec(r, "smartphones*sim card type", "Формат SIM-карт", "Тип SIM")
+        design = gspec(r, "smartphones*design", "Тип корпуса", "Конструкция")
+        mat = " ".join(filter(None, [
+            gspec(r, "smartphones*material", "Материал"),
+            gspec(r, "Материал задней панели"),
+            gspec(r, "Материал граней"),
+        ]))
+        wt_raw = gspec(r, "smartphones*weight", "Вес смартфона", "Вес")
         os_raw = gspec(r, "smartphones*operating system #combined", "Операционная система")
-        add = gspec(r, "smartphones*additions", "Особенности")
+        add = " ".join(filter(None, [
+            gspec(r, "smartphones*additions", "Особенности"),
+            ("Оптическая стабилизация" if ois_raw in ("есть", "да", "true") else ""),
+            ip_raw,
+        ]))
         full = f"{title} | {cpu} | {disp_tech} | {cam_raw} | {design} | {mat} | {add}".lower()
 
         soc_sc, soc_lbl, is_scam_chip = score_soc(cpu, title, brand)
@@ -290,7 +306,8 @@ def analyze_smartphones():
         score_build = min(100.0, score_build)
 
         # Connectivity (5G + NFC + eSIM + USB-C)
-        has_esim = "esim" in (sim + " " + title).lower()
+        esim_n = int(parse_num(esim_cnt_raw) or 0)
+        has_esim = esim_n > 0 or ("esim" in (sim + " " + title).lower())
         score_conn = 30.0 + (26.0 if has_5g and not is_scam else 0.0) + (22.0 if has_nfc else 0.0) + (16.0 if has_esim else 0.0) + (6.0 if "type-c" in full else 0.0)
         score_conn = min(100.0, score_conn)
 
@@ -322,7 +339,8 @@ def analyze_smartphones():
             audit_c["rugged_separated"] += 1
 
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, PHONE_BRANDS)
         is_susp = is_scam or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -344,9 +362,15 @@ def analyze_smartphones():
             ["Связь и защита", ", ".join(x for x, b in [("5G", has_5g), ("NFC", has_nfc), ("eSIM", has_esim), ("Водозащита", has_ip68)] if b) or "4G"],
             ["Корпус и вес", f"{mat or '—'} · {int(wt) if wt else '—'} г · {os_raw or '—'}"],
         ]
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        records.append({
+        base_mk = make_mkey(brand, title, f"{ram}|{rom}|{'e' if has_esim else 's'}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
+
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -357,28 +381,32 @@ def analyze_smartphones():
             "sp": sp,
             "s": [round(soc_sc, 1), round(score_disp, 1), round(score_mem, 1), round(score_cam, 1),
                   round(score_bat, 1), round(score_build, 1), round(score_conn, 1), round(score_ergo, 1)],
-            "_mkey": make_mkey(brand, title, f"{ram}|{rom}|{'e' if has_esim else 's'}"),
-        })
+            "_mkey": mkey,
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "smartphones", "title": "Смартфоны Kaspi", "icon": "📱",
-        "all_main_label": "📱 Все смартфоны",
-        "search_placeholder": "Поиск: iPhone, Galaxy S, POCO, Pixel, OnePlus, Snapdragon 8, Dimensity, eSIM...",
+        "slug": "smartphones", "title": "Смартфоны (Kaspi + DNS)" if dns_loaded else "Смартфоны Kaspi", "icon": "smartphones",
+        "all_main_label": "Все смартфоны",
+        "search_placeholder": "Поиск: iPhone, Galaxy S, POCO, Pixel, OnePlus, Snapdragon 8, Dimensity, eSIM, DNS...",
         "score_labels": ["Процессор (SoC)", "Экран (OLED + Гц)", "Память (ОЗУ/ПЗУ)", "Камера (OIS/видео)", "Батарея и зарядка", "Корпус и IP68", "5G / NFC / eSIM", "Компактность / вес"],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный", "w": [24, 18, 14, 16, 12, 8, 6, 2]},
-            {"id": "camera",   "label": "📸 Камерофон",     "w": [18, 16, 12, 34,  8, 6, 4, 2]},
-            {"id": "gaming",   "label": "🎮 Игровой",       "w": [34, 22, 18,  4, 16, 2, 4, 0]},
-            {"id": "battery",  "label": "🔋 Автономность",  "w": [16, 14, 12,  8, 32, 10, 6, 2]},
-            {"id": "compact",  "label": "📱 Компакт / Бизнес","w":[20, 16, 12, 14,  8, 10, 8, 12]},
+            {"id": "balanced", "label": "Универсальный", "w": [24, 18, 14, 16, 12, 8, 6, 2]},
+            {"id": "camera",   "label": "Камерофон",     "w": [18, 16, 12, 34,  8, 6, 4, 2]},
+            {"id": "gaming",   "label": "Игровой",       "w": [34, 22, 18,  4, 16, 2, 4, 0]},
+            {"id": "battery",  "label": "Автономность",  "w": [16, 14, 12,  8, 32, 10, 6, 2]},
+            {"id": "compact",  "label": "Компакт / Бизнес","w":[20, 16, 12, 14,  8, 10, 8, 12]},
         ],
         "segments": [
-            {"id": "Флагманы",            "label": "👑 Флагманы"},
-            {"id": "Субфлагманы",         "label": "🔥 Субфлагманы"},
+            {"id": "Флагманы",            "label": "Флагманы"},
+            {"id": "Субфлагманы",         "label": "Субфлагманы"},
             {"id": "Средний класс",       "label": "Средний класс"},
             {"id": "Бюджетники",          "label": "Бюджетники"},
-            {"id": "Складные (Fold / Flip)","label": "📖 Fold / Flip"},
-            {"id": "Защищённые (Rugged)", "label": "🛡️ Защищённые"},
+            {"id": "Складные (Fold / Flip)","label": "Fold / Flip"},
+            {"id": "Защищённые (Rugged)", "label": "Защищённые"},
         ],
         "budget_chips": [
             {"val": 100000, "label": "до 100k"}, {"val": 180000, "label": "до 180k"},
@@ -389,7 +417,7 @@ def analyze_smartphones():
             {"id": "m2", "label": "Батарея (мАч)"}, {"id": "tr", "label": "Индекс доверия"},
         ],
         "f1_label": "Класс", "f2_label": "ОС",
-        "b1_label": "📶 eSIM", "b2_label": "💧 Водозащита IP68",
+        "b1_label": "eSIM", "b2_label": "Водозащита IP68",
         "grp_label": "Класс", "diamond_group": "Субфлагман",
         "cols": ["Процессор", "Экран", "Память", "Батарея"],
         "color_map": {
@@ -397,9 +425,9 @@ def analyze_smartphones():
             "Бюджетный": "#10b981", "Складной": "#ec4899", "Защищённый": "#64748b",
         },
         "flag_text": {
-            "scam_specs_detected": "🚫 Скам-карточка: фейковые ГБ/5G на древнем процессоре",
-            "scam_memory_detected": "🚫 Скам-карточка: нереальные 16/512 ГБ в ультрабюджете",
-            "replica_suspected": "🚫 Подозрение на подделку флагмана",
+            "scam_specs_detected": "Скам-карточка: фейковые ГБ/5G на древнем процессоре",
+            "scam_memory_detected": "Скам-карточка: нереальные 16/512 ГБ в ультрабюджете",
+            "replica_suspected": "Подозрение на подделку флагмана",
         },
         "audit_labels": {
             "scam_specs_detected": "Скам-смартфонов отсеяно", "scam_memory_detected": "Фейковой памяти отсеяно",
@@ -410,16 +438,20 @@ def analyze_smartphones():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": "Реальная база бенчмарков SoC · защита от фейковых ГБ и подделок",
+        "summary_note": f"{store_note}Реальная база бенчмарков SoC · защита от фейковых ГБ и подделок",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("smartphones", cfg, records, audit)
 
 
 def analyze_tablets():
-    raw = load_raw("tablets")
+    kaspi_raw = load_raw("tablets")
+    dns_raw = load_raw("dns_tablets")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     def rec_aud(k, n, p, d):
@@ -432,29 +464,36 @@ def analyze_tablets():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "")
         t_low = title.lower()
         b_low = brand.lower()
         flags = []
 
-        cpu = gspec(r, "tablets*processor/chipset", "tablets*processor #combined", "tablets*processor model", "Процессор")
-        ram_raw = gspec(r, "tablets*internal ram", "оперативной памяти")
-        rom_raw = gspec(r, "tablets*storage capacity", "встроенной памяти")
-        diag_raw = gspec(r, "tablets*display diagonal", "Диагональ")
+        cpu = gspec(r, "tablets*processor/chipset", "tablets*processor #combined", "tablets*processor model", "Модель процессора", "Процессор")
+        ram_raw = gspec(r, "tablets*internal ram", "Объем оперативной памяти", "оперативной памяти")
+        rom_raw = gspec(r, "tablets*storage capacity", "Объем встроенной памяти", "встроенной памяти")
+        diag_raw = gspec(r, "tablets*display diagonal", "Диагональ экрана (дюйм)", "Диагональ")
         res_raw = gspec(r, "tablets*display resolution", "Разрешение экрана")
-        scr_tech = gspec(r, "tablets*screen technology", "Технология изготовления экрана")
-        ppi_raw = gspec(r, "tablets*pixels per inch", "PPI")
+        scr_tech = gspec(r, "tablets*screen technology", "Технология изготовления экрана", "Дисплей")
+        ppi_raw = gspec(r, "tablets*pixels per inch", "Плотность пикселей", "PPI")
+        hz_tab_raw = gspec(r, "Частота обновления экрана")
         bat_raw = gspec(r, "tablets*battery capacity, ma*h", "Емкость аккумулятора")
-        net_raw = gspec(r, "tablets*communication standards", "Тип сети")
-        stylus_raw = gspec(r, "tablets*stylus", "Наличие стилуса").lower() == "true"
+        net_raw = gspec(r, "tablets*communication standards", "Поддержка стандартов сотовой связи", "Связь", "Тип сети")
+        stylus_raw = gspec(r, "tablets*stylus", "Стилус в комплекте", "Наличие стилуса").lower() in ("true", "да", "есть")
+        kb_inc_raw = gspec(r, "Клавиатура в комплекте").lower()
+        kids_raw = gspec(r, "Детский дизайн").lower()
         sound_raw = gspec(r, "tablets*sound", "Звук")
         mat = gspec(r, "tablets*material", "Материал корпуса")
         wt_raw = gspec(r, "tablets*weight", "Вес")
         depth_raw = gspec(r, "tablets*depth", "Толщина")
-        os_raw = gspec(r, "tablets*operating system", "Операционная система")
-        comp_set = gspec(r, "tablets*complete set1", "tablets*features", "tablets*additionally", "Комплектация")
-        full = f"{title} | {cpu} | {scr_tech} | {comp_set} | {net_raw}".lower()
+        os_raw = gspec(r, "tablets*operating system", "Версия ОС", "Операционная система")
+        comp_set = " | ".join(filter(None, [
+            gspec(r, "tablets*complete set1", "tablets*features", "tablets*additionally", "Дополнительная комплектация", "Комплектация"),
+            ("клавиатура" if kb_inc_raw in ("да", "есть", "true") else ""),
+        ]))
+        full = f"{title} | {cpu} | {scr_tech} | {hz_tab_raw} | {comp_set} | {net_raw}".lower()
 
         soc_sc, soc_lbl, is_scam_chip = score_soc(cpu, title, brand)
         if soc_sc == 38.0 and soc_lbl != "Snapdragon 680":
@@ -509,7 +548,7 @@ def analyze_tablets():
             flags.append("scam_tablet_detected")
             rec_aud("scam_tablet_detected", title, price, f"Подозрительный ультрабюджетный ноунейм ({ram or '?'}ГБ/{rom or '?'}ГБ, {cpu or '—'}) за {price:,} ₸")
 
-        is_kids = any(k in t_low for k in ("детск", "kids", "для детей"))
+        is_kids = (kids_raw in ("да", "есть", "true")) or any(k in t_low for k in ("детск", "kids", "для детей"))
         is_main = not is_kids
         is_ipados = "ipados" in os_raw.lower() or b_low == "apple"
 
@@ -579,7 +618,8 @@ def analyze_tablets():
             seg, grp = "Бюджетные", "Бюджетный"
 
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, TABLET_BRANDS)
         is_susp = is_scam or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -602,10 +642,16 @@ def analyze_tablets():
             ["Корпус / ОС", f"{mat or '—'} · {wt or '—'} г · {os_raw or '—'}"],
         ]
         if comp_set:
-            sp.append(["Комплектация / Фишки", comp_set[:240]])
+            sp.append(["Комплектация / Фишки", comp_set[:180]])
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        records.append({
+        base_mk = make_mkey(brand, title, f"{ram}|{rom}|{'5' if has_5g else ('4' if has_lte else 'w')}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
+
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -616,28 +662,32 @@ def analyze_tablets():
             "sp": sp,
             "s": [round(soc_sc, 1), round(score_disp, 1), round(score_mem, 1), round(score_work, 1),
                   round(score_bat, 1), round(score_snd, 1), round(score_conn, 1), round(score_body, 1)],
-            "_mkey": make_mkey(brand, title, f"{ram}|{rom}|{'5' if has_5g else ('4' if has_lte else 'w')}"),
-        })
+            "_mkey": mkey,
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "tablets", "title": "Планшеты Kaspi", "icon": "📲",
-        "all_main_label": "📲 Все планшеты",
-        "search_placeholder": "Поиск: iPad, MatePad PaperMatte, Xiaomi Pad, Galaxy Tab, Legion Y700, M4...",
+        "slug": "tablets", "title": "Планшеты (Kaspi + DNS)" if dns_loaded else "Планшеты Kaspi", "icon": "tablets",
+        "all_main_label": "Все планшеты",
+        "search_placeholder": "Поиск: iPad, MatePad PaperMatte, Xiaomi Pad, Galaxy Tab, Legion Y700, M4, DNS...",
         "score_labels": ["Процессор (SoC)", "Экран (OLED/PaperMatte)", "Память (ОЗУ/ПЗУ)", "Стилус и работа", "Батарея (мАч)", "Звук (4+ динамика)", "Связь (5G / LTE)", "Корпус / тонкость"],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",   "w": [24, 22, 14, 10, 12, 8, 4, 6]},
-            {"id": "study",    "label": "✏️ Учёба / Стилус",  "w": [18, 24, 12, 24, 12, 4, 2, 4],
+            {"id": "balanced", "label": "Универсальный",   "w": [24, 22, 14, 10, 12, 8, 4, 6]},
+            {"id": "study",    "label": "Учёба / Стилус",  "w": [18, 24, 12, 24, 12, 4, 2, 4],
              "constraints": {"b1": True}, "constraint_note": "Только планшеты с поддержкой стилуса"},
-            {"id": "media",    "label": "🎬 Кино / Чтение",   "w": [12, 32, 10,  2, 18, 18, 2, 6]},
-            {"id": "gaming",   "label": "🎮 Игры",            "w": [36, 24, 16,  0, 14, 6, 2, 2]},
-            {"id": "laptop",   "label": "💼 Замена ноутбуку", "w": [24, 20, 18, 18,  8, 4, 6, 2]},
+            {"id": "media",    "label": "Кино / Чтение",   "w": [12, 32, 10,  2, 18, 18, 2, 6]},
+            {"id": "gaming",   "label": "Игры",            "w": [36, 24, 16,  0, 14, 6, 2, 2]},
+            {"id": "laptop",   "label": "Замена ноутбуку", "w": [24, 20, 18, 18,  8, 4, 6, 2]},
         ],
         "segments": [
-            {"id": "Флагманы (Pro / OLED / M-чипы)", "label": "👑 Флагманы / Pro"},
-            {"id": "Учёба и универсалы (11–13\")",   "label": "✏️ Учёба 11–13\""},
-            {"id": "Компактные (≤9\")",              "label": "📐 Компактные ≤9\""},
+            {"id": "Флагманы (Pro / OLED / M-чипы)", "label": "Флагманы / Pro"},
+            {"id": "Учёба и универсалы (11–13\")",   "label": "Учёба 11–13\""},
+            {"id": "Компактные (≤9\")",              "label": "Компактные ≤9\""},
             {"id": "Бюджетные",                      "label": "Бюджетные"},
-            {"id": "Детские",                        "label": "🧸 Детские"},
+            {"id": "Детские",                        "label": "Детские"},
         ],
         "budget_chips": [
             {"val": 80000, "label": "до 80k"}, {"val": 150000, "label": "до 150k"},
@@ -648,7 +698,7 @@ def analyze_tablets():
             {"id": "m2", "label": "Батарея (мАч)"}, {"id": "tr", "label": "Индекс доверия"},
         ],
         "f1_label": "Класс", "f2_label": "ОС",
-        "b1_label": "✏️ Стилус", "b2_label": "📶 С SIM (LTE/5G)",
+        "b1_label": "Стилус", "b2_label": "С SIM (LTE/5G)",
         "grp_label": "Класс", "diamond_group": "Флагман",
         "cols": ["Процессор", "Экран", "Память", "Батарея / Сеть"],
         "color_map": {
@@ -656,9 +706,9 @@ def analyze_tablets():
             "Бюджетный": "#10b981", "Детский": "#ec4899", "Скам / Подозр.": "#94a3b8",
         },
         "flag_text": {
-            "scam_tablet_detected": "🚫 СКАМ-ПЛАНШЕТ: фейковые 16–32 ГБ / 5G / 3K на древнем MT6580/SC9863!",
-            "scam_memory_detected": "🚫 СКАМ-ПАМЯТЬ: нереальные 12–32 ГБ / 512 ГБ на ноунейме <95k ₸",
-            "scam_bundle_detected": "🚫 Скам-комплект (клавиатура+мышь+наушники+стилус на ноунейме)",
+            "scam_tablet_detected": "СКАМ-ПЛАНШЕТ: фейковые 16–32 ГБ / 5G / 3K на древнем MT6580/SC9863!",
+            "scam_memory_detected": "СКАМ-ПАМЯТЬ: нереальные 12–32 ГБ / 512 ГБ на ноунейме <95k ₸",
+            "scam_bundle_detected": "Скам-комплект (клавиатура+мышь+наушники+стилус на ноунейме)",
         },
         "audit_labels": {
             "scam_tablet_detected": "Скам-планшетов (MT6580 и др.) отсеяно",
@@ -671,9 +721,10 @@ def analyze_tablets():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     scam_tot = audit_c.get("scam_tablet_detected", 0) + audit_c.get("scam_memory_detected", 0) + audit_c.get("scam_bundle_detected", 0)
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"{scam_tot} скам-планшетов отсеяно · реальная база чипов (M4/Snapdragon/Kirin)",
+        "summary_note": f"{store_note}{scam_tot} скам-планшетов отсеяно · реальная база чипов (M4/Snapdragon/Kirin)",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("tablets", cfg, records, audit)

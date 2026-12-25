@@ -328,20 +328,34 @@ def analyze_cpus():
 
         sock_raw = gspec(r, "cpus*socket", "Сокет")
         dlv_raw = gspec(r, "cpus*delivery type", "Тип поставки")
-        cores_raw = parse_num(gspec(r, "cpus*number of cores", "Количество ядер"))
-        threads_raw = parse_num(gspec(r, "cpus*number of threads", "Количество потоков"))
-        base_mhz = parse_num(gspec(r, "cpus*cpu frequency", "Базовая частота"))
-        boost_mhz = parse_num(gspec(r, "cpus*maximum processor frequency", "Максимальная частота"))
-        tdp_raw = parse_num(gspec(r, "cpus*power dissipation", "Рассеиваемая мощность"))
+        cores_raw = parse_num(gspec(r, "cpus*number of cores", "Общее количество ядер", "Количество ядер"))
+        threads_raw = parse_num(gspec(r, "cpus*number of threads", "Максимальное число потоков", "Количество потоков"))
+        base_ghz_raw = gspec(r, "cpus*cpu frequency", "Базовая частота процессора", "Базовая частота")
+        base_mhz = parse_num(base_ghz_raw)
+        if base_mhz and ("ггц" in base_ghz_raw.lower() or "ghz" in base_ghz_raw.lower() or base_mhz < 15):
+            base_mhz *= 1000.0
+        boost_ghz_raw = gspec(r, "cpus*maximum processor frequency", "Максимальная частота в турбо режиме", "Максимальная частота")
+        boost_mhz = parse_num(boost_ghz_raw)
+        if boost_mhz and ("ггц" in boost_ghz_raw.lower() or "ghz" in boost_ghz_raw.lower() or boost_mhz < 15):
+            boost_mhz *= 1000.0
+        tdp_raw = parse_num(gspec(r, "cpus*power dissipation", "Тепловыделение (TDP)", "Рассеиваемая мощность"))
         igpu_str = gspec(r, "cpus*integrated graphics core", "Интегрированное графическое ядро").lower()
-        igpu_raw = True if igpu_str == "true" else (False if igpu_str == "false" else None)
+        igpu_model_str = gspec(r, "Модель графического процессора", "Графика").lower()
+        if igpu_str in ("true", "есть", "да"):
+            igpu_raw = True
+        elif igpu_str in ("false", "нет"):
+            igpu_raw = False
+        elif igpu_model_str and "нет" not in igpu_model_str:
+            igpu_raw = True
+        else:
+            igpu_raw = None
         l3_str = gspec(r, "cpus*l3 cache capacity", "Объем кэша L3")
         l3_num = parse_num(l3_str)
         l3_mb_raw = (l3_num / 1024.0) if (l3_num and ("кб" in l3_str.lower() or "kb" in l3_str.lower() or l3_num > 512)) else l3_num
-        mem_raw = gspec(r, "cpus*memory #combined", "Память")
+        mem_raw = gspec(r, "cpus*memory #combined", "Тип памяти", "Память")
         proc_raw = gspec(r, "cpus*process technology", "Техпроцесс")
-        year_raw = gspec(r, "cpus*cpu model", "Дата выпуска")
-        core_type_raw = gspec(r, "cpus*core type", "Тип ядра")
+        year_raw = gspec(r, "cpus*cpu model", "Год релиза", "Дата выпуска")
+        core_type_raw = gspec(r, "cpus*core type", "Ядро", "Тип ядра")
 
         sock = _normalize_socket(sock_raw, title)
         if sock_raw and sock != sock_raw.strip():
@@ -497,7 +511,8 @@ def analyze_cpus():
 
         is_main = not is_server
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, CPU_BRANDS)
         is_susp = is_unverified_card or (not r.get("_ok")) or (rat > 0 and rat < 3.8)
 
@@ -547,9 +562,13 @@ def analyze_cpus():
             sp.append(["Наличие (DNS)", str(r["avail"])])
 
         # Dedup key includes store so Kaspi.kz and DNS-Shop.kz remain comparable side-by-side!
-        mkey = f"{store}|{b_low}|{bm['label'].lower()}|{dlv}" if bm["matched"] else make_mkey(brand, title, f"{store}|{sock}|{dlv}")
+        if bm["matched"]:
+            mkey = f"{store}|{b_low}|{bm['label'].lower()}|{dlv}"
+        else:
+            base_mk = make_mkey(brand, title, f"{sock}|{dlv}")
+            mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
             "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
@@ -566,11 +585,15 @@ def analyze_cpus():
             "s": [round(score_game, 1), round(score_mt, 1), round(score_st, 1), round(score_plat, 1),
                   round(score_eff, 1), round(score_cache, 1), round(score_igpu, 1), round(score_cool, 1)],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "cpus", "title": "Процессоры (Kaspi + DNS)" if dns_loaded else "Процессоры Kaspi", "icon": "🧠",
-        "all_main_label": "🧠 Все десктопные CPU",
+        "slug": "cpus", "title": "Процессоры (Kaspi + DNS)" if dns_loaded else "Процессоры Kaspi", "icon": "cpus",
+        "all_main_label": "Все десктопные CPU",
         "search_placeholder": "Поиск: 7500F, 7800X3D, 9800X3D, 9950X, 14600K, Ultra 7 265K, AM5, BOX, DNS...",
         "score_labels": [
             "Игры (FPS / X3D)", "Многопоток (Рендер/Код)", "Однопоток (IPC/Отклик)",
@@ -578,20 +601,20 @@ def analyze_cpus():
             "Встройка (iGPU)", "Охлаждение / Поставка"
         ],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",      "w": [28, 22, 16, 12, 10, 6, 3, 3]},
-            {"id": "gaming",   "label": "🎮 Игры (FPS / X3D)",   "w": [44,  8, 16, 10, 10, 10, 0, 2]},
-            {"id": "work",     "label": "🎬 Рендер / Код",       "w": [ 6, 44, 18, 12, 10, 4, 4, 2]},
-            {"id": "value",    "label": "💰 Апгрейд / Оптимум",  "w": [30, 22, 16, 10, 12, 4, 2, 4]},
-            {"id": "igpu",     "label": "🖥️ Мини-ПК / Без видео","w": [10, 14, 16, 10, 14, 2, 26, 8],
+            {"id": "balanced", "label": "Универсальный",      "w": [28, 22, 16, 12, 10, 6, 3, 3]},
+            {"id": "gaming",   "label": "Игры (FPS / X3D)",   "w": [44,  8, 16, 10, 10, 10, 0, 2]},
+            {"id": "work",     "label": "Рендер / Код",       "w": [ 6, 44, 18, 12, 10, 4, 4, 2]},
+            {"id": "value",    "label": "Апгрейд / Оптимум",  "w": [30, 22, 16, 10, 12, 4, 2, 4]},
+            {"id": "igpu",     "label": "Мини-ПК / Без видео","w": [10, 14, 16, 10, 14, 2, 26, 8],
              "constraints": {"b2": True}, "constraint_note": "Только процессоры со встроенной графикой (iGPU)"},
         ],
         "segments": [
-            {"id": "AM5 (DDR5 · Актуальная)",             "label": "🔥 AM5 (DDR5)"},
-            {"id": "LGA1851 (Core Ultra)",                "label": "⚡ LGA1851 (Ultra)"},
-            {"id": "LGA1700 (Intel 12–14 Gen)",           "label": "🔷 LGA1700 (12–14 Gen)"},
-            {"id": "AM4 (Бюджет / Апгрейд)",              "label": "💚 AM4"},
-            {"id": "Архивные (LGA1200 / 115x)",           "label": "🗄️ Архивные"},
-            {"id": "Серверные / HEDT (Xeon / EPYC / TR)", "label": "🖥️ Серверные / HEDT"},
+            {"id": "AM5 (DDR5 · Актуальная)",             "label": "AM5 (DDR5)"},
+            {"id": "LGA1851 (Core Ultra)",                "label": "LGA1851 (Ultra)"},
+            {"id": "LGA1700 (Intel 12–14 Gen)",           "label": "LGA1700 (12–14 Gen)"},
+            {"id": "AM4 (Бюджет / Апгрейд)",              "label": "AM4"},
+            {"id": "Архивные (LGA1200 / 115x)",           "label": "Архивные"},
+            {"id": "Серверные / HEDT (Xeon / EPYC / TR)", "label": "Серверные / HEDT"},
         ],
         "budget_chips": [
             {"val": 60000, "label": "до 60k"}, {"val": 100000, "label": "до 100k"},
@@ -604,14 +627,14 @@ def analyze_cpus():
             {"id": "tr",  "label": "Индекс доверия"},
         ],
         "f1_label": "Сокет", "f2_label": "Бренд",
-        "f3_label": "📦 Поставка",
+        "f3_label": "Поставка",
         "f3_options": [
             ["ALL", "Любая"],
             ["OEM", "OEM / Tray"],
             ["BOX", "BOX (коробка)"],
             ["WOF", "WOF (коробка без кулера)"],
         ],
-        "b1_label": "🎮 3D V-Cache (X3D)", "b2_label": "🖼️ Со встройкой (iGPU)",
+        "b1_label": "3D V-Cache (X3D)", "b2_label": "Со встройкой (iGPU)",
         "grp_label": "Платформа", "diamond_group": "AM5 3D V-Cache",
         "cols": ["Сокет / Архит.", "Ядра / L3", "Частота / TDP", "Поставка / iGPU"],
         "color_map": {
@@ -620,11 +643,11 @@ def analyze_cpus():
             "Архивный сокет": "#94a3b8", "Серверный / HEDT": "#ec4899",
         },
         "flag_text": {
-            "igpu_fixed": "✅ Исправлено наличие встроенной графики (ошибка карточки Kaspi)",
-            "spec_corrected": "✅ Ядра / L3 кэш уточнены по официальной спецификации",
-            "unverified_cpu_model": "🚫 Некорректная или несуществующая модель CPU в карточке Kaspi",
-            "intel_microcode_note": "ℹ️ Intel 13/14 Gen K: обязательно обновите BIOS материнской платы (микрокод 0x12B+)",
-            "cut_cache_note": "⚠️ Урезанный L3 кэш (16 МБ) — в играх заметно слабее версий с 32 МБ L3",
+            "igpu_fixed": "Исправлено наличие встроенной графики (ошибка карточки)",
+            "spec_corrected": "Ядра / L3 кэш уточнены по официальной спецификации",
+            "unverified_cpu_model": "Некорректная или несуществующая модель CPU в карточке",
+            "intel_microcode_note": "Intel 13/14 Gen K: обязательно обновите BIOS материнской платы (микрокод 0x12B+)",
+            "cut_cache_note": "Урезанный L3 кэш (16 МБ) — в играх заметно слабее версий с 32 МБ L3",
         },
         "audit_labels": {
             "igpu_fixed": "Ошибок встройки Kaspi исправлено",

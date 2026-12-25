@@ -38,10 +38,14 @@ from .common import (
     parse_num,
     save_category_outputs,
 )
+from .coffee import analyze_coffee
 from .coolers import analyze_coolers
 from .cpus import analyze_cpus
+from .fridges import analyze_fridges
 from .gpus import analyze_gpus
 from .hdds import analyze_hdds
+from .kettles import analyze_kettles
+from .laptops import analyze_laptops
 from .meat_grinders import analyze_meat_grinders
 from .mobile import analyze_smartphones, analyze_tablets, score_soc
 from .motherboards import analyze_motherboards
@@ -53,7 +57,23 @@ from .peripherals import (
 )
 from .psu import analyze_psu
 from .ram import analyze_ram
+from .robot_vacuums import analyze_robot_vacuums
 from .ssds import analyze_ssds
+from .tvs import analyze_tvs
+from .vacuums import analyze_vacuums
+from .washers import analyze_washers
+
+DNS_ONLY_SLUGS = {
+    "meat_grinders",
+    "laptops",
+    "tvs",
+    "fridges",
+    "washers",
+    "vacuums",
+    "robot_vacuums",
+    "coffee",
+    "kettles",
+}
 
 ANALYZERS = {
     "mice": analyze_mice,
@@ -72,6 +92,14 @@ ANALYZERS = {
     "coolers": analyze_coolers,
     "cases": analyze_cases,
     "meat_grinders": analyze_meat_grinders,
+    "laptops": analyze_laptops,
+    "tvs": analyze_tvs,
+    "fridges": analyze_fridges,
+    "washers": analyze_washers,
+    "vacuums": analyze_vacuums,
+    "robot_vacuums": analyze_robot_vacuums,
+    "coffee": analyze_coffee,
+    "kettles": analyze_kettles,
 }
 
 
@@ -82,15 +110,20 @@ def run_analyzers(cats: list[str] | None = None) -> None:
             print(f"Unknown category: {c}")
             continue
         if c == "coolers":
-            if not (DATA_DIR / "air_coolers_raw.jsonl").exists() and not (DATA_DIR / "aio_coolers_raw.jsonl").exists():
-                print("[coolers] Skipping — no data/air_coolers_raw.jsonl or aio_coolers_raw.jsonl yet")
+            has_any = (
+                (DATA_DIR / "air_coolers_raw.jsonl").exists()
+                or (DATA_DIR / "aio_coolers_raw.jsonl").exists()
+                or (DATA_DIR / "dns_coolers_raw.jsonl").exists()
+            )
+            if not has_any:
+                print("[coolers] Skipping — no air/aio/dns_coolers_raw.jsonl yet")
                 continue
-        elif c == "meat_grinders":
-            if not (DATA_DIR / "dns_meat_grinders_raw.jsonl").exists():
-                print("[meat_grinders] Skipping — no data/dns_meat_grinders_raw.jsonl yet")
+        elif c in DNS_ONLY_SLUGS:
+            if not (DATA_DIR / f"dns_{c}_raw.jsonl").exists():
+                print(f"[{c}] Skipping — no data/dns_{c}_raw.jsonl yet")
                 continue
-        elif not (DATA_DIR / f"{c}_raw.jsonl").exists():
-            print(f"[{c}] Skipping — no data/{c}_raw.jsonl yet")
+        elif not (DATA_DIR / f"{c}_raw.jsonl").exists() and not (DATA_DIR / f"dns_{c}_raw.jsonl").exists():
+            print(f"[{c}] Skipping — no data/{c}_raw.jsonl or dns_{c}_raw.jsonl yet")
             continue
         ANALYZERS[c]()
 

@@ -157,16 +157,16 @@ def analyze_gpus():
         series_raw = gspec(r, "videocards*series", "Серия")
         gpu_mfg_raw = gspec(r, "videocards*gpu manufacturer", "Производитель графического процессора")
         vram_raw = gspec(r, "videocards*gpu memory capacity", "Объем видеопамяти")
-        mtype_raw = gspec(r, "videocards*gpu memory type", "Тип видеопамяти")
-        bus_raw = gspec(r, "videocards*gpu memory bus", "Разрядность шины")
+        mtype_raw = gspec(r, "videocards*gpu memory type", "Тип памяти", "Тип видеопамяти")
+        bus_raw = gspec(r, "videocards*gpu memory bus", "Разрядность шины памяти", "Разрядность шины")
         fans_raw = gspec(r, "videocards*number of fans", "Количество вентиляторов")
-        cool_raw = gspec(r, "videocards*cooling", "Охлаждение")
-        slots_raw = gspec(r, "videocards*occupied slots", "Количество занимаемых слотов")
-        psu_raw = gspec(r, "videocards*recommended power supply", "Рекомендуемая мощность")
-        iface_raw = gspec(r, "videocards*interface", "Интерфейс")
-        outputs_raw = gspec(r, "videocards*outputs", "Разъемы")
-        size_raw = gspec(r, "videocards*size", "Размер")
-        freq_raw = gspec(r, "videocards*gpu frequency", "Частота графического процессора")
+        cool_raw = gspec(r, "videocards*cooling", "Тип охлаждения", "Охлаждение")
+        slots_raw = gspec(r, "videocards*occupied slots", "Количество занимаемых слотов расширения", "Количество занимаемых слотов")
+        psu_raw = gspec(r, "videocards*recommended power supply", "Рекомендуемый блок питания", "Рекомендуемая мощность")
+        iface_raw = gspec(r, "videocards*interface", "Интерфейс подключения", "Интерфейс")
+        outputs_raw = gspec(r, "videocards*outputs", "Видеоразъемы", "Разъемы")
+        size_raw = gspec(r, "videocards*size", "Длина видеокарты", "Размер")
+        freq_raw = gspec(r, "videocards*gpu frequency", "Штатная частота работы видеочипа", "Турбочастота", "Частота графического процессора")
         full = re.sub(r"[®™]", "", f"{title} | {chip_raw} | {series_raw} | {gpu_mfg_raw} | {mtype_raw} | {cool_raw}").lower()
 
         # Catch non-GPU items (Novastar / Huidu LED screen receiving cards!)
@@ -280,6 +280,16 @@ def analyze_gpus():
 
         # Memory gen / bandwidth score (check explicit GDDR7/GDDR6/GDDR5/DDR4 BEFORE gen_sc fallback!)
         mt_up = mtype_raw.upper()
+        # GT 710 / GT 730 (Kepler/Fermi) can never carry GDDR6/GDDR7 — storefront spec is a copy-paste error.
+        # A "...D3..." SKU (e.g. AF730-2048D3L6) is DDR3 by definition. Override type and clamp impossible bus widths.
+        is_legacy_ddr3_chip = bool(re.search(r"\bgt\s*-?\s*(?:710|730)\b", full)) or bool(re.search(r"\baf7[13]0-\d{4}d3", full))
+        if is_legacy_ddr3_chip and re.search(r"GDDR[67]", mt_up):
+            mtype_raw = "DDR3"
+            mt_up = "DDR3"
+            if re.search(r"710", full) and bus and bus > 64:
+                bus = 64.0
+            flags.append("vram_type_corrected")
+            rec_aud("vram_type_corrected", title, price, "В карточке указан GDDR6, но GT 710/730 с индексом D3 — это DDR3 (тип памяти исправлен)")
         if "GDDR7" in mt_up or (not mt_up and gen_sc >= 96):
             score_gen = 100.0
             mtype_clean = "GDDR7"
@@ -346,7 +356,8 @@ def analyze_gpus():
 
         is_main = (not is_non_gpu) and (not is_waterblock) and (not is_workstation) and (not is_egpu)
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, GPU_TIER1_AIB)
         is_susp = is_non_gpu or (not r.get("_ok")) or (rat > 0 and rat < 3.8)
 
@@ -388,9 +399,10 @@ def analyze_gpus():
         c4_val = psu_raw or (f"{iface_raw} · {int(bus)}-bit" if (iface_raw and bus) else (iface_raw or "—"))
 
         # Dedup key includes store so Kaspi.kz and DNS-Shop.kz cards remain comparable side-by-side!
-        mkey = make_mkey(brand, title, f"{store}|{chip_lbl}|{vram_i}|{fans or 0}")
+        base_mk = make_mkey(brand, title, f"{chip_lbl}|{vram_i}|{fans or 0}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
             "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
@@ -405,11 +417,15 @@ def analyze_gpus():
             "s": [round(float(rast_sc), 1), round(float(rt_sc), 1), round(score_vram, 1), round(float(feat_sc), 1),
                   round(score_cool, 1), round(score_gen, 1), round(float(eff_sc), 1), round(score_brand, 1)],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "gpus", "title": "Видеокарты (Kaspi + DNS)" if dns_loaded else "Видеокарты Kaspi", "icon": "🎞️",
-        "all_main_label": "🎞️ Все видеокарты",
+        "slug": "gpus", "title": "Видеокарты (Kaspi + DNS)" if dns_loaded else "Видеокарты Kaspi", "icon": "gpus",
+        "all_main_label": "Все видеокарты",
         "search_placeholder": "Поиск: RTX 5070 Ti, 5060 Ti 16, 5080, RX 9070 XT, 9060 XT, Palit, ASUS TUF, DNS...",
         "score_labels": [
             "Чистый FPS (Растеризация)", "Ray Tracing + ИИ (CUDA)", "Видеопамять (VRAM/шина)",
@@ -417,23 +433,23 @@ def analyze_gpus():
             "Энергоэффективность", "Бренд и исполнение"
         ],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",   "w": [32, 18, 16, 10,  9, 5, 5, 5]},
-            {"id": "gaming",   "label": "🎮 Чистый FPS (1440p/4K)", "w": [44, 14, 18, 10, 8, 2, 2, 2]},
-            {"id": "ai",       "label": "🤖 ИИ / Рендер / CUDA", "w": [14, 38, 28,  6, 6, 4, 2, 2],
+            {"id": "balanced", "label": "Универсальный",   "w": [32, 18, 16, 10,  9, 5, 5, 5]},
+            {"id": "gaming",   "label": "Чистый FPS (1440p/4K)", "w": [44, 14, 18, 10, 8, 2, 2, 2]},
+            {"id": "ai",       "label": "ИИ / Рендер / CUDA", "w": [14, 38, 28,  6, 6, 4, 2, 2],
              "constraints": {"b2": True, "min_m2": 12}, "constraint_note": "Только NVIDIA (CUDA) с видеопамятью от 12 ГБ"},
-            {"id": "quiet",    "label": "❄️ Тихая / Холодная",  "w": [24, 14, 14,  8, 22, 2, 10, 6]},
-            {"id": "value",    "label": "💰 1080p Оптимум",     "w": [34, 14, 14, 14,  8, 4, 8, 4]},
+            {"id": "quiet",    "label": "Тихая / Холодная",  "w": [24, 14, 14,  8, 22, 2, 10, 6]},
+            {"id": "value",    "label": "1080p Оптимум",     "w": [34, 14, 14, 14,  8, 4, 8, 4]},
         ],
         "segments": [
-            {"id": "4K / Флагманы (5080 / 5090 / 4090)",             "label": "👑 4K Флагманы"},
-            {"id": "1440p / Предтоп (5070 / 5070 Ti / 9070)",        "label": "🔥 1440p Предтоп"},
-            {"id": "1080p–1440p / Средний (5060 / 5060 Ti / 9060 XT)", "label": "⚡ Средний (5060/9060)"},
-            {"id": "Бюджетные (3050–4060 / 5050 / RX 6600)",         "label": "💚 Бюджет"},
-            {"id": "Затычки / Офисные (GT / ≤4 ГБ)",                 "label": "🗄️ Офис / Затычки"},
-            {"id": "Проф / Workstation (Quadro / RTX PRO)",          "label": "💼 Workstation"},
-            {"id": "Водоблоки (Custom Loop)",                        "label": "💧 Водоблоки (WB)"},
-            {"id": "Внешние eGPU-боксы",                             "label": "📦 Внешние eGPU"},
-            {"id": "LED-контроллеры (не GPU)",                       "label": "🎛️ LED (не GPU)"},
+            {"id": "4K / Флагманы (5080 / 5090 / 4090)",             "label": "4K Флагманы"},
+            {"id": "1440p / Предтоп (5070 / 5070 Ti / 9070)",        "label": "1440p Предтоп"},
+            {"id": "1080p–1440p / Средний (5060 / 5060 Ti / 9060 XT)", "label": "Средний (5060/9060)"},
+            {"id": "Бюджетные (3050–4060 / 5050 / RX 6600)",         "label": "Бюджет"},
+            {"id": "Затычки / Офисные (GT / ≤4 ГБ)",                 "label": "Офис / Затычки"},
+            {"id": "Проф / Workstation (Quadro / RTX PRO)",          "label": "Workstation"},
+            {"id": "Водоблоки (Custom Loop)",                        "label": "Водоблоки (WB)"},
+            {"id": "Внешние eGPU-боксы",                             "label": "Внешние eGPU"},
+            {"id": "LED-контроллеры (не GPU)",                       "label": "LED (не GPU)"},
         ],
         "budget_chips": [
             {"val": 200000, "label": "до 200k"}, {"val": 350000, "label": "до 350k"},
@@ -446,15 +462,15 @@ def analyze_gpus():
             {"id": "tr",  "label": "Индекс доверия"},
         ],
         "f1_label": "Чип (GPU)", "f2_label": "VRAM",
-        "f3_label": "🌬️ Охлад",
+        "f3_label": "Охлад",
         "f3_options": [
             ["ALL", "Любое"],
-            ["3 вент. / СЖО", "❄️ 3 вент. / СЖО"],
+            ["3 вент. / СЖО", "3 вент. / СЖО"],
             ["2 вентилятора", "2 вентилятора"],
             ["1 вент. / пассив", "1 вент. / компакт"],
-            ["Водоблок (WB)", "💧 Водоблок (Custom Loop)"],
+            ["Водоблок (WB)", "Водоблок (Custom Loop)"],
         ],
-        "b1_label": "💾 VRAM ≥ 12 ГБ", "b2_label": "🟢 NVIDIA (DLSS/CUDA)",
+        "b1_label": "VRAM ≥ 12 ГБ", "b2_label": "NVIDIA (DLSS/CUDA)",
         "grp_label": "Класс", "diamond_group": "4K Флагман",
         "cols": ["Чип (GPU)", "Память", "Охлаждение", "Рек. БП / Шина"],
         "color_map": {
@@ -463,15 +479,17 @@ def analyze_gpus():
             "Водоблок (WB)": "#06b6d4", "eGPU-бокс": "#0ea5e9", "Не GPU": "#cbd5e1",
         },
         "flag_text": {
-            "chip_rescued": "✨ Чип GPU распознан из названия (поле чипа было пустым/кодовым)",
-            "unknown_gpu_chip": "⚠️ Неизвестный или редкий чип GPU — производительность оценена консервативно",
-            "non_gpu_separated": "🚫 LED-контроллер Novastar/Huidu (не видеокарта — отсеян из рейтинга)",
-            "vram_8gb_note": "⚠️ Версия 8 ГБ — для 1440p/ультра-текстур предпочтительнее вариант на 16 ГБ",
-            "vram_cut_bus_note": "⚠️ Урезанная шина памяти относительно старшей версии (12 ГБ / 8 ГБ)",
-            "budget_aib_note": "ℹ️ Бюджетный AIB-вендор — часто встречаются восстановленные чипы, проверяйте гарантию",
+            "chip_rescued": "Чип GPU распознан из названия (поле чипа было пустым/кодовым)",
+            "unknown_gpu_chip": "Неизвестный или редкий чип GPU — производительность оценена консервативно",
+            "non_gpu_separated": "LED-контроллер Novastar/Huidu (не видеокарта — отсеян из рейтинга)",
+            "vram_8gb_note": "Версия 8 ГБ — для 1440p/ультра-текстур предпочтительнее вариант на 16 ГБ",
+            "vram_cut_bus_note": "Урезанная шина памяти относительно старшей версии (12 ГБ / 8 ГБ)",
+            "vram_type_corrected": "Тип памяти исправлен: GT 710/730 (D3) не поддерживают GDDR6 — это DDR3",
+            "budget_aib_note": "Бюджетный AIB-вендор — часто встречаются восстановленные чипы, проверяйте гарантию",
         },
         "audit_labels": {
             "chip_rescued": "Чипов распознано из названия",
+            "vram_type_corrected": "Типов памяти исправлено (GT 710/730: DDR3 вместо GDDR6)",
             "non_gpu_separated": "LED-контроллеров (не GPU) отсеяно",
             "wb_separated": "Карт с голым водоблоком (Custom Loop WB) вынесено",
             "workstation_separated": "Workstation (Quadro/PRO/AI) в отдельном сегменте",

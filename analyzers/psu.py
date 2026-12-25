@@ -99,7 +99,10 @@ PSU_TIER1_BRANDS = {
 
 
 def analyze_psu():
-    raw = load_raw("psu")
+    kaspi_raw = load_raw("psu")
+    dns_raw = load_raw("dns_psu")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     records = []
@@ -114,23 +117,39 @@ def analyze_psu():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "").strip() or "Без бренда"
         t_low = title.lower()
         b_low = brand.lower()
         flags = []
 
-        w_raw = gspec(r, "power supplies*power", "Мощность")
+        w_raw = gspec(r, "power supplies*power", "Мощность (номинал)", "Мощность")
         cert_raw = gspec(r, "power supplies*80 plus certificate", "Сертификат 80 PLUS")
         ff_raw = gspec(r, "power supplies*form-factor", "Форм-фактор")
         mod_raw = gspec(r, "power supplies*removable cables", "Отстегивающиеся кабели").lower()
-        hpwr_raw = gspec(r, "power supplies*12vhpwr", "Наличие 12VHPWR").lower()
-        prot_raw = gspec(r, "power supplies*protection", "Защита")
-        pcie_cnt = parse_num(gspec(r, "power supplies*number of pci-e connectors", "Количество разъемов PCI-E"))
-        cpu_cnt = parse_num(gspec(r, "power supplies*number of cpu connectors", "Количество разъемов CPU"))
-        cool_raw = gspec(r, "power supplies*cooling", "Система охлаждения")
+        hpwr_raw = gspec(r, "power supplies*12vhpwr", "Наличие 12VHPWR", "Разъем питания 12VHPWR", "12V-2x6").lower()
+        prot_raw = gspec(r, "power supplies*protection", "Технологии защиты", "Защита")
+        pcie_raw = gspec(r, "power supplies*number of pci-e connectors", "Количество разъемов 6+2 pin PCI-E", "Разъемы для питания видеокарты (PCI-E)", "Количество разъемов PCI-E")
+        m_pcie = re.search(r"(\d+)\s*[xх×]", pcie_raw.lower())
+        pcie_cnt = int(m_pcie.group(1)) if m_pcie else (1 if ("6+2" in pcie_raw or "8 pin" in pcie_raw) else parse_num(pcie_raw))
+        cpu_raw = gspec(r, "power supplies*number of cpu connectors", "Количество разъемов 4+4 pin CPU", "Разъемы для питания процессора (CPU)", "Количество разъемов CPU")
+        m_cpu = re.search(r"(\d+)\s*[xх×]", cpu_raw.lower())
+        if m_cpu:
+            cpu_cnt = int(m_cpu.group(1))
+        elif re.fullmatch(r"\s*\d+\s*", cpu_raw):
+            cpu_cnt = int(cpu_raw.strip())
+        elif "4+4" in cpu_raw or "8 pin" in cpu_raw or "4 pin" in cpu_raw:
+            cpu_cnt = len(re.findall(r"4\+4|8\s*pin|4\s*pin", cpu_raw.lower()))
+        else:
+            cpu_cnt = parse_num(cpu_raw)
+        cool_raw = gspec(r, "power supplies*cooling", "Размеры вентиляторов", "Система охлаждения")
+        hybrid_raw = gspec(r, "Переключатель режима работы вентилятора (Hybrid mode)").lower()
+        if hybrid_raw in ("есть", "да", "true"):
+            cool_raw = (cool_raw + " · Zero RPM").strip(" ·")
         wt_raw = gspec(r, "power supplies*weight", "Вес")
-        full = f"{title} | {brand} | {cert_raw} | {ff_raw} | {prot_raw}".lower()
+        atx_ver_raw = gspec(r, "Соответствие стандартам", "Версия ATX")
+        full = f"{title} | {brand} | {cert_raw} | {ff_raw} | {prot_raw} | {atx_ver_raw} | {pcie_raw}".lower()
 
         # Non-desktop / industrial (DIN-rail, TFX, FlexATX, server redundant, mining bricks)
         is_sfx = "sfx" in ff_raw.lower() or "sfx" in t_low
@@ -176,7 +195,7 @@ def analyze_psu():
         else:
             cert, score_eff = "Нет 80+", 18.0
 
-        is_mod = mod_raw == "true" or any(k in t_low for k in ("modular", "модульн", "full mod"))
+        is_mod = ("модульн" in mod_raw and "немодульн" not in mod_raw) or mod_raw in ("true", "полностью", "частично", "да", "есть") or any(k in t_low for k in ("modular", "модульн", "full mod"))
 
         # PSU Tier List lookup (normalize Cyrillic lookalike letters like PN750М -> PN750M!)
         tier_haystack = f"{brand} {title}".translate(_CYR_TO_LAT)
@@ -192,10 +211,10 @@ def analyze_psu():
                 break
 
         # ATX 3.0 / 3.1 + 12VHPWR / 12V-2x6 (reject Kaspi checkbox typos on ancient Standard/Tier E-F units!)
-        explicit_atx3 = any(k in t_low for k in ("atx 3.1", "atx3.1", "atx 3.0", "atx3.0", "pcie5", "pcie 5", "12vhpwr", "12v-2x6", "pg5", "gen 5", "gen5"))
+        explicit_atx3 = any(k in full for k in ("atx 3.1", "atx3.1", "atx 3.0", "atx3.0", "pcie5", "pcie 5", "12vhpwr", "12v-2x6", "pg5", "gen 5", "gen5"))
         is_known_bad = tier_lbl is not None and any(x in tier_lbl for x in ("Tier F", "Tier E", "Tier D"))
-        has_atx3 = explicit_atx3 or (hpwr_raw == "true" and not is_known_bad and cert in ("80+ Bronze", "80+ Gold", "80+ Platinum", "80+ Titanium") and b_low in PSU_TIER1_BRANDS and w_i >= 650)
-        is_atx31 = any(k in t_low for k in ("3.1", "12v-2x6", "pcie 5.1", "pcie5.1", "dark power 14", "pure power 13", "century ii", "ngdp"))
+        has_atx3 = explicit_atx3 or (hpwr_raw not in ("", "нет", "false", "0") and not is_known_bad and cert in ("80+ Bronze", "80+ Gold", "80+ Platinum", "80+ Titanium") and b_low in PSU_TIER1_BRANDS and w_i >= 650)
+        is_atx31 = any(k in full for k in ("3.1", "12v-2x6", "pcie 5.1", "pcie5.1", "dark power 14", "pure power 13", "century ii", "ngdp"))
 
         wt_kg = parse_num(wt_raw)
         if wt_kg and wt_kg > 15:
@@ -263,7 +282,8 @@ def analyze_psu():
 
         is_main = (not is_ind)
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, PSU_TIER1_BRANDS)
         is_susp = is_ind or ("psu_danger_bomb" in flags) or ("psu_weak_tier" in flags) or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -297,11 +317,15 @@ def analyze_psu():
             ["Разъёмы CPU / PCIe", f"CPU: {int(cpu_cnt) if cpu_cnt else '—'} · PCIe: {int(pcie_cnt) if pcie_cnt else '—'}"],
             ["Защиты / Охлаждение", f"{prot_raw or '—'} · {cool_raw or '—'}"],
         ]
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        mkey = make_mkey(brand, title, f"{w_i}|{cert}|{'m' if is_mod else 'n'}|{'3' if has_atx3 else '2'}")
+        base_mk = make_mkey(brand, title, f"{w_i}|{cert}|{'m' if is_mod else 'n'}|{'3' if has_atx3 else '2'}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -314,33 +338,37 @@ def analyze_psu():
             "sp": sp,
             "s": [score_tier, score_pow, score_eff, score_atx3, score_prot, score_mod, score_cool, score_brand],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "psu", "title": "Блоки питания (PSU) Kaspi", "icon": "⚡",
-        "all_main_label": "⚡ Все надёжные БП",
-        "search_placeholder": "Поиск: Seasonic, Corsair RM850x, MSI A850GL, DeepCool PX/PN, 1STPLAYER NGDP, SFX, ATX 3.1...",
+        "slug": "psu", "title": "Блоки питания (PSU) (Kaspi + DNS)" if dns_loaded else "Блоки питания (PSU) Kaspi", "icon": "psu",
+        "all_main_label": "Все надёжные БП",
+        "search_placeholder": "Поиск: Seasonic, Corsair RM850x, MSI A850GL, DeepCool PX/PN, 1STPLAYER NGDP, SFX, ATX 3.1, DNS...",
         "score_labels": [
             "Надёжность (Tier List)", "Мощность (Вт)", "КПД (80 PLUS)",
             "ATX 3.0/3.1 (12V-2x6)", "Защиты (OVP/OCP/OTP)", "Модульность и разъёмы",
             "Тишина / Вентилятор", "Бренд и гарантия"
         ],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",       "w": [30, 18, 14, 14, 8, 6, 4, 6]},
-            {"id": "rtx50",    "label": "🎞️ Под RTX 40 / 50 (ATX 3)", "w": [28, 22, 12, 22, 6, 6, 2, 2],
+            {"id": "balanced", "label": "Универсальный",       "w": [30, 18, 14, 14, 8, 6, 4, 6]},
+            {"id": "rtx50",    "label": "Под RTX 40 / 50 (ATX 3)", "w": [28, 22, 12, 22, 6, 6, 2, 2],
              "constraints": {"b1": True, "min_m1": 650}, "constraint_note": "Только ATX 3.0/3.1 (12VHPWR / 12V-2x6) мощностью от 650 Вт"},
-            {"id": "top",      "label": "🛡️ Макс. надёжность (Tier A)", "w": [40, 12, 16, 10, 8, 4, 4, 6],
+            {"id": "top",      "label": "Макс. надёжность (Tier A)", "w": [40, 12, 16, 10, 8, 4, 4, 6],
              "constraints": {"f3": "Tier A (Топ)"}, "constraint_note": "Только подтверждённые модели Tier A"},
-            {"id": "quiet",    "label": "🤫 Тихий ПК (Gold/Plat)",  "w": [26, 12, 20,  8, 6, 6, 16, 6]},
-            {"id": "budget",   "label": "💰 Безопасный бюджет",     "w": [34, 16, 16,  6, 10, 4, 4, 10]},
+            {"id": "quiet",    "label": "Тихий ПК (Gold/Plat)",  "w": [26, 12, 20,  8, 6, 6, 16, 6]},
+            {"id": "budget",   "label": "Безопасный бюджет",     "w": [34, 16, 16,  6, 10, 4, 4, 10]},
         ],
         "segments": [
-            {"id": "Tier A · Топ надёжность (Gold/Plat/ATX 3.1)", "label": "👑 Tier A (Топ)"},
-            {"id": "Tier B · Хороший игровой",                    "label": "⚡ Tier B (Игровой)"},
-            {"id": "Tier C · Бюджетный (Bronze)",                 "label": "💚 Tier C (Бюджет)"},
-            {"id": "SFX / Компактные (ITX)",                      "label": "📦 SFX (ITX)"},
-            {"id": "Бюджет / Риск (Tier D–F / без 80+)",          "label": "⚠️ Риск / Tier D–F"},
-            {"id": "Серверные / TFX / DIN",                       "label": "🖥️ TFX / Сервер"},
+            {"id": "Tier A · Топ надёжность (Gold/Plat/ATX 3.1)", "label": "Tier A (Топ)"},
+            {"id": "Tier B · Хороший игровой",                    "label": "Tier B (Игровой)"},
+            {"id": "Tier C · Бюджетный (Bronze)",                 "label": "Tier C (Бюджет)"},
+            {"id": "SFX / Компактные (ITX)",                      "label": "SFX (ITX)"},
+            {"id": "Бюджет / Риск (Tier D–F / без 80+)",          "label": "Риск / Tier D–F"},
+            {"id": "Серверные / TFX / DIN",                       "label": "TFX / Сервер"},
         ],
         "budget_chips": [
             {"val": 35000, "label": "до 35k"}, {"val": 60000, "label": "до 60k"},
@@ -353,16 +381,16 @@ def analyze_psu():
             {"id": "tr",  "label": "Индекс доверия"},
         ],
         "f1_label": "Сертификат", "f2_label": "Мощность",
-        "f3_label": "🏆 Тир",
+        "f3_label": "Тир",
         "f3_options": [
             ["ALL", "Любой"],
-            ["Tier A (Топ)", "👑 Tier A (подтверждён)"],
-            ["Tier A (оценка)", "✨ Tier A (оценка)"],
-            ["Tier B (Хороший)", "⚡ Tier B (Хороший)"],
-            ["Tier C (Бюджет)", "💚 Tier C (Бюджет)"],
-            ["Риск / Не проверен", "⚠️ Риск / Не проверен"],
+            ["Tier A (Топ)", "Tier A (подтверждён)"],
+            ["Tier A (оценка)", "Tier A (оценка)"],
+            ["Tier B (Хороший)", "Tier B (Хороший)"],
+            ["Tier C (Бюджет)", "Tier C (Бюджет)"],
+            ["Риск / Не проверен", "Риск / Не проверен"],
         ],
-        "b1_label": "⚡ ATX 3.0/3.1 (12VHPWR)", "b2_label": "🔌 Модульный",
+        "b1_label": "ATX 3.0/3.1 (12VHPWR)", "b2_label": "Модульный",
         "grp_label": "Тир", "diamond_group": "Tier A (Топ)",
         "cols": ["Мощность / 80+", "Тир надёжности", "Стандарт", "Кабели / Формат"],
         "color_map": {
@@ -370,9 +398,9 @@ def analyze_psu():
             "SFX Компакт": "#7c3aed", "Риск / Без 80+": "#ef4444", "Промышленный / TFX": "#94a3b8",
         },
         "flag_text": {
-            "psu_danger_bomb": "🚫 ОПАСНЫЙ БП (Tier F / без 80+ / дешёвая схемотехника) — отсеян из чистых рейтингов!",
-            "psu_weak_tier": "⚠️ Слабый/непроверенный БП (Tier D/E или без проверки) — вынесен из чистого Парето",
-            "psu_fake_cert": "⚠️ Подозрительный 80+ Titanium/Platinum в бюджетном сегменте — скорректировано",
+            "psu_danger_bomb": "ОПАСНЫЙ БП (Tier F / без 80+ / дешёвая схемотехника) — отсеян из чистых рейтингов!",
+            "psu_weak_tier": "Слабый/непроверенный БП (Tier D/E или без проверки) — вынесен из чистого Парето",
+            "psu_fake_cert": "Подозрительный 80+ Titanium/Platinum в бюджетном сегменте — скорректировано",
         },
         "audit_labels": {
             "psu_danger_bomb": "Опасных БП (Tier F / без 80+) отсеяно",
@@ -386,9 +414,10 @@ def analyze_psu():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     ta_cnt = sum(1 for r in records if r["main"] and "Tier A" in r["grp"] and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"База PSU Tier List · {ta_cnt} моделей Tier A · {audit_c.get('psu_danger_bomb', 0)} опасных отсеяно",
+        "summary_note": f"{store_note}База PSU Tier List · {ta_cnt} моделей Tier A · {audit_c.get('psu_danger_bomb', 0)} опасных отсеяно",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("psu", cfg, records, audit)

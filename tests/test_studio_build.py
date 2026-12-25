@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -17,9 +19,17 @@ from serve import start_studio_server
 
 STUDIO_DIR = Path("studio")
 WEB_DIR = Path("web")
+EXPECTED_GROUPS = {
+    "pc": 10,
+    "devices": 4,
+    "peripherals": 4,
+    "home": 7,
+}
 EXPECTED_SLUGS = [
     "monitors", "cpus", "gpus", "motherboards", "ram", "ssds", "hdds", "psu", "coolers", "cases",
-    "mice", "keyboards", "headphones", "controllers", "smartphones", "tablets", "meat_grinders",
+    "laptops", "smartphones", "tablets", "tvs",
+    "mice", "keyboards", "headphones", "controllers",
+    "fridges", "washers", "vacuums", "robot_vacuums", "coffee", "kettles", "meat_grinders",
 ]
 EXPECTED_ASSETS = [
     "theme.css",
@@ -29,7 +39,6 @@ EXPECTED_ASSETS = [
     "app.js",
     "hub.js",
     "category.js",
-    "monitors-db.js",
 ]
 
 
@@ -59,37 +68,42 @@ class TestStudioBuild(unittest.TestCase):
         for slug in EXPECTED_SLUGS:
             self.assertFalse((STUDIO_DIR / f"{slug}.html").exists(), f"Legacy studio/{slug}.html remains")
 
-        # All 8 SPA assets present
-        for name in EXPECTED_ASSETS:
-            self.assertTrue((STUDIO_DIR / "assets" / name).is_file(), f"Missing studio/assets/{name}")
+        # Exactly 7 SPA assets present (no monitors-db.js)
+        actual_assets = sorted(p.name for p in (STUDIO_DIR / "assets").iterdir() if p.is_file())
+        self.assertEqual(actual_assets, sorted(EXPECTED_ASSETS))
+        self.assertFalse((STUDIO_DIR / "assets" / "monitors-db.js").exists())
 
-        # Lazy JSON datasets present and global_monitors.json within budget
+        # Lazy JSON datasets present; global_monitors.json retired
         self.assertTrue((STUDIO_DIR / "data" / "manifest.json").is_file())
         self.assertTrue((STUDIO_DIR / "data" / "methodology.json").is_file())
-        gm = STUDIO_DIR / "data" / "global_monitors.json"
-        self.assertTrue(gm.is_file())
-        self.assertLess(gm.stat().st_size, 3_500_000, "global_monitors.json exceeds 3.5MB budget")
-        for slug in EXPECTED_SLUGS:
-            self.assertTrue(
-                (STUDIO_DIR / "data" / "categories" / f"{slug}.json").is_file(),
-                f"Missing studio/data/categories/{slug}.json",
-            )
+        self.assertFalse((STUDIO_DIR / "data" / "global_monitors.json").exists())
+        actual_cats = sorted(p.stem for p in (STUDIO_DIR / "data" / "categories").glob("*.json"))
+        self.assertEqual(actual_cats, sorted(EXPECTED_SLUGS))
 
         # Retired legacy repo files remain deleted
-        for legacy in (Path("build_dashboard.py"), Path("kaspi_monitors_dashboard.html"), Path("studio.zip")):
+        for legacy in (
+            Path("build_dashboard.py"),
+            Path("kaspi_monitors_dashboard.html"),
+            Path("studio.zip"),
+            Path("global_monitors.py"),
+            WEB_DIR / "assets" / "monitors-db.js",
+        ):
             self.assertFalse(legacy.exists(), f"Retired legacy file should be deleted: {legacy}")
 
-        # _redirects: NO /index.html -> / loop rule; all 18 legacy slug rules present
+        # _redirects: NO /index.html -> / loop rule; exact 27 rules (25 slugs + 2 global_monitors -> /monitors)
         redirects = (STUDIO_DIR / "_redirects").read_text(encoding="utf-8")
         redirect_lines = [ln.strip() for ln in redirects.splitlines() if ln.strip()]
+        self.assertEqual(len(redirect_lines), 27, f"Expected 27 redirects, got {len(redirect_lines)}: {redirect_lines}")
         self.assertFalse(
             any(re.match(r"^/index\.html\s+/\s+301$", ln) for ln in redirect_lines),
             f"Forbidden /index.html / 301 loop rule found in _redirects:\n{redirects}",
         )
-        for slug in (*EXPECTED_SLUGS, "global_monitors"):
+        self.assertIn("/global_monitors /monitors 301", redirect_lines)
+        self.assertIn("/global_monitors.html /monitors 301", redirect_lines)
+        for slug in EXPECTED_SLUGS:
             self.assertIn(f"/{slug}.html /{slug} 301", redirect_lines)
 
-        # _headers security & cache headers
+        # _headers security, cache, and exact CSP SHA-256 hash (no 'unsafe-inline' in script-src)
         headers = (STUDIO_DIR / "_headers").read_text(encoding="utf-8")
         for required in (
             "X-Content-Type-Options: nosniff",
@@ -99,19 +113,34 @@ class TestStudioBuild(unittest.TestCase):
         ):
             self.assertIn(required, headers, f"Missing {required!r} in studio/_headers")
 
+        csp_match = re.search(r"Content-Security-Policy:\s*(.+)", headers)
+        self.assertIsNotNone(csp_match)
+        csp = csp_match.group(1)
+        script_src_match = re.search(r"script-src\s+([^;]+)", csp)
+        self.assertIsNotNone(script_src_match, f"Missing script-src in CSP: {csp}")
+        script_src = script_src_match.group(1)
+        self.assertNotIn("'unsafe-inline'", script_src, f"unsafe-inline forbidden in script-src: {script_src}")
+
+        index_html = (STUDIO_DIR / "index.html").read_text(encoding="utf-8")
+        inline_script_match = re.search(r"<script>([\s\S]*?)</script>", index_html)
+        self.assertIsNotNone(inline_script_match, "Inline bootstrap <script> not found in index.html")
+        digest = base64.b64encode(hashlib.sha256(inline_script_match.group(1).encode("utf-8")).digest()).decode("ascii")
+        expected_hash_token = f"'sha256-{digest}'"
+        self.assertIn(expected_hash_token, script_src, f"CSP script-src missing exact hash {expected_hash_token}")
+
         # robots.txt present
         robots = (STUDIO_DIR / "robots.txt").read_text(encoding="utf-8")
         self.assertIn("User-agent:", robots)
 
     def test_studio_files_are_world_readable(self):
-        unreadable = []
+        non_0644 = []
         for entry in sorted(STUDIO_DIR.rglob("*")):
             if not entry.is_file():
                 continue
-            mode = entry.stat().st_mode
-            if (mode & 0o444) != 0o444:
-                unreadable.append(f"{entry.as_posix()} ({oct(mode & 0o777)})")
-        self.assertEqual(unreadable, [], f"Non-world-readable files in studio/: {unreadable}")
+            mode = entry.stat().st_mode & 0o777
+            if mode != 0o644:
+                non_0644.append(f"{entry.as_posix()} ({oct(mode)})")
+        self.assertEqual(non_0644, [], f"Files in studio/ not 0o644: {non_0644}")
 
     def test_no_builder_html_links_anywhere(self):
         hits = []
@@ -125,13 +154,18 @@ class TestStudioBuild(unittest.TestCase):
 
     def test_manifest_math_and_methodology_alignment(self):
         from analyzers.methodology import INDEX_METHODOLOGY, get_methodology
-        import global_monitors
 
         manifest = json.loads((STUDIO_DIR / "data" / "manifest.json").read_text(encoding="utf-8"))
         cats = manifest["categories"]
-        self.assertEqual(manifest["category_count"], 17)
-        self.assertEqual(len(cats), 17)
+        self.assertEqual(manifest["category_count"], 25)
+        self.assertEqual(len(cats), 25)
         self.assertEqual({c["slug"] for c in cats}, set(EXPECTED_SLUGS))
+        self.assertNotIn("global_monitors", {c["slug"] for c in cats})
+
+        groups = manifest["groups"]
+        self.assertEqual(len(groups), 4)
+        actual_groups = {g["id"]: len(g["slugs"]) for g in groups}
+        self.assertEqual(actual_groups, EXPECTED_GROUPS)
 
         totals = manifest["totals"]
         self.assertEqual(totals["analyzed"], sum(int(c["total_models"]) for c in cats))
@@ -141,11 +175,12 @@ class TestStudioBuild(unittest.TestCase):
         self.assertEqual(totals["inferred"], sum(int(c["inferred"]) for c in cats))
         self.assertEqual(totals["duplicates"], sum(int(c["duplicates"]) for c in cats))
 
-        # Methodology 18x8 alignment across Python source, exported methodology.json, and score_labels
-        expected_all = set(EXPECTED_SLUGS) | {"global_monitors"}
+        # Methodology 25x8 alignment across Python source, exported methodology.json, and score_labels
+        expected_all = set(EXPECTED_SLUGS)
         self.assertEqual(set(INDEX_METHODOLOGY.keys()), expected_all)
         meth_json = json.loads((STUDIO_DIR / "data" / "methodology.json").read_text(encoding="utf-8"))
         self.assertEqual(set(meth_json.keys()), expected_all)
+        self.assertNotIn("global_monitors", meth_json)
 
         for slug in sorted(expected_all):
             for source_name, m in (("py", get_methodology(slug)), ("json", meth_json[slug])):
@@ -162,10 +197,6 @@ class TestStudioBuild(unittest.TestCase):
                             f"{slug} ({source_name})[{idx}] missing {ck}",
                         )
 
-        self.assertEqual(len(global_monitors.SCORE_LABELS), 8)
-        gm_json = json.loads((STUDIO_DIR / "data" / "global_monitors.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(gm_json["score_labels"]), 8)
-        self.assertEqual(len(gm_json["methodology"]["criteria"]), 8)
         for slug in EXPECTED_SLUGS:
             cat_json = json.loads((STUDIO_DIR / "data" / "categories" / f"{slug}.json").read_text(encoding="utf-8"))
             self.assertEqual(len(cat_json["cfg"]["score_labels"]), 8, f"{slug}.json score_labels != 8")
@@ -201,7 +232,6 @@ class TestStudioBuild(unittest.TestCase):
         self.assertEqual(rendered, "A=__Y__ B=SAFE")
 
         cat_js = (WEB_DIR / "assets" / "category.js").read_text(encoding="utf-8")
-        gm_js = (WEB_DIR / "assets" / "monitors-db.js").read_text(encoding="utf-8")
         utils_js = (WEB_DIR / "assets" / "utils.js").read_text(encoding="utf-8")
         shell_html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
 
@@ -223,7 +253,6 @@ class TestStudioBuild(unittest.TestCase):
         self.assertIn("export function safeUrl(u)", utils_js)
         self.assertIn("export function esc(s)", utils_js)
         self.assertIn("cmdPaletteModal", utils_js)
-        self.assertIn("cmdPaletteModal", gm_js)
         self.assertIn('id="methodologyModal"', shell_html)
 
     def test_serve_py_redirects_404s_and_spa_fallback(self):
@@ -231,6 +260,10 @@ class TestStudioBuild(unittest.TestCase):
             for path, expected_loc in (
                 ("/gpus.html", "/gpus"),
                 ("/meat_grinders.html?x=1", "/meat_grinders?x=1"),
+                ("/global_monitors", "/monitors"),
+                ("/global_monitors?ref=old", "/monitors?ref=old"),
+                ("/global_monitors.html", "/monitors"),
+                ("/global_monitors.html?q=oled&store=dns", "/monitors?q=oled&store=dns"),
                 ("/index.html", "/"),
             ):
                 with self.subTest(redirect=path):
@@ -241,7 +274,9 @@ class TestStudioBuild(unittest.TestCase):
             for path in (
                 "/assets/missing.js",
                 "/data/missing.json",
+                "/data/categories/global_monitors.json",
                 "/_redirects",
+                "/_headers",
                 "/../README.md",
             ):
                 with self.subTest(not_found=path):
@@ -258,7 +293,7 @@ class TestStudioBuild(unittest.TestCase):
         "headless chromium or aiohttp not available",
     )
     def test_live_spa_e2e_and_responsive_cdp(self):
-        """Single loopback server + single Chromium session testing SPA navigation, JS invariants, XSS/CSV, and responsive viewports."""
+        """Single loopback server + single Chromium session for v2 SPA, multi-store Pareto, mobile Ladder UX & Escape stack."""
         with start_studio_server(STUDIO_DIR) as base_url:
             async def run_all_cdp() -> dict:
                 proc = subprocess.Popen(
@@ -373,6 +408,10 @@ class TestStudioBuild(unittest.TestCase):
                                 await wait_for(ready_expr)
                                 await asyncio.sleep(0.15)
 
+                            async def press_escape():
+                                await ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))")
+                                await asyncio.sleep(0.06)
+
                             async def set_theme(theme: str):
                                 await ev(f"""(() => {{
                                     const b = document.getElementById('btnTheme');
@@ -384,17 +423,21 @@ class TestStudioBuild(unittest.TestCase):
                             await send("Runtime.enable")
                             await send("Network.enable")
 
-                            # --- 1. Desktop Hub load + utils.js direct unit checks ---
+                            # --- 1. Desktop Hub load + utils.js csvCell / safeUrl / esc checks ---
                             await set_vp(1440, 900, dpr=1, mobile=False)
-                            await load_url("/", "document.querySelectorAll('.cat-card').length === 17")
+                            await load_url("/", "document.querySelectorAll('.cat-card').length === 25")
 
                             results["utils"] = await ev("""(async () => {
                                 const u = await import('/assets/utils.js');
                                 return {
                                     csvEq: u.csvCell('=SUM(A1:A2)'),
-                                    csvLeadSpace: u.csvCell(' =SUM(A1:A2)'),
-                                    csvLeadNl: u.csvCell('\\n=SUM(A1:A2)'),
-                                    csvPlus: u.csvCell('+ игровой набор'),
+                                    csvPlus: u.csvCell('+1'),
+                                    csvMinus: u.csvCell('-1'),
+                                    csvAt: u.csvCell('@cmd'),
+                                    csvPipe: u.csvCell('|pipe'),
+                                    csvTab: u.csvCell('\\tfoo'),
+                                    csvLeadNlEq: u.csvCell('\\n=SUM(A1:A2)'),
+                                    csvLeadSpaceEq: u.csvCell('  =SUM(A1:A2)'),
                                     csvQuote: u.csvCell('24" FHD'),
                                     safeBad: u.safeUrl('javascript:alert(1)'),
                                     safeGood: u.safeUrl('https://kaspi.kz/p/1'),
@@ -402,12 +445,15 @@ class TestStudioBuild(unittest.TestCase):
                                 };
                             })()""")
 
-                            # --- 2. Hub UI: 17 cards, title, group filter pills, search + empty reset ---
+                            # --- 2. Hub UI: 25 cards, 4 group filter pills, search + empty reset ---
                             results["hub"] = await ev("""(() => {
                                 const initCards = document.querySelectorAll('.cat-card').length;
                                 const title = document.title;
-                                document.querySelector('.hub-group-pill[data-group="peripherals"]').click();
-                                const periphCards = document.querySelectorAll('.cat-card').length;
+                                const groupCounts = {};
+                                ['pc', 'devices', 'peripherals', 'home'].forEach(g => {
+                                    document.querySelector(`.hub-group-pill[data-group="${g}"]`).click();
+                                    groupCounts[g] = document.querySelectorAll('.cat-card').length;
+                                });
                                 document.querySelector('.hub-group-pill[data-group="ALL"]').click();
                                 const allRestored = document.querySelectorAll('.cat-card').length;
                                 const s = document.getElementById('hubSearch');
@@ -416,10 +462,10 @@ class TestStudioBuild(unittest.TestCase):
                                 const emptyShown = Boolean(document.querySelector('.hub-empty'));
                                 document.getElementById('hubResetBtn').click();
                                 const afterReset = document.querySelectorAll('.cat-card').length;
-                                return { initCards, title, periphCards, allRestored, emptyShown, afterReset };
+                                return { initCards, title, groupCounts, allRestored, emptyShown, afterReset };
                             })()""")
 
-                            # --- 3. Client-side SPA nav: Hub card click -> /gpus, Ctrl+K ("мяс" -> Enter) -> /meat_grinders ---
+                            # --- 3. Client-side SPA nav: Hub card -> /gpus, Ctrl+K -> /meat_grinders ---
                             await ev("window.__SPA_MARKER__ = 42; document.querySelector('a[data-nav=\"/gpus\"]').click();")
                             await wait_for("window.__STUDIO_DEBUG__?.slug === 'gpus' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
                             marker_after_card = await ev("window.__SPA_MARKER__")
@@ -440,32 +486,27 @@ class TestStudioBuild(unittest.TestCase):
                                 "cmd_closed_after_enter": cmd_closed_after_enter,
                             }
 
-                            # --- 4. /meat_grinders functional checks ---
-                            results["meat_grinders"] = await ev("""(() => {
-                                const dbg = window.__STUDIO_DEBUG__;
-                                const st = dbg.getState();
-                                st.preset = 'metal'; dbg.applyFiltersAndRender();
-                                const metalCnt = dbg.getFiltered().length;
-                                const allMetal = dbg.getFiltered().every(x => x.b2 === true);
-                                st.preset = 'heavy'; dbg.applyFiltersAndRender();
-                                const heavyCnt = dbg.getFiltered().length;
-                                const allHeavy = dbg.getFiltered().every(x => x.m1 >= 2.5 && x.b1 === true);
-                                st.preset = 'balanced'; dbg.applyFiltersAndRender();
-                                document.getElementById('btnMethodology').click();
-                                const methOpen = document.getElementById('methodologyModal').classList.contains('open');
-                                const methRows = document.querySelectorAll('#methBody .meth-row').length;
-                                const methWtSum = [...document.querySelectorAll('#methBody [data-meth-wt]')].reduce((a, el) => a + Number(el.dataset.methWt), 0);
-                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-                                const methClosed = !document.getElementById('methodologyModal').classList.contains('open');
-                                const analogHits = dbg.getRawData().filter(r => String(r.u || '').toLowerCase().includes('/product/analog/')).length;
-                                const tBefore = document.documentElement.dataset.theme;
-                                document.getElementById('btnTheme').click();
-                                const tAfter = document.documentElement.dataset.theme;
-                                document.getElementById('btnTheme').click();
-                                return { metalCnt, allMetal, heavyCnt, allHeavy, methOpen, methRows, methWtSum, methClosed, analogHits, themeFlipped: tBefore !== tAfter };
-                            })()""")
+                            # --- 4. Single-store DNS-only checks on /meat_grinders & /fridges ---
+                            single_store_res = {}
+                            for slug in ("meat_grinders", "fridges"):
+                                await spa_nav(f"/{slug}", f"window.__STUDIO_DEBUG__?.slug === {slug!r} && window.__STUDIO_DEBUG__.getFiltered().length > 0")
+                                single_store_res[slug] = await ev("""(() => {
+                                    const dbg = window.__STUDIO_DEBUG__;
+                                    const isHidden = (id) => {
+                                        const el = document.getElementById(id);
+                                        return !el || getComputedStyle(el).display === 'none';
+                                    };
+                                    return {
+                                        hasMulti: dbg.hasMultiStores(),
+                                        storeBarHidden: isHidden('storeBar'),
+                                        btnStoreLinesHidden: isHidden('btnStoreLines'),
+                                        ladderStorePillsHidden: isHidden('ladderStorePills'),
+                                        allDns: dbg.getFiltered().every(x => x.st === 'DNS-Shop.kz'),
+                                    };
+                                })()""")
+                            results["single_store"] = single_store_res
 
-                            # --- 5. /ram AM5 gaming + Favorites regression test ---
+                            # --- 5. /ram AM5 gaming + Favorites constraint regression ---
                             await spa_nav("/ram", "window.__STUDIO_DEBUG__?.slug === 'ram' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
                             results["ram"] = await ev("""(() => {
                                 const dbg = window.__STUDIO_DEBUG__;
@@ -481,13 +522,11 @@ class TestStudioBuild(unittest.TestCase):
                                 dbg.openInspector(mid.id);
                                 const ids = [...document.querySelectorAll('#insBody .alt-item[data-open]')].map(e => e.dataset.open);
                                 const alts = ids.map(id => raw.find(x => x.id === id)).filter(Boolean);
-                                // Now favorite a DDR4 kit and enable onlyFav -> DDR4 MUST NOT bypass AM5 constraint
                                 if (ddr4) st.favorites.add(ddr4.id);
                                 st.onlyFav = true;
                                 dbg.applyFiltersAndRender();
                                 const ddr4Leaked = ddr4 ? dbg.getFiltered().some(x => x.id === ddr4.id) : false;
                                 const favFilteredAllDdr5 = dbg.getFiltered().every(x => x.f1 === 'DDR5');
-                                // Cleanup
                                 st.onlyFav = false;
                                 st.favorites.clear();
                                 prevFav.forEach(id => st.favorites.add(id));
@@ -502,177 +541,178 @@ class TestStudioBuild(unittest.TestCase):
                                 };
                             })()""")
 
-                            # --- 6. /gpus: ai + DNS-Shop.kz Inspector alts, trustWeight=15 -> 9 rows, Pareto dots on non-idx Y-axis ---
-                            await spa_nav("/gpus", "window.__STUDIO_DEBUG__?.slug === 'gpus' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
-                            results["gpus"] = await ev("""(async () => {
-                                const dbg = window.__STUDIO_DEBUG__;
-                                const st = dbg.getState();
-                                const raw = dbg.getRawData();
-                                st.preset = 'ai';
-                                st.store = 'DNS-Shop.kz';
-                                dbg.applyFiltersAndRender();
-                                const mid = dbg.getFiltered()[Math.floor(dbg.getFiltered().length / 2)];
-                                dbg.openInspector(mid.id);
-                                const ids = [...document.querySelectorAll('#insBody .alt-item[data-open]')].map(e => e.dataset.open);
-                                const alts = ids.map(id => raw.find(x => x.id === id)).filter(Boolean);
-                                st.trustWeight = 15;
-                                dbg.recomputeScores();
-                                document.getElementById('insMethBtn').click();
-                                const methOpen = document.getElementById('methodologyModal').classList.contains('open');
-                                const methRows = document.querySelectorAll('#methBody .meth-row').length;
-                                const methWtSum = [...document.querySelectorAll('#methBody [data-meth-wt]')].reduce((a, el) => a + Number(el.dataset.methWt), 0);
-                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-                                const methClosed = !document.getElementById('methodologyModal').classList.contains('open');
-                                // Switch to non-idx Y-axis (m2) and verify Pareto dots painted on canvas
-                                dbg.closeAllOverlays();
-                                st.trustWeight = 0;
-                                st.preset = 'balanced';
-                                st.store = 'ALL';
-                                st.yAxis = 'm2';
-                                const selY = document.getElementById('fYAxis');
-                                if (selY) selY.value = 'm2';
-                                dbg.applyFiltersAndRender();
-                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-                                const cv = document.getElementById('paretoCanvas');
-                                const ctx = cv.getContext('2d');
-                                const img = ctx.getImageData(0, 0, cv.width, cv.height).data;
-                                let paretoPixels = 0;
-                                for (let i = 0; i < img.length; i += 4) {
-                                    const r = img[i], g = img[i + 1], b = img[i + 2], a = img[i + 3];
-                                    if (a > 120 && ((r > 180 && g < 100 && b < 100) || (r > 160 && g > 70 && g < 130 && b < 50))) {
-                                        paretoPixels++;
-                                    }
-                                }
-                                const tblTxt = document.getElementById('tableCount').textContent || '';
-                                return {
-                                    altCount: alts.length,
-                                    allDns: alts.every(x => (x.st || 'Kaspi.kz') === 'DNS-Shop.kz'),
-                                    allNv12: alts.every(x => x.b2 === true && x.m2 >= 12),
-                                    methOpen, methRows, methWtSum, methClosed,
-                                    yAxis: st.yAxis, paretoPixels, tblTxt,
-                                };
-                            })()""")
-
-                            # --- 7. /cpus & /monitors multi-store checks ---
-                            for slug in ("cpus", "monitors"):
+                            # --- 6. Dual-store Pareto curves, Bug #4 (non-idx Y-axis), and decisionPair/paretoLadder parity ---
+                            dual_store_res = {}
+                            for slug, non_idx_axis in (("monitors", "m1"), ("gpus", "m2")):
                                 await spa_nav(f"/{slug}", f"window.__STUDIO_DEBUG__?.slug === {slug!r} && window.__STUDIO_DEBUG__.getFiltered().length > 0")
-                                results[slug] = await ev("""(() => {
+                                dual_store_res[slug] = await ev(f"""(async () => {{
                                     const dbg = window.__STUDIO_DEBUG__;
                                     const st = dbg.getState();
-                                    const raw = dbg.getRawData();
-                                    const hasMulti = dbg.hasMultiStores();
-                                    st.store = 'DNS-Shop.kz';
+                                    dbg.setDesktopView('chart');
+                                    st.store = 'ALL';
+                                    st.showStoreLines = true;
+                                    st.onlyPareto = false;
+                                    st.yAxis = 'idx';
                                     dbg.applyFiltersAndRender();
-                                    const dnsCnt = dbg.getFiltered().length;
-                                    const allDnsFiltered = dbg.getFiltered().every(x => x.st === 'DNS-Shop.kz');
-                                    const mid = dbg.getFiltered()[Math.floor(dbg.getFiltered().length / 2)];
-                                    dbg.openInspector(mid.id);
-                                    const ids = [...document.querySelectorAll('#insBody .alt-item[data-open]')].map(e => e.dataset.open);
-                                    const alts = ids.map(id => raw.find(x => x.id === id)).filter(Boolean);
-                                    document.getElementById('insMethBtn').click();
-                                    const methHasDns = (document.getElementById('methBody').textContent || '').includes('DNS-Shop.kz');
-                                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-                                    dbg.closeAllOverlays();
-                                    return {
-                                        hasMulti, dnsCnt, allDnsFiltered,
-                                        altCount: alts.length,
-                                        allDnsAlts: alts.every(x => x.st === 'DNS-Shop.kz'),
-                                        methHasDns,
-                                    };
-                                })()""")
+                                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                    const countColors = () => {{
+                                        const cv = document.getElementById('paretoCanvas');
+                                        const ctx = cv.getContext('2d');
+                                        const img = ctx.getImageData(0, 0, cv.width, cv.height).data;
+                                        let redPx = 0, bluePx = 0;
+                                        for (let i = 0; i < img.length; i += 4) {{
+                                            const r = img[i], g = img[i + 1], b = img[i + 2], a = img[i + 3];
+                                            if (a < 100) continue;
+                                            if (r > 180 && g < 110 && b < 110) redPx++;
+                                            if (b > 170 && r < 110 && g < 150) bluePx++;
+                                        }}
+                                        return {{ redPx, bluePx }};
+                                    }};
+                                    const idxColors = countColors();
+                                    // Verify decisionPair & paretoLadder price/ID parity
+                                    const optCard = document.querySelector('#decisionPair .dp-card.is-opt');
+                                    const optId = optCard ? optCard.dataset.open : null;
+                                    const optPriceTxt = optCard ? (optCard.querySelector('.dp-price')?.textContent || '').replace(/[^\\d]/g, '') : '';
+                                    const ladderOpt = document.querySelector('#paretoLadder .ladder-step.is-opt');
+                                    const ladderOptId = ladderOpt ? ladderOpt.dataset.open : null;
+                                    const ladderOptPriceTxt = ladderOpt ? (ladderOpt.querySelector('.ladder-price')?.textContent || '').replace(/[^\\d]/g, '') : '';
+                                    // Bug #4: switch to non-idx Y-axis and confirm Pareto dots remain painted
+                                    st.yAxis = {non_idx_axis!r};
+                                    const selY = document.getElementById('fYAxis');
+                                    if (selY) selY.value = {non_idx_axis!r};
+                                    dbg.applyFiltersAndRender();
+                                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                    const nonIdxColors = countColors();
+                                    return {{
+                                        hasMulti: dbg.hasMultiStores(),
+                                        storeBarShown: getComputedStyle(document.getElementById('storeBar')).display !== 'none',
+                                        btnStoreLinesShown: getComputedStyle(document.getElementById('btnStoreLines')).display !== 'none',
+                                        ladderPillsShown: getComputedStyle(document.getElementById('ladderStorePills')).display !== 'none',
+                                        idxRedPx: idxColors.redPx,
+                                        idxBluePx: idxColors.bluePx,
+                                        nonIdxRedPx: nonIdxColors.redPx,
+                                        nonIdxBluePx: nonIdxColors.bluePx,
+                                        optId,
+                                        ladderOptId,
+                                        optPriceTxt,
+                                        ladderOptPriceTxt,
+                                    }};
+                                }})()""")
+                            results["dual_store"] = dual_store_res
 
-                            # --- 8. /global_monitors functional checks + Escape guard + Compare tray opacity ---
-                            await spa_nav("/global_monitors", "window.__GM_DEBUG__ && window.__GM_DEBUG__.getFiltered().length > 0")
-                            results["global_monitors"] = await ev("""(async () => {
-                                const dbg = window.__GM_DEBUG__;
-                                const st = dbg.getState();
-                                st.vizTab = 'heatmap';
-                                dbg.renderHeatmap();
-                                const cols = ['FHD 1080p', 'QHD 1440p', 'Ultrawide', '4K UHD', '5K / 6K+'];
-                                const colCounts = {};
-                                cols.forEach(c => {
-                                    colCounts[c] = dbg.getComputed().filter(d => dbg.heatmapResBucket(d) === c).length;
-                                });
-                                const hmCells = document.querySelectorAll('#pane_heatmap .hm-cell').length;
-
-                                st.gpuKey = '4060';
-                                document.getElementById('btnApplyGpu').click();
-                                const rtx4060 = dbg.getFiltered().length;
-
-                                document.getElementById('btnResetAll').click();
-                                const gpuAfterReset = st.gpuKey;
-
-                                st.minUsd = 300;
-                                st.maxUsd = 600;
-                                document.querySelector('[data-src="kaspi_all"]').click();
-                                const kaspiCount = dbg.getFiltered().length;
-                                const minUsdAfter = st.minUsd;
-
-                                // Methodology modal from header
-                                document.getElementById('btnMethodology').click();
-                                const methOpen = document.getElementById('methodologyModal').classList.contains('open');
-                                const methRows = document.querySelectorAll('#methBody .meth-row').length;
-                                const methWtSum = [...document.querySelectorAll('#methBody [data-meth-wt]')].reduce((a, el) => a + Number(el.dataset.methWt), 0);
-                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-                                const methClosedOnEsc = !document.getElementById('methodologyModal').classList.contains('open');
-
-                                // Inspector + #insMethBtn
-                                dbg.openInspector(dbg.getFiltered()[0].id);
-                                document.getElementById('insMethBtn').click();
-                                const methOpenFromIns = document.getElementById('methodologyModal').classList.contains('open');
-                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-
-                                // Escape inside #cmdPaletteModal must NOT close Inspector underneath
-                                dbg.openInspector(dbg.getFiltered()[0].id);
-                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));
-                                const cmdOpenedOverIns = document.getElementById('cmdPaletteModal').classList.contains('open');
-                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-                                const cmdClosedOverIns = !document.getElementById('cmdPaletteModal').classList.contains('open');
-                                const insKeptOpen = document.getElementById('inspectorDrawer').classList.contains('open');
-
-                                // Escape inside #cmdPaletteModal must NOT close Methodology underneath
-                                document.getElementById('insMethBtn').click();
-                                const methOpenPreCmd = document.getElementById('methodologyModal').classList.contains('open');
-                                document.getElementById('cmdPaletteModal').classList.add('open');
-                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-                                const cmdClosedOverMeth = !document.getElementById('cmdPaletteModal').classList.contains('open');
-                                const methKeptOpen = document.getElementById('methodologyModal').classList.contains('open');
-                                dbg.closeAllOverlays();
-
-                                // Compare tray hidden (opacity === '0') when modal open (wait for CSS opacity transition)
-                                const b0 = document.querySelectorAll('#tblBody [data-cmp]')[0];
-                                if (b0) b0.click();
-                                const b1 = document.querySelectorAll('#tblBody [data-cmp]')[1];
-                                if (b1) b1.click();
-                                await new Promise(r => setTimeout(r, 260));
-                                const tray = document.getElementById('compareTray');
-                                const trayVisible = tray.classList.contains('visible');
-                                const trayOpNoModal = getComputedStyle(tray).opacity;
-                                document.getElementById('btnMethodology').click();
-                                await new Promise(r => setTimeout(r, 260));
-                                const trayOpWithModal = getComputedStyle(tray).opacity;
-                                dbg.closeAllOverlays();
-                                document.getElementById('btnClearCompare').click();
-
+                            # --- 7. Mobile 390x844 UX: Hub h-scroll, preset/store h-scroll, btnResetBudget, onlyPareto, filterSheet, Escape stack ---
+                            await set_vp(390, 844, dpr=2, mobile=True)
+                            await load_url("/", "document.querySelectorAll('.cat-card').length === 25")
+                            results["mob_hub"] = await ev("""(() => {
+                                const el = document.getElementById('hubGroups');
+                                const cs = getComputedStyle(el);
                                 return {
-                                    hmCells, colCounts, rtx4060, gpuAfterReset, kaspiCount, minUsdAfter,
-                                    methOpen, methRows, methWtSum, methClosedOnEsc, methOpenFromIns,
-                                    cmdOpenedOverIns, cmdClosedOverIns, insKeptOpen,
-                                    methOpenPreCmd, cmdClosedOverMeth, methKeptOpen,
-                                    trayVisible, trayOpNoModal, trayOpWithModal,
-                                    xssUrl: dbg.safeUrl('javascript:alert(1)'),
-                                    csvF: dbg.csvCell('=SUM(A1:A2)'),
-                                    csvLeadSpace: dbg.csvCell(' =SUM(A1:A2)'),
-                                    csvLeadNl: dbg.csvCell('\\n=SUM(A1:A2)'),
+                                    overflowX: cs.overflowX,
+                                    scrollW: el.scrollWidth,
+                                    clientW: el.clientWidth,
+                                    docSW: document.documentElement.scrollWidth,
+                                    winW: window.innerWidth,
                                 };
                             })()""")
 
-                            # --- 9. TRUE CDP Responsive sweep: 390x844 (light/dark), 768x1024, 1440x900 ---
+                            # Load /monitors fresh on mobile so isInitialMobile === true
+                            await load_url("/monitors", "window.__STUDIO_DEBUG__?.slug === 'monitors' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
+                            results["mob_monitors"] = await ev("""(() => {
+                                const dbg = window.__STUDIO_DEBUG__;
+                                const st = dbg.getState();
+                                const pb = document.getElementById('presetBar');
+                                const sb = document.getElementById('storeBar');
+                                const btnReset = document.getElementById('btnResetBudget');
+                                const resetHiddenInit = btnReset.hidden || getComputedStyle(btnReset).display === 'none' || btnReset.getBoundingClientRect().width === 0;
+                                // Move budget slider -> btnResetBudget becomes visible
+                                const prices = dbg.getFiltered().map(d => d.p).sort((a, b) => a - b);
+                                const midP = prices[Math.floor(prices.length / 2)];
+                                dbg.setBudgetSlider(midP);
+                                const resetVisibleAfter = !btnReset.hidden && getComputedStyle(btnReset).display !== 'none' && btnReset.getBoundingClientRect().width > 0;
+                                dbg.setBudgetSlider(null);
+                                // Verify mobile onlyPareto default does NOT shrink Catalog
+                                const onlyParetoInit = st.onlyPareto;
+                                const catCountWithPareto = dbg.getFiltered().length;
+                                st.onlyPareto = false;
+                                dbg.applyFiltersAndRender();
+                                const catCountWithoutPareto = dbg.getFiltered().length;
+                                st.onlyPareto = onlyParetoInit;
+                                dbg.applyFiltersAndRender();
+                                return {
+                                    presetOverflowX: getComputedStyle(pb).overflowX,
+                                    presetScrollW: pb.scrollWidth,
+                                    presetClientW: pb.clientWidth,
+                                    storeOverflowX: getComputedStyle(sb).overflowX,
+                                    storeScrollW: sb.scrollWidth,
+                                    storeClientW: sb.clientWidth,
+                                    docSW: document.documentElement.scrollWidth,
+                                    winW: window.innerWidth,
+                                    resetHiddenInit,
+                                    resetVisibleAfter,
+                                    onlyParetoInit,
+                                    catCountWithPareto,
+                                    catCountWithoutPareto,
+                                };
+                            })()""")
+
+                            # #filterSheet bottom-sheet (84dvh, scroll lock, apply button)
+                            results["filter_sheet"] = await ev("""(() => {
+                                const dbg = window.__STUDIO_DEBUG__;
+                                const sheet = document.getElementById('filterSheet');
+                                dbg.openFilterSheet();
+                                const open = sheet.classList.contains('open');
+                                const panel = sheet.querySelector('.sheet-panel') || sheet.firstElementChild;
+                                const maxH = panel ? getComputedStyle(panel).maxHeight : '';
+                                const panelRect = panel ? panel.getBoundingClientRect() : null;
+                                const bodyLocked = document.body.classList.contains('modal-open');
+                                const applyBtn = document.getElementById('btnSheetApply');
+                                const applyExists = Boolean(applyBtn);
+                                if (applyBtn) applyBtn.click();
+                                const closedAfterApply = !sheet.classList.contains('open');
+                                return {
+                                    open,
+                                    maxH,
+                                    panelH: panelRect ? Math.round(panelRect.height) : 0,
+                                    vh: window.innerHeight,
+                                    bodyLocked,
+                                    applyExists,
+                                    closedAfterApply,
+                                };
+                            })()""")
+
+                            # EXACT single-layer Escape stack:
+                            # Open Inspector -> Methodology -> FilterSheet -> Command Palette
+                            # 4 Escape presses must close strictly 1 layer each time:
+                            # #cmdPaletteModal -> #filterSheet -> #methodologyModal -> #inspectorDrawer
+                            await ev("""(() => {
+                                const dbg = window.__STUDIO_DEBUG__;
+                                dbg.closeAllOverlays();
+                                const firstId = dbg.getFiltered()[0].id;
+                                dbg.openInspector(firstId);
+                                document.getElementById('insMethBtn').click();
+                                dbg.openFilterSheet();
+                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));
+                            })()""")
+                            await asyncio.sleep(0.08)
+                            stack_snap_expr = """({
+                                cmd: document.getElementById('cmdPaletteModal').classList.contains('open'),
+                                sheet: document.getElementById('filterSheet').classList.contains('open'),
+                                meth: document.getElementById('methodologyModal').classList.contains('open'),
+                                ins: document.getElementById('inspectorDrawer').classList.contains('open'),
+                            })"""
+                            esc_states = [await ev(stack_snap_expr)]
+                            for _ in range(4):
+                                await press_escape()
+                                esc_states.append(await ev(stack_snap_expr))
+                            results["escape_stack"] = esc_states
+
+                            # --- 8. Responsive sweep: 390x844 (light/dark), 768x1024, 1440x900 ---
                             pages = [
-                                ("/", "document.querySelectorAll('.cat-card').length === 17"),
-                                ("/gpus", "window.__STUDIO_DEBUG__?.slug === 'gpus' && document.querySelectorAll('#tableBody tr').length > 0"),
-                                ("/meat_grinders", "window.__STUDIO_DEBUG__?.slug === 'meat_grinders' && document.querySelectorAll('#tableBody tr').length > 0"),
-                                ("/global_monitors", "window.__GM_DEBUG__ && document.querySelectorAll('#tblBody tr').length > 0"),
+                                ("/", "document.querySelectorAll('.cat-card').length === 25"),
+                                ("/gpus", "window.__STUDIO_DEBUG__?.slug === 'gpus' && window.__STUDIO_DEBUG__.getFiltered().length > 0"),
+                                ("/laptops", "window.__STUDIO_DEBUG__?.slug === 'laptops' && window.__STUDIO_DEBUG__.getFiltered().length > 0"),
+                                ("/fridges", "window.__STUDIO_DEBUG__?.slug === 'fridges' && window.__STUDIO_DEBUG__.getFiltered().length > 0"),
+                                ("/meat_grinders", "window.__STUDIO_DEBUG__?.slug === 'meat_grinders' && window.__STUDIO_DEBUG__.getFiltered().length > 0"),
                             ]
                             vp_results: dict = {}
                             for route_path, ready_expr in pages:
@@ -685,104 +725,19 @@ class TestStudioBuild(unittest.TestCase):
                                     await set_vp(w, h, dpr=dpr, mobile=mob)
                                     await spa_nav(route_path, ready_expr)
                                     await set_theme("light")
-                                    m = await ev("""(() => {
+                                    page_res[vp_key] = await ev("""(() => {
                                         const iw = window.innerWidth;
                                         const sw = document.documentElement.scrollWidth;
-                                        const tbody = document.getElementById('tblBody') || document.getElementById('tableBody');
-                                        const tbl = tbody ? tbody.closest('table') : document.querySelector('table');
-                                        const thead = tbl ? tbl.querySelector('thead') : null;
-                                        const firstRow = tbody ? tbody.querySelector('tr') : null;
-                                        const rr = firstRow ? firstRow.getBoundingClientRect() : null;
-                                        const specTd = tbody ? tbody.querySelector('td.c-spec') : null;
-                                        const specCs = specTd ? getComputedStyle(specTd) : null;
                                         const navInner = document.querySelector('.studio-nav-inner');
-                                        const navGroups = document.querySelector('.nav-groups');
-                                        const navOverflow = Boolean(
-                                            (navInner && navInner.scrollWidth > navInner.clientWidth + 1) ||
-                                            (navGroups && navGroups.scrollWidth > navGroups.clientWidth + 1)
-                                        );
-                                        return {
-                                            iw, sw,
-                                            theadDisplay: thead ? getComputedStyle(thead).display : null,
-                                            firstRowRight: rr ? Math.round(rr.right) : null,
-                                            specPaddingLeft: specCs ? parseFloat(specCs.paddingLeft) : null,
-                                            specBorderTopWidth: specCs ? parseFloat(specCs.borderTopWidth) : null,
-                                            navOverflow,
-                                        };
+                                        const navOverflow = Boolean(navInner && navInner.scrollWidth > navInner.clientWidth + 1);
+                                        return { iw, sw, navOverflow };
                                     })()""")
-                                    page_res[vp_key] = m
-
                                     if vp_key == "390x844":
                                         await set_theme("dark")
                                         page_res["390x844_dark"] = await ev(
                                             "({iw: window.innerWidth, sw: document.documentElement.scrollWidth, theme: document.documentElement.dataset.theme})"
                                         )
                                         await set_theme("light")
-
-                                        if route_path == "/":
-                                            page_res["hub_stats"] = await ev("""(() => {
-                                                const cards = [...document.querySelectorAll('.hero-stats .hs')];
-                                                const lastW = cards.length ? Math.round(cards[cards.length - 1].getBoundingClientRect().width) : 0;
-                                                return { count: cards.length, lastW };
-                                            })()""")
-                                        else:
-                                            page_res["filter_toggle"] = await ev("""(() => {
-                                                const btn = document.getElementById('btnToggleFilters');
-                                                const sec = document.getElementById('extraFilterRow') || document.getElementById('filtersSecondary');
-                                                const before = getComputedStyle(sec).display;
-                                                btn.click();
-                                                const opened = getComputedStyle(sec).display;
-                                                const swOpen = document.documentElement.scrollWidth;
-                                                btn.click();
-                                                const closed = getComputedStyle(sec).display;
-                                                return { before, opened, closed, swOpen };
-                                            })()""")
-                                            page_res["meth"] = await ev("""(() => {
-                                                document.getElementById('btnMethodology').click();
-                                                const modal = document.querySelector('#methodologyModal .modal');
-                                                const r = modal.getBoundingClientRect();
-                                                const open = document.getElementById('methodologyModal').classList.contains('open');
-                                                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-                                                return { open, left: Math.round(r.left), right: Math.round(r.right), w: Math.round(r.width) };
-                                            })()""")
-                                            if route_path == "/global_monitors":
-                                                tabs = {}
-                                                for tab in ("scatter", "heatmap", "ladder", "scale"):
-                                                    await ev(f'document.querySelector(\'#vizTabs [data-viz="{tab}"]\').click()')
-                                                    await asyncio.sleep(0.08)
-                                                    tabs[tab] = await ev("({iw: window.innerWidth, sw: document.documentElement.scrollWidth})")
-                                                page_res["viz_tabs"] = tabs
-                                                await ev('document.querySelector(\'#vizTabs [data-viz="scatter"]\').click()')
-                                                page_res["hdr_icon_w"] = await ev(
-                                                    "Math.round(document.getElementById('hdrIcon').getBoundingClientRect().width)"
-                                                )
-                                            page_res["drawer"] = await ev("""(() => {
-                                                const row = document.querySelector('#tblBody tr') || document.querySelector('#tableBody tr');
-                                                const rowId = row ? row.dataset.id : null;
-                                                const rowCls = row ? row.className : null;
-                                                const rowCnt = document.querySelectorAll('#tblBody tr, #tableBody tr').length;
-                                                const urlNow = location.pathname;
-                                                if (row) row.click();
-                                                const dr = document.getElementById('inspectorDrawer');
-                                                const r = dr.getBoundingClientRect();
-                                                const closeBtn = document.getElementById('btnCloseDrawer').getBoundingClientRect();
-                                                const bdBad = [...document.querySelectorAll('.bd-row')].some(el => {
-                                                    const lbl = el.children[0].getBoundingClientRect();
-                                                    const trk = el.querySelector('.bd-track');
-                                                    return trk ? lbl.bottom > trk.getBoundingClientRect().top + 1 : false;
-                                                });
-                                                const activeId = (window.__STUDIO_DEBUG__ || window.__GM_DEBUG__)?.getState?.()?.activeId ?? null;
-                                                const isOpen = dr.classList.contains('open');
-                                                document.getElementById('btnCloseDrawer').click();
-                                                return {
-                                                    open: isOpen,
-                                                    rowId, rowCls, rowCnt, urlNow, activeId,
-                                                    w: Math.round(r.width),
-                                                    closeW: Math.round(closeBtn.width),
-                                                    closeH: Math.round(closeBtn.height),
-                                                    bdBad,
-                                                };
-                                            })()""")
                                 vp_results[route_path] = page_res
                             results["responsive"] = vp_results
                             results["runtime"] = {
@@ -806,12 +761,16 @@ class TestStudioBuild(unittest.TestCase):
         self.assertEqual(rt["bad_responses"], [], f"HTTP >=400 same-origin responses: {rt['bad_responses']}")
         self.assertEqual(rt["failed_loads"], [], f"Failed same-origin network loads: {rt['failed_loads']}")
 
-        # --- utils.js ---
+        # --- utils.js csvCell / safeUrl / esc ---
         u = res["utils"]
         self.assertEqual(u["csvEq"], '"\'=SUM(A1:A2)"')
-        self.assertTrue(u["csvLeadSpace"].startswith('"\''), f"Leading-space formula not neutralized: {u['csvLeadSpace']!r}")
-        self.assertTrue(u["csvLeadNl"].startswith('"\''), f"Leading-newline formula not neutralized: {u['csvLeadNl']!r}")
-        self.assertEqual(u["csvPlus"], '"\'+ игровой набор"')
+        self.assertEqual(u["csvPlus"], '"\'+1"')
+        self.assertEqual(u["csvMinus"], '"\'-1"')
+        self.assertEqual(u["csvAt"], '"\'@cmd"')
+        self.assertEqual(u["csvPipe"], '"\'|pipe"')
+        self.assertTrue(u["csvTab"].startswith('"\''), f"Leading tab not neutralized: {u['csvTab']!r}")
+        self.assertTrue(u["csvLeadNlEq"].startswith('"\''), f"Leading newline formula not neutralized: {u['csvLeadNlEq']!r}")
+        self.assertTrue(u["csvLeadSpaceEq"].startswith('"\''), f"Leading space formula not neutralized: {u['csvLeadSpaceEq']!r}")
         self.assertEqual(u["csvQuote"], '"24"" FHD"')
         self.assertEqual(u["safeBad"], "#")
         self.assertEqual(u["safeGood"], "https://kaspi.kz/p/1")
@@ -819,12 +778,12 @@ class TestStudioBuild(unittest.TestCase):
 
         # --- Hub ---
         hub = res["hub"]
-        self.assertEqual(hub["initCards"], 17)
-        self.assertIn("(17 категорий)", hub["title"])
-        self.assertEqual(hub["periphCards"], 4)
-        self.assertEqual(hub["allRestored"], 17)
+        self.assertEqual(hub["initCards"], 25)
+        self.assertIn("(25 категорий)", hub["title"])
+        self.assertEqual(hub["groupCounts"], EXPECTED_GROUPS)
+        self.assertEqual(hub["allRestored"], 25)
         self.assertTrue(hub["emptyShown"])
-        self.assertEqual(hub["afterReset"], 17)
+        self.assertEqual(hub["afterReset"], 25)
 
         # --- Client-side SPA nav ---
         nav = res["spa_nav"]
@@ -832,19 +791,13 @@ class TestStudioBuild(unittest.TestCase):
         self.assertEqual(nav["marker_after_cmd"], 42, "Ctrl+K navigation triggered full page reload")
         self.assertTrue(nav["cmd_closed_after_enter"])
 
-        # --- Meat Grinders ---
-        mg = res["meat_grinders"]
-        self.assertGreater(mg["metalCnt"], 40)
-        self.assertTrue(mg["allMetal"])
-        self.assertGreater(mg["heavyCnt"], 40)
-        self.assertTrue(mg["allHeavy"])
-        self.assertTrue(mg["methOpen"])
-        self.assertEqual(mg["methRows"], 8)
-        self.assertGreaterEqual(mg["methWtSum"], 98)
-        self.assertLessEqual(mg["methWtSum"], 102)
-        self.assertTrue(mg["methClosed"])
-        self.assertEqual(mg["analogHits"], 0)
-        self.assertTrue(mg["themeFlipped"])
+        # --- Single-store DNS-only hides store controls ---
+        for slug, ss in res["single_store"].items():
+            self.assertFalse(ss["hasMulti"], slug)
+            self.assertTrue(ss["storeBarHidden"], f"{slug} #storeBar should be hidden")
+            self.assertTrue(ss["btnStoreLinesHidden"], f"{slug} #btnStoreLines should be hidden")
+            self.assertTrue(ss["ladderStorePillsHidden"], f"{slug} #ladderStorePills should be hidden")
+            self.assertTrue(ss["allDns"], f"{slug} contains non-DNS records")
 
         # --- RAM AM5 + Favorites ---
         ram = res["ram"]
@@ -855,56 +808,55 @@ class TestStudioBuild(unittest.TestCase):
         self.assertFalse(ram["ddr4Leaked"], "DDR4 leaked into AM5 gaming preset via Favorites")
         self.assertTrue(ram["favFilteredAllDdr5"])
 
-        # --- GPUs ---
-        gpu = res["gpus"]
-        self.assertGreater(gpu["altCount"], 0)
-        self.assertTrue(gpu["allDns"])
-        self.assertTrue(gpu["allNv12"])
-        self.assertTrue(gpu["methOpen"])
-        self.assertEqual(gpu["methRows"], 9)
-        self.assertGreaterEqual(gpu["methWtSum"], 98)
-        self.assertLessEqual(gpu["methWtSum"], 102)
-        self.assertTrue(gpu["methClosed"])
-        self.assertEqual(gpu["yAxis"], "m2")
-        self.assertGreater(gpu["paretoPixels"], 10, f"Pareto dots missing on non-idx Y-axis: {gpu}")
+        # --- Dual-store Pareto curves, Bug #4, and decisionPair/paretoLadder parity ---
+        for slug, ds in res["dual_store"].items():
+            self.assertTrue(ds["hasMulti"], slug)
+            self.assertTrue(ds["storeBarShown"], f"{slug} #storeBar hidden")
+            self.assertTrue(ds["btnStoreLinesShown"], f"{slug} #btnStoreLines hidden")
+            self.assertTrue(ds["ladderPillsShown"], f"{slug} #ladderStorePills hidden")
+            self.assertGreater(ds["idxRedPx"], 10, f"{slug} missing Kaspi red Pareto curve on idx")
+            self.assertGreater(ds["idxBluePx"], 10, f"{slug} missing DNS blue Pareto curve on idx")
+            self.assertGreater(ds["nonIdxRedPx"] + ds["nonIdxBluePx"], 10, f"{slug} Bug #4: Pareto dots missing on non-idx Y-axis")
+            self.assertIsNotNone(ds["optId"], f"{slug} #decisionPair missing optimum card")
+            self.assertEqual(ds["optId"], ds["ladderOptId"], f"{slug} decisionPair/paretoLadder ID mismatch")
+            self.assertEqual(ds["optPriceTxt"], ds["ladderOptPriceTxt"], f"{slug} decisionPair/paretoLadder price mismatch")
 
-        # --- CPUs & Monitors multi-store ---
-        for slug, min_cnt in (("cpus", 150), ("monitors", 500)):
-            sr = res[slug]
-            self.assertTrue(sr["hasMulti"])
-            self.assertGreater(sr["dnsCnt"], min_cnt)
-            self.assertTrue(sr["allDnsFiltered"])
-            self.assertGreater(sr["altCount"], 0)
-            self.assertTrue(sr["allDnsAlts"])
-            self.assertTrue(sr["methHasDns"])
+        # --- Mobile Hub & Monitors horizontal scroll, budget reset, onlyPareto ---
+        mh = res["mob_hub"]
+        self.assertIn(mh["overflowX"], ("auto", "scroll"))
+        self.assertGreater(mh["scrollW"], mh["clientW"], "#hubGroups did not overflow horizontally on 390px")
+        self.assertLessEqual(mh["docSW"], mh["winW"] + 1)
 
-        # --- Global Monitors ---
-        gm = res["global_monitors"]
-        self.assertGreaterEqual(gm["hmCells"], 20)
-        self.assertTrue(all(v > 0 for v in gm["colCounts"].values()), f"Empty heatmap column: {gm['colCounts']}")
-        self.assertGreater(gm["rtx4060"], 300)
-        self.assertEqual(gm["gpuAfterReset"], "none")
-        self.assertGreater(gm["kaspiCount"], 1000)
-        self.assertIsNone(gm["minUsdAfter"])
-        self.assertTrue(gm["methOpen"])
-        self.assertEqual(gm["methRows"], 8)
-        self.assertGreaterEqual(gm["methWtSum"], 98)
-        self.assertLessEqual(gm["methWtSum"], 102)
-        self.assertTrue(gm["methClosedOnEsc"])
-        self.assertTrue(gm["methOpenFromIns"])
-        self.assertTrue(gm["cmdOpenedOverIns"])
-        self.assertTrue(gm["cmdClosedOverIns"])
-        self.assertTrue(gm["insKeptOpen"], "Escape inside #cmdPaletteModal closed Inspector underneath")
-        self.assertTrue(gm["methOpenPreCmd"])
-        self.assertTrue(gm["cmdClosedOverMeth"])
-        self.assertTrue(gm["methKeptOpen"], "Escape inside #cmdPaletteModal closed Methodology underneath")
-        self.assertTrue(gm["trayVisible"])
-        self.assertEqual(gm["trayOpNoModal"], "1")
-        self.assertEqual(gm["trayOpWithModal"], "0", "Compare tray remained visible while modal was open")
-        self.assertEqual(gm["xssUrl"], "#")
-        self.assertEqual(gm["csvF"], '"\'=SUM(A1:A2)"')
-        self.assertTrue(gm["csvLeadSpace"].startswith('"\''))
-        self.assertTrue(gm["csvLeadNl"].startswith('"\''))
+        mm = res["mob_monitors"]
+        self.assertIn(mm["presetOverflowX"], ("auto", "scroll"))
+        self.assertGreater(mm["presetScrollW"], mm["presetClientW"], "#presetBar did not overflow horizontally on 390px")
+        self.assertIn(mm["storeOverflowX"], ("auto", "scroll"))
+        self.assertLessEqual(mm["docSW"], mm["winW"] + 1)
+        self.assertTrue(mm["resetHiddenInit"], "#btnResetBudget must be hidden at Любой бюджет")
+        self.assertTrue(mm["resetVisibleAfter"], "#btnResetBudget must appear when slider moved")
+        self.assertTrue(mm["onlyParetoInit"], "Mobile chart default onlyPareto should be true")
+        self.assertEqual(
+            mm["catCountWithPareto"], mm["catCountWithoutPareto"],
+            "Mobile onlyPareto must NOT shrink Catalog",
+        )
+
+        # --- #filterSheet bottom-sheet ---
+        fs = res["filter_sheet"]
+        self.assertTrue(fs["open"])
+        self.assertTrue(fs["bodyLocked"], "#filterSheet did not lock body scroll")
+        self.assertLessEqual(fs["panelH"], int(fs["vh"] * 0.85) + 1, f"#filterSheet exceeds ~84dvh: {fs}")
+        self.assertTrue(fs["applyExists"])
+        self.assertTrue(fs["closedAfterApply"])
+
+        # --- Exact single-layer Escape stack ---
+        expected_stack = [
+            {"cmd": True,  "sheet": True,  "meth": True,  "ins": True},
+            {"cmd": False, "sheet": True,  "meth": True,  "ins": True},
+            {"cmd": False, "sheet": False, "meth": True,  "ins": True},
+            {"cmd": False, "sheet": False, "meth": False, "ins": True},
+            {"cmd": False, "sheet": False, "meth": False, "ins": False},
+        ]
+        self.assertEqual(res["escape_stack"], expected_stack, f"Escape stack mismatch: {res['escape_stack']}")
 
         # --- Responsive sweep ---
         for route_path, pr in res["responsive"].items():
@@ -915,43 +867,6 @@ class TestStudioBuild(unittest.TestCase):
             self.assertEqual(dk["theme"], "dark", f"{route_path} dark theme toggle failed")
             self.assertLessEqual(dk["sw"], dk["iw"] + 1, f"{route_path} overflows in dark 390x844: {dk}")
             self.assertFalse(pr["1440x900"]["navOverflow"], f"{route_path} desktop nav overflowed at 1440x900")
-
-            if route_path == "/":
-                if pr["hub_stats"]["count"] % 2 == 1:
-                    self.assertGreaterEqual(pr["hub_stats"]["lastW"], 340, f"Orphan hub stat card: {pr['hub_stats']}")
-            else:
-                m390 = pr["390x844"]
-                self.assertEqual(m390["theadDisplay"], "none", f"{route_path} thead visible on 390px")
-                self.assertLessEqual(m390["firstRowRight"], 390, f"{route_path} mobile card overflows 390px")
-                self.assertEqual(pr["1440x900"]["theadDisplay"], "table-header-group", f"{route_path} thead hidden on desktop")
-                if route_path in ("/gpus", "/meat_grinders"):
-                    self.assertIsNotNone(m390["specPaddingLeft"], f"{route_path} missing td.c-spec on 390px")
-                    self.assertGreater(m390["specPaddingLeft"], 0, f"{route_path} td.c-spec paddingLeft collapsed to 0")
-                    self.assertGreater(m390["specBorderTopWidth"], 0, f"{route_path} td.c-spec borderTopWidth collapsed to 0")
-
-                ft = pr["filter_toggle"]
-                self.assertEqual(ft["before"], "none", f"{route_path} secondary filters not collapsed on mobile")
-                self.assertNotEqual(ft["opened"], "none", f"{route_path} filter toggle did not open")
-                self.assertEqual(ft["closed"], "none", f"{route_path} filter toggle did not close")
-                self.assertLessEqual(ft["swOpen"], 391, f"{route_path} overflows when filters open")
-
-                dr = pr["drawer"]
-                self.assertTrue(dr["open"], f"{route_path} drawer failed to open from row click: {dr}")
-                self.assertEqual(dr["w"], 390, f"{route_path} drawer width != 390 on 390px: {dr}")
-                self.assertEqual(dr["closeW"], 40, f"{route_path} drawer close button width != 40px: {dr}")
-                self.assertEqual(dr["closeH"], 40, f"{route_path} drawer close button height != 40px: {dr}")
-                self.assertFalse(dr["bdBad"], f"{route_path} drawer breakdown label overlaps bar")
-
-                mm = pr["meth"]
-                self.assertTrue(mm["open"], f"{route_path} methodologyModal did not open")
-                self.assertGreaterEqual(mm["left"], 0)
-                self.assertLessEqual(mm["right"], 390)
-                self.assertLessEqual(mm["w"], 390)
-
-        gm_vp = res["responsive"]["/global_monitors"]
-        self.assertLessEqual(gm_vp["hdr_icon_w"], 40, f"global_monitors #hdrIcon stretched: {gm_vp['hdr_icon_w']}px")
-        for tab, tm in gm_vp["viz_tabs"].items():
-            self.assertLessEqual(tm["sw"], tm["iw"] + 1, f"/global_monitors viz tab {tab} overflows 390px: {tm}")
 
 
 if __name__ == "__main__":

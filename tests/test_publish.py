@@ -1,4 +1,6 @@
+import contextlib
 import gzip
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -17,7 +19,11 @@ SAMPLE_MANIFEST_JSON = json.dumps(
     separators=(",", ":"),
 ).encode("utf-8")
 SAMPLE_ASSET = b"/* asset */\n"
-SAMPLE_REDIRECTS = b"/gpus.html /gpus 301\n/global_monitors.html /global_monitors 301\n"
+SAMPLE_METHODOLOGY_JSON = json.dumps(
+    {slug: {"criteria": []} for slug in publish.EXPECTED_CATEGORY_SLUGS},
+    separators=(",", ":"),
+).encode("utf-8")
+SAMPLE_REDIRECTS = b"/gpus.html /gpus 301\n/global_monitors.html /monitors 301\n"
 SAMPLE_HEADERS = (
     b"/*\n"
     b"  X-Content-Type-Options: nosniff\n"
@@ -46,7 +52,12 @@ def _create_valid_studio(studio_dir: Path) -> None:
     cat_dir = data_dir / "categories"
     cat_dir.mkdir(parents=True, exist_ok=True)
     for name in publish.REQUIRED_DATA_FILES:
-        payload = SAMPLE_MANIFEST_JSON if name == "manifest.json" else SAMPLE_JSON
+        if name == "manifest.json":
+            payload = SAMPLE_MANIFEST_JSON
+        elif name == "methodology.json":
+            payload = SAMPLE_METHODOLOGY_JSON
+        else:
+            payload = SAMPLE_JSON
         (data_dir / name).write_bytes(payload)
     for slug in publish.EXPECTED_CATEGORY_SLUGS:
         (cat_dir / f"{slug}.json").write_bytes(SAMPLE_JSON)
@@ -75,26 +86,33 @@ def _init_temp_repo(repo: Path) -> None:
 
 class TestPublishValidation(unittest.TestCase):
     def test_expected_spa_manifest_counts_and_uniqueness(self):
-        self.assertEqual(len(publish.EXPECTED_CATEGORY_SLUGS), 17)
-        self.assertEqual(len(set(publish.EXPECTED_CATEGORY_SLUGS)), 17)
-        self.assertEqual(len(publish.EXPECTED_ASSET_FILES), 8)
-        self.assertEqual(len(set(publish.EXPECTED_ASSET_FILES)), 8)
+        self.assertEqual(len(publish.EXPECTED_CATEGORY_SLUGS), 25)
+        self.assertEqual(len(set(publish.EXPECTED_CATEGORY_SLUGS)), 25)
+        self.assertNotIn("global_monitors", publish.EXPECTED_CATEGORY_SLUGS)
+        self.assertEqual(len(publish.EXPECTED_ASSET_FILES), 7)
+        self.assertEqual(len(set(publish.EXPECTED_ASSET_FILES)), 7)
+        self.assertNotIn("monitors-db.js", publish.EXPECTED_ASSET_FILES)
         self.assertEqual(
             set(publish.REQUIRED_ROOT_FILES),
             {"index.html", "_redirects", "_headers", "robots.txt"},
         )
         self.assertEqual(
             set(publish.REQUIRED_DATA_FILES),
-            {"manifest.json", "methodology.json", "global_monitors.json"},
+            {"manifest.json", "methodology.json"},
         )
+        for legacy in ("global_monitors.json", "monitors-db.js"):
+            self.assertTrue(
+                any(legacy in p for p in publish.FORBIDDEN_LEGACY_PATHS),
+                f"{legacy} must be a forbidden legacy path",
+            )
 
     def test_valid_studio_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             studio = Path(tmp) / "studio"
             _create_valid_studio(studio)
             files = publish.validate_studio_dir(studio)
-            # 4 root + 8 assets + 3 data root + 17 categories = 32 files
-            self.assertEqual(len(files), 32)
+            # 4 root + 7 assets + 2 data root + 25 categories = 38 files
+            self.assertEqual(len(files), 38)
 
     def test_missing_required_files_raise(self):
         missing_targets = (
@@ -103,11 +121,10 @@ class TestPublishValidation(unittest.TestCase):
             "_headers",
             "robots.txt",
             "assets/app.js",
-            "assets/monitors-db.js",
             "data/manifest.json",
             "data/methodology.json",
-            "data/global_monitors.json",
             "data/categories/monitors.json",
+            "data/categories/meat_grinders.json",
         )
         for rel in missing_targets:
             with self.subTest(missing=rel):
@@ -119,7 +136,7 @@ class TestPublishValidation(unittest.TestCase):
                         publish.validate_studio_dir(studio)
 
     def test_404_and_legacy_root_html_raise(self):
-        for bad_name in ("404.html", "gpus.html", "global_monitors.html"):
+        for bad_name in ("404.html", "gpus.html", "global_monitors.html", "laptops.html"):
             with self.subTest(bad_name=bad_name):
                 with tempfile.TemporaryDirectory() as tmp:
                     studio = Path(tmp) / "studio"
@@ -161,21 +178,57 @@ class TestPublishValidation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "cpus.json"):
                 publish.validate_studio_dir(studio, max_file_bytes=1024)
 
-    def test_global_monitors_json_budget_raises_at_3_5_mb(self):
+    def test_forbidden_legacy_global_monitors_paths_raise(self):
+        for rel, payload in (
+            ("data/global_monitors.json", b'{"records":[]}'),
+            ("assets/monitors-db.js", b"/* legacy */"),
+        ):
+            with self.subTest(legacy=rel):
+                with tempfile.TemporaryDirectory() as tmp:
+                    studio = Path(tmp) / "studio"
+                    _create_valid_studio(studio)
+                    (studio / rel).write_bytes(payload)
+                    with self.assertRaisesRegex(ValueError, Path(rel).name):
+                        publish.validate_studio_dir(studio)
+
+    def test_methodology_keys_must_match_25_categories_exactly(self):
+        for mutate in ("drop_one", "add_global_monitors"):
+            with self.subTest(mutate=mutate):
+                with tempfile.TemporaryDirectory() as tmp:
+                    studio = Path(tmp) / "studio"
+                    _create_valid_studio(studio)
+                    meth_path = studio / "data" / "methodology.json"
+                    meth = json.loads(meth_path.read_text(encoding="utf-8"))
+                    if mutate == "drop_one":
+                        meth.pop("kettles")
+                    else:
+                        meth["global_monitors"] = {"criteria": []}
+                    meth_path.write_text(json.dumps(meth), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "methodology.json keys mismatch"):
+                        publish.validate_studio_dir(studio)
+
+    def test_manifest_category_count_must_be_25(self):
         with tempfile.TemporaryDirectory() as tmp:
             studio = Path(tmp) / "studio"
             _create_valid_studio(studio)
-            gm = studio / "data" / "global_monitors.json"
-            base = b'{"records":[]}'
-            gm.write_bytes(base + b" " * (3_500_000 - len(base)))
-            with self.assertRaisesRegex(ValueError, "global_monitors"):
+            man_path = studio / "data" / "manifest.json"
+            man = json.loads(man_path.read_text(encoding="utf-8"))
+            man["category_count"] = 17
+            man_path.write_text(json.dumps(man), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "category_count"):
                 publish.validate_studio_dir(studio)
+
+    def test_cli_has_no_with_global_flag(self):
+        args = publish._parse_args([])
+        self.assertFalse(hasattr(args, "with_global"))
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                publish._parse_args(["--with-global"])
 
     def test_invalid_json_raises(self):
         for rel in (
             "data/manifest.json",
             "data/methodology.json",
-            "data/global_monitors.json",
             "data/categories/gpus.json",
         ):
             with self.subTest(bad_json=rel):

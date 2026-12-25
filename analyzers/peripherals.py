@@ -45,7 +45,10 @@ KNOWN_MICE_RESCUE = [
 ]
 
 def analyze_mice():
-    raw = load_raw("mice")
+    kaspi_raw = load_raw("mice")
+    dns_raw = load_raw("dns_mice")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     def rec_aud(k, n, p, d):
@@ -58,25 +61,27 @@ def analyze_mice():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "")
         t_low = title.lower()
         flags = []
 
-        conn = gspec(r, "mice*connection", "Тип подключения")
-        iface = gspec(r, "mice*interface", "Интерфейс")
+        conn = gspec(r, "mice*connection", "Подключение", "Тип подключения")
+        iface = gspec(r, "mice*interface", "Тип беспроводного подключения", "Интерфейс беспроводного подключения", "Интерфейс проводного подключения", "Интерфейс")
         stype = gspec(r, "mice*type", "Тип сенсора")
         smodel = gspec(r, "mice*sensor model", "Модель сенсора")
-        dpi_raw = gspec(r, "mice*sensitivity", "Разрешение оптического сенсора")
+        dpi_raw = gspec(r, "mice*sensitivity", "Максимальное разрешение датчика", "Разрешение датчика", "Разрешение оптического сенсора")
         wt_raw = gspec(r, "mice*weight", "Вес")
-        keys_raw = gspec(r, "mice*number of keys", "Количество клавиш")
+        keys_raw = gspec(r, "mice*number of keys", "Общее количество кнопок", "Количество клавиш")
         power = gspec(r, "mice*power", "Источник питания")
-        vert = gspec(r, "mice*vertical mouse", "Вертикальная мышь").lower() == "true"
-        gaming = gspec(r, "mice*gaming", "Игровая").lower() == "true"
-        gset = gspec(r, "mice*game set", "Игровой набор").lower() == "true"
-        design = gspec(r, "mice*design", "Дизайн")
+        vert = gspec(r, "mice*vertical mouse", "Вертикальная мышь").lower() in ("true", "да", "есть")
+        gaming = gspec(r, "mice*gaming", "Игровая").lower() in ("true", "да", "есть")
+        gset = gspec(r, "mice*game set", "Игровой набор").lower() in ("true", "да", "есть")
+        design = gspec(r, "mice*design", "Хват", "Дизайн")
+        poll_spec = gspec(r, "Частота опроса")
         add = gspec(r, "mice*additionally", "Дополнительно", "Особенности")
-        full = f"{title} | {smodel} | {stype} | {iface} | {add}".lower()
+        full = f"{title} | {smodel} | {stype} | {iface} | {poll_spec} | {add}".lower()
 
         is_bundle = gset or any(k in t_low for k in ("набор", "комплект", "мышь + клавиатура", "мышь и коврик"))
         is_other = any(k in t_low for k in ("трекбол", "trackball", "тачпад", "trackpad", "презентер", "3dconnexion", "spacemouse"))
@@ -143,6 +148,8 @@ def analyze_mice():
             polling = 4000
         elif re.search(r"2000\s*(?:hz|гц)|\b2k\b", full):
             polling = 2000
+        elif re.search(r"1000\s*(?:hz|гц)|\b1k\b", poll_spec.lower()):
+            polling = 1000
         score_polling = {8000: 100.0, 4000: 92.0, 2000: 82.0, 1000: 70.0, 125: 28.0}.get(polling, 65.0)
 
         # Weight score (gaming agility)
@@ -246,7 +253,8 @@ def analyze_mice():
             seg = "Игровые проводные"
 
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, MICE_BRANDS)
         is_susp = (not r.get("_ok")) or (brand.lower() == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -267,10 +275,16 @@ def analyze_mice():
             ["Питание", power or ("USB" if not is_wl else "—")],
         ]
         if add:
-            sp.append(["Дополнительно", add[:240]])
+            sp.append(["Дополнительно", add[:200]])
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        records.append({
+        base_mk = make_mkey(brand, title, f"{'w' if is_wl else 'c'}|{polling}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
+
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -282,28 +296,32 @@ def analyze_mice():
             "sp": sp,
             "s": [round(sensor_sc, 1), round(score_weight, 1), round(score_conn, 1), round(score_polling, 1),
                   round(score_sw, 1), round(score_bat, 1), round(score_ergo, 1), round(score_build, 1)],
-            "_mkey": make_mkey(brand, title, f"{'w' if is_wl else 'c'}|{polling}"),
-        })
+            "_mkey": mkey,
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "mice", "title": "Мышки Kaspi", "icon": "🖱️",
-        "all_main_label": "🖱️ Все мышки",
-        "search_placeholder": "Поиск: PAW3950, 3395, Superlight, Lamzu, VXE, MX Master, 8K...",
+        "slug": "mice", "title": "Мышки (Kaspi + DNS)" if dns_loaded else "Мышки Kaspi", "icon": "mice",
+        "all_main_label": "Все мышки",
+        "search_placeholder": "Поиск: PAW3950, 3395, Superlight, Lamzu, VXE, MX Master, 8K, DNS...",
         "score_labels": ["Сенсор и точность", "Лёгкость (вес)", "Беспровод / Tri-Mode", "Частота опроса (Гц)", "Свитчи и клик", "Автономность", "Эргономика / кнопки", "Сборка и бренд"],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальная", "w": [24, 16, 18, 10, 10, 8, 8, 6]},
-            {"id": "esports",  "label": "🎯 Киберспорт",    "w": [30, 26, 14, 14, 10, 2, 0, 4]},
-            {"id": "work",     "label": "💼 Работа / Mac",  "w": [10,  4, 24,  0, 10, 18, 26, 8]},
-            {"id": "wireless", "label": "📡 Игры без проводов", "w": [26, 18, 22, 10, 8, 10, 2, 4],
+            {"id": "balanced", "label": "Универсальная", "w": [24, 16, 18, 10, 10, 8, 8, 6]},
+            {"id": "esports",  "label": "Киберспорт",    "w": [30, 26, 14, 14, 10, 2, 0, 4]},
+            {"id": "work",     "label": "Работа / Mac",  "w": [10,  4, 24,  0, 10, 18, 26, 8]},
+            {"id": "wireless", "label": "Игры без проводов", "w": [26, 18, 22, 10, 8, 10, 2, 4],
              "constraints": {"b1": True}, "constraint_note": "Только беспроводные мыши"},
-            {"id": "ergo",     "label": "✋ Эргономика",    "w": [14,  8, 18,  4, 10, 12, 26, 8]},
+            {"id": "ergo",     "label": "Эргономика",    "w": [14,  8, 18,  4, 10, 12, 26, 8]},
         ],
         "segments": [
-            {"id": "Ультралёгкие (≤65 г)", "label": "🪶 Ультралёгкие ≤65 г"},
-            {"id": "Игровые беспроводные", "label": "📡 Игровые беспровод."},
-            {"id": "Игровые проводные",    "label": "🔌 Игровые провод."},
-            {"id": "Офис / Эрго / Вертикальные", "label": "💼 Офис / Эрго"},
-            {"id": "Наборы / Прочие",      "label": "📦 Наборы / Прочие"},
+            {"id": "Ультралёгкие (≤65 г)", "label": "Ультралёгкие ≤65 г"},
+            {"id": "Игровые беспроводные", "label": "Игровые беспровод."},
+            {"id": "Игровые проводные",    "label": "Игровые провод."},
+            {"id": "Офис / Эрго / Вертикальные", "label": "Офис / Эрго"},
+            {"id": "Наборы / Прочие",      "label": "Наборы / Прочие"},
         ],
         "budget_chips": [
             {"val": 10000, "label": "до 10k"}, {"val": 20000, "label": "до 20k"},
@@ -314,7 +332,7 @@ def analyze_mice():
             {"id": "m1", "label": "Вес (г)"}, {"id": "tr", "label": "Индекс доверия"},
         ],
         "f1_label": "Класс", "f2_label": "Связь",
-        "b1_label": "📡 Беспроводная", "b2_label": "🪶 Лёгкая ≤65 г",
+        "b1_label": "Беспроводная", "b2_label": "Лёгкая ≤65 г",
         "grp_label": "Класс", "diamond_group": "Топ-сенсор (3950/3395)",
         "cols": ["Сенсор", "Вес", "Подключение", "Опрос / Кнопки"],
         "color_map": {
@@ -322,8 +340,8 @@ def analyze_mice():
             "Игровая проводная": "#2563eb", "Офис / Эрго": "#10b981", "Прочие": "#94a3b8",
         },
         "flag_text": {
-            "sensor_rescued": "✨ Топовый сенсор распознан по известной модели (на Kaspi не указан)",
-            "dpi_unverified": "⚠️ Высокий DPI на бюджетной мыши без указания реального сенсора",
+            "sensor_rescued": "Топовый сенсор распознан по известной модели",
+            "dpi_unverified": "Высокий DPI на бюджетной мыши без указания реального сенсора",
         },
         "audit_labels": {
             "sensor_rescued": "Сенсоров распознано по модели", "dpi_unverified": "Сомнительных DPI ограничено",
@@ -334,16 +352,20 @@ def analyze_mice():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"{audit_c.get('sensor_rescued', 0)} топ-сенсоров распознано · учтены вес и 4K/8K",
+        "summary_note": f"{store_note}{audit_c.get('sensor_rescued', 0)} топ-сенсоров распознано · учтены вес и 4K/8K",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("mice", cfg, records, audit)
 
 
 def analyze_keyboards():
-    raw = load_raw("keyboards")
+    kaspi_raw = load_raw("keyboards")
+    dns_raw = load_raw("dns_keyboards")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     def rec_aud(k, n, p, d):
@@ -356,26 +378,32 @@ def analyze_keyboards():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "")
         t_low = title.lower()
         flags = []
 
-        ktype = gspec(r, "keyboards*type", "Тип")
-        sw_raw = gspec(r, "keyboards*mechanical switches", "keyboards*type of mechanical keys", "переключател")
-        conn = gspec(r, "keyboards*connection", "Тип подключения")
+        ktype = gspec(r, "keyboards*type", "Тип клавиатуры", "Тип")
+        sw_raw = gspec(r, "keyboards*mechanical switches", "keyboards*type of mechanical keys", "Модель переключателей", "Тип переключателей", "переключател")
+        conn = gspec(r, "keyboards*connection", "Тип подключения", "Подключение")
         iface = gspec(r, "keyboards*interface", "Интерфейс подключения")
-        keys_raw = gspec(r, "keyboards*number of keys", "Количество клавиш")
-        wt_raw = gspec(r, "keyboards*weight", "Вес")
-        layout = gspec(r, "keyboards*keyboard layout", "Раскладка")
-        low_prof = gspec(r, "keyboards*low-profile keyboard", "Низкопрофильная").lower() == "true"
-        numpad = gspec(r, "keyboards*numpad", "Цифровой блок").lower() == "true"
-        illum = gspec(r, "keyboards*key illumination", "Подсветка").lower() == "true"
-        gset = gspec(r, "keyboards*game set", "Игровой набор").lower() == "true"
-        power = gspec(r, "keyboards*power", "Источник питания")
+        keys_raw = gspec(r, "keyboards*number of keys", "Общее количество клавиш", "Количество клавиш")
+        wt_raw = gspec(r, "keyboards*weight", "Вес клавиатуры", "Вес")
+        layout = gspec(r, "keyboards*keyboard layout", "Язык раскладки", "Раскладка")
+        low_prof = gspec(r, "keyboards*low-profile keyboard", "Низкопрофильные клавиши", "Низкопрофильная").lower() in ("true", "да", "есть")
+        numpad = gspec(r, "keyboards*numpad", "Цифровой блок").lower() in ("true", "да", "есть")
+        illum = gspec(r, "keyboards*key illumination", "Подсветка клавиш", "Подсветка").lower() not in ("", "false", "нет")
+        gset = gspec(r, "keyboards*game set", "Игровой набор").lower() in ("true", "да", "есть")
+        hs_raw = gspec(r, "Hot Swap").lower()
+        damp_raw = gspec(r, "Шумоизоляция корпуса").lower()
+        kcap_mat = gspec(r, "Материал кейкапов")
+        case_mat = gspec(r, "Материал корпуса")
+        kb_poll = gspec(r, "Максимальная частота опроса")
+        power = gspec(r, "keyboards*power", "Тип питания", "Источник питания")
         wtime = gspec(r, "keyboards*working time", "Время работы")
         add = gspec(r, "keyboards*additionally", "Дополнительно", "Особенности")
-        full = f"{title} | {ktype} | {sw_raw} | {iface} | {power} | {add}".lower()
+        full = f"{title} | {ktype} | {sw_raw} | {iface} | {power} | {kcap_mat} | {case_mat} | {kb_poll} | {add}".lower()
 
         t_add_low = f"{t_low} | {add.lower()}"
         is_bundle = (
@@ -441,8 +469,8 @@ def analyze_keyboards():
             grp, score_sw = "Мембранная", 28.0
 
         # Customizability (Hot-Swap / Gasket / PBT / Noise damp)
-        has_hotswap = bool(re.search(r"hot[\s\-]?swap|хот[\s\-]?свап|горяч\w*\s+замен", full)) or is_custom_mech or is_he
-        has_gasket = bool(re.search(r"gasket|гаскет|шумоизоляц|poron|aula\s*f\d|rainy|hi75|ak820\s*pro|keychron\s*[qv]", full))
+        has_hotswap = (hs_raw in ("есть", "да", "true")) or bool(re.search(r"hot[\s\-]?swap|хот[\s\-]?свап|горяч\w*\s+замен", full)) or is_custom_mech or is_he
+        has_gasket = (damp_raw in ("есть", "да", "true")) or bool(re.search(r"gasket|гаскет|шумоизоляц|poron|aula\s*f\d|rainy|hi75|ak820\s*pro|keychron\s*[qv]", full))
         has_pbt = "pbt" in full or is_custom_mech
         score_custom = 25.0
         if has_hotswap:
@@ -541,7 +569,8 @@ def analyze_keyboards():
             seg = "Мембранные / Офис"
 
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, KB_BRANDS)
         is_susp = (not r.get("_ok")) or (brand.lower() == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -564,10 +593,16 @@ def analyze_keyboards():
             ["Питание", (f"{mah} мАч" if mah else (wtime or power or "USB"))],
         ]
         if add:
-            sp.append(["Дополнительно", add[:240]])
+            sp.append(["Дополнительно", add[:200]])
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        records.append({
+        base_mk = make_mkey(brand, title, f"{grp}|{'w' if is_wl else 'c'}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
+
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -578,29 +613,33 @@ def analyze_keyboards():
             "sp": sp,
             "s": [round(score_sw, 1), round(score_custom, 1), round(score_conn, 1), round(score_ff, 1),
                   round(score_bat, 1), round(score_game, 1), round(score_build, 1), round(score_office, 1)],
-            "_mkey": make_mkey(brand, title, f"{grp}|{'w' if is_wl else 'c'}"),
-        })
+            "_mkey": mkey,
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "keyboards", "title": "Клавиатуры Kaspi", "icon": "⌨️",
-        "all_main_label": "⌨️ Все клавиатуры",
-        "search_placeholder": "Поиск: AULA F75, магнитная, Hall Effect, Keychron, NuPhy, Rainy 75, MX Keys...",
+        "slug": "keyboards", "title": "Клавиатуры (Kaspi + DNS)" if dns_loaded else "Клавиатуры Kaspi", "icon": "keyboards",
+        "all_main_label": "Все клавиатуры",
+        "search_placeholder": "Поиск: AULA F75, магнитная, Hall Effect, Keychron, NuPhy, Rainy 75, MX Keys, DNS...",
         "score_labels": ["Свитчи и тип", "Кастом (Hot-Swap/Gasket)", "Tri-Mode / Беспровод", "Форм-фактор + RU", "Автономность", "Игры / Rapid Trigger", "Корпус и фишки", "Тишина / комфорт"],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальная", "w": [22, 18, 16, 12, 8, 10, 8, 6]},
-            {"id": "esports",  "label": "⚡ Киберспорт HE", "w": [28, 10, 10,  6, 4, 34, 6, 2],
+            {"id": "balanced", "label": "Универсальная", "w": [22, 18, 16, 12, 8, 10, 8, 6]},
+            {"id": "esports",  "label": "Киберспорт HE", "w": [28, 10, 10,  6, 4, 34, 6, 2],
              "constraints": {"f1": "Магнитная (HE)"}, "constraint_note": "Только клавиатуры с магнитными свитчами (Hall Effect / Rapid Trigger)"},
-            {"id": "custom",   "label": "✨ Кастом / Тайпинг", "w": [22, 30, 14, 8, 6, 2, 14, 4]},
-            {"id": "office",   "label": "💼 Офис / Mac / Код", "w": [10, 6, 24, 18, 14, 0, 6, 22]},
-            {"id": "gaming",   "label": "🎮 Игры + Работа", "w": [22, 16, 18, 12, 8, 14, 6, 4]},
+            {"id": "custom",   "label": "Кастом / Тайпинг", "w": [22, 30, 14, 8, 6, 2, 14, 4]},
+            {"id": "office",   "label": "Офис / Mac / Код", "w": [10, 6, 24, 18, 14, 0, 6, 22]},
+            {"id": "gaming",   "label": "Игры + Работа", "w": [22, 16, 18, 12, 8, 14, 6, 4]},
         ],
         "segments": [
-            {"id": "Магнитные (HE / Rapid Trigger)", "label": "⚡ Магнитные HE"},
-            {"id": "Механика (60–80% / Кастом)",     "label": "✨ Механика 60–80%"},
-            {"id": "Механика 100% (Full)",           "label": "⌨️ Механика 100%"},
-            {"id": "Низкопрофильные / Офис",         "label": "💼 Low-Profile / Офис"},
+            {"id": "Магнитные (HE / Rapid Trigger)", "label": "Магнитные HE"},
+            {"id": "Механика (60–80% / Кастом)",     "label": "Механика 60–80%"},
+            {"id": "Механика 100% (Full)",           "label": "Механика 100%"},
+            {"id": "Низкопрофильные / Офис",         "label": "Low-Profile / Офис"},
             {"id": "Мембранные / Офис",              "label": "Мембранные"},
-            {"id": "Наборы / Аксессуары",            "label": "📦 Наборы / Аксесс."},
+            {"id": "Наборы / Аксессуары",            "label": "Наборы / Аксесс."},
         ],
         "budget_chips": [
             {"val": 15000, "label": "до 15k"}, {"val": 30000, "label": "до 30k"},
@@ -611,7 +650,7 @@ def analyze_keyboards():
             {"id": "m2", "label": "Кол-во клавиш"}, {"id": "tr", "label": "Индекс доверия"},
         ],
         "f1_label": "Тип свитчей", "f2_label": "Форм-фактор",
-        "b1_label": "📡 Беспроводная", "b2_label": "🇷🇺 Рус. раскладка",
+        "b1_label": "Беспроводная", "b2_label": "Рус. раскладка",
         "grp_label": "Тип", "diamond_group": "Магнитная (HE)",
         "cols": ["Свитчи", "Формат", "Подключение", "Кастом"],
         "color_map": {
@@ -619,7 +658,7 @@ def analyze_keyboards():
             "Механика": "#2563eb", "Ножничная / Low-Profile": "#10b981", "Мембранная": "#94a3b8",
         },
         "flag_text": {
-            "magnetic_he_rescued": "⚡ Обнаружены магнитные свитчи (Hall Effect / Rapid Trigger)",
+            "magnetic_he_rescued": "Обнаружены магнитные свитчи (Hall Effect / Rapid Trigger)",
         },
         "audit_labels": {
             "magnetic_he_rescued": "Магнитных HE распознано", "duplicates_flagged": "Дублей карточек помечено",
@@ -629,16 +668,20 @@ def analyze_keyboards():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"{audit_c.get('magnetic_he_rescued', 0)} магнитных HE найдено · учтены Hot-Swap, Gasket, Tri-Mode",
+        "summary_note": f"{store_note}{audit_c.get('magnetic_he_rescued', 0)} магнитных HE найдено · учтены Hot-Swap, Gasket, Tri-Mode",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("keyboards", cfg, records, audit)
 
 
 def analyze_headphones():
-    raw = load_raw("headphones")
+    kaspi_raw = load_raw("headphones")
+    dns_raw = load_raw("dns_headphones")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     def rec_aud(k, n, p, d):
@@ -651,26 +694,39 @@ def analyze_headphones():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "")
         t_low = title.lower()
         b_low = brand.lower()
         flags = []
 
-        form = gspec(r, "headphones*form", "Вид")
-        htype = gspec(r, "headphones*type", "Тип")
+        form = gspec(r, "headphones*form", "Тип конструкции", "Вид")
+        htype = gspec(r, "headphones*type", "Тип излучателей", "Тип")
         purp = gspec(r, "headphones*purpose", "Назначение")
-        conn = gspec(r, "headphones*connection", "Подключение")
-        acoust = gspec(r, "headphones*acoustic design type", "Тип акустического")
-        anc_raw = gspec(r, "headphones*active noise cancellation system", "шумоподавления")
-        imp_raw = gspec(r, "headphones*impedance", "Импеданс")
+        if not purp and gspec(r, "Игровые наушники").lower() in ("да", "есть", "true"):
+            purp = "игровые"
+        conn = gspec(r, "headphones*connection", "Способ передачи сигнала", "Тип соединения", "Подключение")
+        acoust = gspec(r, "headphones*acoustic design type", "Тип акустического оформления", "Тип акустического")
+        anc_raw = gspec(r, "headphones*active noise cancellation system", "Система активного шумоподавления", "шумоподавления")
+        imp_raw = gspec(r, "headphones*impedance", "Сопротивление (импеданс) (Ом)", "Сопротивление", "Импеданс")
         wt_raw = gspec(r, "headphones*weight", "Вес")
-        op_raw = gspec(r, "headphones*operation time", "Время работы")
-        hires = gspec(r, "headphones*hires audio", "Hi-Res Audio").lower() == "true"
-        mic = gspec(r, "headphones*microphone", "Микрофон").lower() == "true"
-        jack = gspec(r, "headphones*headphone jack", "Разъем наушников")
+        op_raw = gspec(r, "headphones*operation time", "Время работы (с зарядным кейсом)", "Время работы на одном заряде", "Время работы")
+        hires = gspec(r, "headphones*hires audio", "Hi-Res Audio").lower() in ("true", "да", "есть")
+        mic = gspec(r, "headphones*microphone", "Микрофон").lower() in ("true", "да", "есть")
+        jack = gspec(r, "headphones*headphone jack", "Разъем для подключения к устройству", "Разъем наушников")
         chg = gspec(r, "headphones*charging connector", "Разъем для зарядки")
-        feats = gspec(r, "headphones*construction features", "Особенности конструкции")
+        codecs_raw = gspec(r, "Поддержка кодеков")
+        bt_ver = gspec(r, "Версия Bluetooth")
+        ipx_raw = gspec(r, "Влагозащищенный корпус")
+        fold_raw = gspec(r, "Складные")
+        feats = " | ".join(filter(None, [
+            gspec(r, "headphones*construction features", "Особенности конструкции"),
+            ("Складные" if fold_raw.lower() in ("да", "есть", "true") else ""),
+            ("Влагозащита" if ipx_raw.lower() in ("да", "есть", "true") else ""),
+            (f"Bluetooth {bt_ver}" if bt_ver else ""),
+            codecs_raw,
+        ]))
         add = gspec(r, "headphones*additional information", "Дополнительно")
         full = f"{title} | {form} | {htype} | {purp} | {conn} | {acoust} | {feats} | {add}".lower()
 
@@ -695,8 +751,8 @@ def analyze_headphones():
         if is_acc:
             audit_c["accessories_separated"] += 1
 
-        is_wl = "беспровод" in conn.lower() or "bluetooth" in full or "tws" in full or "2.4" in full or "airpods max" in t_low
-        has_anc = anc_raw.lower() == "true" or bool(re.search(
+        is_wl = "беспровод" in conn.lower() or "радиоканал" in conn.lower() or "bluetooth" in full or "tws" in full or "2.4" in full or "airpods max" in t_low
+        has_anc = anc_raw.lower() in ("true", "да", "есть") or bool(re.search(
             r"\banc\b|шумоподав|active\s*noise|airpods\s*(pro|max|4\s*active)|wh-1000xm|wf-1000xm|"
             r"quietcomfort|qc\s*ultra|momentum\s*[34]|freebuds\s*pro|enco\s*buds\s*3\s*pro|"
             r"cmf\s*buds\s*2\s*pro|redmi\s*buds\s*[3456]\s*pro|buds\s*[23]\s*pro|buds3\s*pro|"
@@ -717,7 +773,7 @@ def analyze_headphones():
             or any(k in t_low for k in ("earbud", "in-ear", "tws", "freebuds", "wf-1000", "galaxy buds", "airpods pro", "airpods 4", "airpods 3", "airpods 2"))
         )
         is_over_ear = (not is_explicit_in_ear) and (
-            any(k in form.lower() for k in ("полноразмерн", "накладн", "мониторн"))
+            any(k in form.lower() for k in ("полноразмерн", "охватывающ", "накладн", "мониторн"))
             or "airpods max" in t_low or "wh-1000" in t_low or "momentum 4" in t_low
             or ("quietcomfort" in t_low and "earbud" not in t_low)
         )
@@ -866,7 +922,8 @@ def analyze_headphones():
         score_feat = min(100.0, score_feat)
 
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, AUDIO_BRANDS)
         is_susp = is_replica or (not r.get("_ok")) or (brand.lower() == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -891,10 +948,16 @@ def analyze_headphones():
             ["Hi-Res / Микрофон", ("Hi-Res" if hires else "Стандарт") + (" · Микрофон" if mic else "")],
         ]
         if add:
-            sp.append(["Дополнительно", add[:240]])
+            sp.append(["Дополнительно", add[:120]])
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        records.append({
+        base_mk = make_mkey(brand, title, f"{seg}|{'a' if has_anc else 'n'}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
+
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -907,31 +970,35 @@ def analyze_headphones():
             "sp": sp,
             "s": [round(score_audio, 1), round(score_anc, 1), round(score_bat, 1), round(score_conn, 1),
                   round(score_mic, 1), round(score_comf, 1), round(score_drv, 1), round(score_feat, 1)],
-            "_mkey": make_mkey(brand, title, f"{seg}|{'a' if has_anc else 'n'}"),
-        })
+            "_mkey": mkey,
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "headphones", "title": "Наушники Kaspi", "icon": "🎧",
-        "all_main_label": "🎧 Все наушники",
-        "search_placeholder": "Поиск: AirPods, Sony XM5, Sennheiser, Beyerdynamic, Soundcore, Moondrop, ANC, LDAC...",
+        "slug": "headphones", "title": "Наушники (Kaspi + DNS)" if dns_loaded else "Наушники Kaspi", "icon": "headphones",
+        "all_main_label": "Все наушники",
+        "search_placeholder": "Поиск: AirPods, Sony XM5, Sennheiser, Beyerdynamic, Soundcore, Moondrop, ANC, LDAC, DNS...",
         "score_labels": ["Аудиокласс / кодеки", "Шумоподавление (ANC)", "Автономность", "Связь / 2.4 ГГц", "Микрофон / звонки", "Комфорт / IPX", "Драйвер / сцена", "Фишки / экосистема"],
         "presets": [
-            {"id": "balanced",  "label": "⚖️ Универсальные", "w": [24, 16, 14, 12, 8, 10, 10, 6]},
-            {"id": "commute",   "label": "🚇 Город / ANC",   "w": [18, 30, 18, 12, 8,  8,  0, 6],
+            {"id": "balanced",  "label": "Универсальные", "w": [24, 16, 14, 12, 8, 10, 10, 6]},
+            {"id": "commute",   "label": "Город / ANC",   "w": [18, 30, 18, 12, 8,  8,  0, 6],
              "constraints": {"b1": True}, "constraint_note": "Только модели с активным шумоподавлением (ANC)"},
-            {"id": "audiophile","label": "🎵 Аудиофил",      "w": [34,  0,  4, 10, 0, 12, 36, 4]},
-            {"id": "gaming",    "label": "🎮 Игры / Discord","w": [16,  6, 12, 24, 24, 12, 4, 2],
+            {"id": "audiophile","label": "Аудиофил",      "w": [34,  0,  4, 10, 0, 12, 36, 4]},
+            {"id": "gaming",    "label": "Игры / Discord","w": [16,  6, 12, 24, 24, 12, 4, 2],
              "constraints": {"f1": "Игровые гарнитуры"}, "constraint_note": "Только игровые гарнитуры с микрофоном и низкой задержкой"},
-            {"id": "sport",     "label": "🏃 TWS / Спорт",   "w": [16, 16, 22, 14, 10, 18, 0, 4],
+            {"id": "sport",     "label": "TWS / Спорт",   "w": [16, 16, 22, 14, 10, 18, 0, 4],
              "constraints": {"f1": "TWS (беспроводные)"}, "constraint_note": "Только беспроводные TWS-наушники"},
         ],
         "segments": [
-            {"id": "TWS (беспроводные)",      "label": "🫘 TWS"},
-            {"id": "Полноразмерные BT / ANC", "label": "🎧 Полноразмер. BT"},
-            {"id": "Игровые гарнитуры",       "label": "🎮 Игровые"},
-            {"id": "Студийные / Проводные",   "label": "🎼 Студийные"},
-            {"id": "IEM / Проводные",         "label": "🎵 IEM / Провод."},
-            {"id": "Аксессуары",              "label": "📦 Аксессуары"},
+            {"id": "TWS (беспроводные)",      "label": "TWS"},
+            {"id": "Полноразмерные BT / ANC", "label": "Полноразмер. BT"},
+            {"id": "Игровые гарнитуры",       "label": "Игровые"},
+            {"id": "Студийные / Проводные",   "label": "Студийные"},
+            {"id": "IEM / Проводные",         "label": "IEM / Провод."},
+            {"id": "Аксессуары",              "label": "Аксессуары"},
         ],
         "budget_chips": [
             {"val": 15000, "label": "до 15k"}, {"val": 35000, "label": "до 35k"},
@@ -942,7 +1009,7 @@ def analyze_headphones():
             {"id": "m2", "label": "Импеданс (Ом)"}, {"id": "tr", "label": "Индекс доверия"},
         ],
         "f1_label": "Формат", "f2_label": "Подключение",
-        "b1_label": "🔇 С ANC", "b2_label": "✨ Hi-Res / LDAC / Планар",
+        "b1_label": "С ANC", "b2_label": "Hi-Res / LDAC / Планар",
         "grp_label": "Формат", "diamond_group": "Студийные / Проводные",
         "cols": ["ANC / Акустика", "Батарея", "Связь", "Кодек / Класс"],
         "color_map": {
@@ -951,7 +1018,7 @@ def analyze_headphones():
             "IEM / Проводные": "#ec4899", "Аксессуары": "#94a3b8",
         },
         "flag_text": {
-            "replica_suspected": "🚫 Подозрение на реплику/копию (несоответствие бренда или цены)",
+            "replica_suspected": "Подозрение на реплику/копию (несоответствие бренда или цены)",
         },
         "audit_labels": {
             "replica_suspected": "Подозрений на реплики отсеяно", "duplicates_flagged": "Дублей карточек помечено",
@@ -961,9 +1028,10 @@ def analyze_headphones():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"{audit_c.get('replica_suspected', 0)} реплик отсеяно · разделены TWS, ANC, IEM, студия и игры",
+        "summary_note": f"{store_note}{audit_c.get('replica_suspected', 0)} реплик отсеяно · разделены TWS, ANC, IEM, студия и игры",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("headphones", cfg, records, audit)
@@ -973,7 +1041,10 @@ TMR_MODELS = re.compile(r"\btmr\b|cyclone\s*2|tarantula|super\s*nova|blitz\s*2|u
 HALL_MODELS = re.compile(r"hall\s*effect|холл|vader\s*[34]|apex\s*[34]|direwolf|g7\s*(se|he)|nova\s*lite|kaleid|g8\s*galileo|ultimate\s*2c|ultimate\s*c|easysmx\s*(x05|x10|x15|x20|d05|m15)|machenike\s*g[35]|gulikit|kingkong|kk[23]|manba\s*one|thunderobot\s*g|rainbow\s*2|mobapad|mamba", re.I)
 
 def analyze_controllers():
-    raw = load_raw("controllers")
+    kaspi_raw = load_raw("controllers")
+    dns_raw = load_raw("dns_controllers")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     def rec_aud(k, n, p, d):
@@ -986,19 +1057,30 @@ def analyze_controllers():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
+        subcat = str(r.get("subcat") or "")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "")
         t_low = title.lower()
         b_low = brand.lower()
         flags = []
 
-        ctype = gspec(r, "controllers*controller type", "Тип контроллера")
-        conn = gspec(r, "controllers*connection", "Тип подключения")
-        vib = gspec(r, "controllers*vibration", "Виброотдача").lower() == "true"
-        compat = gspec(r, "controllers*compatibility", "Совместимость")
+        ctype = gspec(r, "controllers*controller type", "Тип контроллера", "Тип")
+        conn = " ".join(filter(None, [
+            gspec(r, "controllers*connection", "Тип подключения", "Подключение"),
+            gspec(r, "Интерфейс беспроводного подключения"),
+        ]))
+        vib = gspec(r, "controllers*vibration", "Виброотдача").lower() in ("true", "да", "есть")
+        compat = gspec(r, "controllers*compatibility", "Поддерживаемые платформы", "Совместимость")
         btns_raw = gspec(r, "controllers*buttons number", "Количество кнопок")
-        power = gspec(r, "controllers*power", "controllers*powering the device", "Питание")
-        feats = gspec(r, "controllers*features", "Особенности")
+        power = gspec(r, "controllers*power", "controllers*powering the device", "Питание", "Емкость аккумулятора")
+        feats = " | ".join(filter(None, [
+            gspec(r, "controllers*features", "Особенности"),
+            ("Доп. лепестки" if gspec(r, "Дополнительные лепестки").lower() in ("да", "есть", "true") else ""),
+            ("Адаптивные триггеры" if gspec(r, "Адаптивные триггеры").lower() in ("да", "есть", "true") else ""),
+            ("Док-станция" if gspec(r, "Док-станция в комплекте").lower() in ("да", "есть", "true") else ""),
+            gspec(r, "Встроенные датчики") if gspec(r, "Встроенные датчики").lower() not in ("", "нет", "false") else "",
+        ]))
         wheel_d = gspec(r, "controllers*steering wheel diameter", "Диаметр руля")
         full = f"{title} | {ctype} | {conn} | {compat} | {feats}".lower()
 
@@ -1016,7 +1098,7 @@ def analyze_controllers():
             flags.append("replica_suspected")
             rec_aud("replica_suspected", title, price, "Подозрение на неоригинальную копию DualShock/DualSense/Xbox")
 
-        is_wheel = "руль" in ctype.lower() or "руль" in t_low or bool(wheel_d) or any(k in t_low for k in ("g29", "g920", "g923", "moza", "thrustmaster t", "pxn v", "педал", "кпп", "shifter"))
+        is_wheel = (subcat == "Руль") or "руль" in ctype.lower() or "руль" in t_low or bool(wheel_d) or any(k in t_low for k in ("g29", "g920", "g923", "moza", "thrustmaster t", "pxn v", "педал", "кпп", "shifter"))
         is_flight = "джойстик" in ctype.lower() and any(k in full for k in ("авиа", "hotas", "штурвал", "flight", "vkb", "t.16000", "warthog"))
         is_mobile = any(k in t_low for k in ("backbone", "kishi", "g8", "x2s", "x2 pro", "x3", "телескоп", "для смартфона", "для телефона", "триггер", "кулер"))
         is_acc = any(k in t_low for k in ("накладк", "насадки", "чехол", "стикер", "триггеры для pubg", "напальчник", "крепление", "подставка для руля", "кокпит"))
@@ -1116,7 +1198,8 @@ def analyze_controllers():
             seg, grp = "Классические ПК / Бюджет", "Классический"
 
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, CTRL_BRANDS)
         is_susp = is_replica or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -1139,10 +1222,16 @@ def analyze_controllers():
             ["Питание / Кнопки", f"{power or '—'} · {int(btns) if btns else '—'} кн."],
         ]
         if feats:
-            sp.append(["Особенности", feats[:240]])
+            sp.append(["Особенности", feats[:200]])
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        records.append({
+        base_mk = make_mkey(brand, title, f"{grp}|{'w' if is_wl else 'c'}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
+
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -1154,34 +1243,38 @@ def analyze_controllers():
             "sp": sp,
             "s": [round(score_stick, 1), round(score_conn, 1), round(score_pro, 1), round(score_compat, 1),
                   round(score_haptic, 1), round(score_bat, 1), round(score_build, 1), round(score_ctrl, 1)],
-            "_mkey": make_mkey(brand, title, f"{grp}|{'w' if is_wl else 'c'}"),
-        })
+            "_mkey": mkey,
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "controllers", "title": "Геймпады и рули Kaspi", "icon": "🎮",
-        "all_main_label": "🎮 Все геймпады",
-        "search_placeholder": "Поиск: Flydigi Vader, GameSir Cyclone, 8BitDo, DualSense, Hall, TMR, Moza...",
+        "slug": "controllers", "title": "Геймпады и рули (Kaspi + DNS)" if dns_loaded else "Геймпады и рули Kaspi", "icon": "controllers",
+        "all_main_label": "Все геймпады",
+        "search_placeholder": "Поиск: Flydigi Vader, GameSir Cyclone, 8BitDo, DualSense, Hall, TMR, Moza, DNS...",
         "score_labels": ["Стики (TMR / Hall)", "Связь / 1000 Гц", "Про-функции / лепестки", "Совместимость", "Гироскоп и вибро", "Автономность / док", "Сборка и бренд", "Управление / кнопки"],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",   "w": [24, 18, 14, 12, 10, 8, 8, 6]},
-            {"id": "pc_pro",   "label": "🏆 ПК Про (Hall/TMR)","w": [32, 22, 22,  6,  6, 4, 4, 4],
+            {"id": "balanced", "label": "Универсальный",   "w": [24, 18, 14, 12, 10, 8, 8, 6]},
+            {"id": "pc_pro",   "label": "ПК Про (Hall/TMR)","w": [32, 22, 22,  6,  6, 4, 4, 4],
              "constraints": {"b1": True}, "constraint_note": "Только геймпады со стиками Hall-Effect / TMR"},
-            {"id": "console",  "label": "🎮 Консоль / Диван", "w": [16, 16, 10, 18, 18, 10, 8, 4],
+            {"id": "console",  "label": "Консоль / Диван", "w": [16, 16, 10, 18, 18, 10, 8, 4],
              "constraints": {"seg_in": ["Консольные (PS5 / Xbox / Switch)", "Hall-Effect / TMR (анти-дрифт)"]},
              "constraint_note": "Только консольные (PS5 / Xbox / Switch) и современные беспроводные Hall/TMR геймпады"},
-            {"id": "mobile",   "label": "📱 Для смартфона",   "w": [22, 20, 10, 22,  4, 10, 8, 4],
-             "constraints": {"seg": "Мобильные геймпады"},
+            {"id": "mobile",   "label": "Для смартфона",   "w": [22, 20, 10, 22,  4, 10, 8, 4],
+             "constraints": {"seg_in": ["Мобильные геймпады"]},
              "constraint_note": "Только мобильные и телескопические геймпады для смартфонов"},
-            {"id": "budget",   "label": "💰 Надёжный антидрифт","w": [34, 16, 10, 12, 8, 8, 8, 4],
-             "constraints": {"b1": True}, "constraint_note": "Только геймпады со стиками Hall-Effect / TMR"},
+            {"id": "budget",   "label": "Беспроводной антидрифт","w": [34, 16, 10, 12, 8, 8, 8, 4],
+             "constraints": {"b1": True, "f2": "Беспроводной"}, "constraint_note": "Только беспроводные геймпады со стиками Hall-Effect / TMR (без дрифта и без провода)"},
         ],
         "segments": [
-            {"id": "Hall-Effect / TMR (анти-дрифт)",    "label": "✨ Hall / TMR анти-дрифт"},
-            {"id": "Консольные (PS5 / Xbox / Switch)",  "label": "🎮 PS5 / Xbox / Switch"},
+            {"id": "Hall-Effect / TMR (анти-дрифт)",    "label": "Hall / TMR анти-дрифт"},
+            {"id": "Консольные (PS5 / Xbox / Switch)",  "label": "PS5 / Xbox / Switch"},
             {"id": "Классические ПК / Бюджет",          "label": "Классические ПК"},
-            {"id": "Мобильные геймпады",                "label": "📱 Мобильные"},
-            {"id": "Рули / Симрейсинг",                 "label": "🏎️ Рули / Симрейсинг"},
-            {"id": "Аксессуары",                        "label": "📦 Аксессуары"},
+            {"id": "Мобильные геймпады",                "label": "Мобильные"},
+            {"id": "Рули / Симрейсинг",                 "label": "Рули / Симрейсинг"},
+            {"id": "Аксессуары",                        "label": "Аксессуары"},
         ],
         "budget_chips": [
             {"val": 12000, "label": "до 12k"}, {"val": 25000, "label": "до 25k"},
@@ -1192,7 +1285,7 @@ def analyze_controllers():
             {"id": "tr", "label": "Индекс доверия"},
         ],
         "f1_label": "Класс", "f2_label": "Подключение",
-        "b1_label": "✨ Hall / TMR", "b2_label": "🧭 Гироскоп",
+        "b1_label": "Hall / TMR", "b2_label": "Гироскоп",
         "grp_label": "Класс", "diamond_group": "TMR / Hall-Effect",
         "cols": ["Стики", "Связь", "Платформы", "Гиро / Вибро"],
         "color_map": {
@@ -1200,8 +1293,8 @@ def analyze_controllers():
             "Классический": "#2563eb", "Мобильный": "#10b981", "Руль / HOTAS": "#ec4899",
         },
         "flag_text": {
-            "hall_tmr_rescued": "✨ Распознаны датчики Холла / TMR (защита от дрифта стиков)",
-            "replica_suspected": "🚫 Подозрение на неоригинальную копию DualShock / DualSense / Xbox",
+            "hall_tmr_rescued": "Распознаны датчики Холла / TMR (защита от дрифта стиков)",
+            "replica_suspected": "Подозрение на неоригинальную копию DualShock / DualSense / Xbox",
         },
         "audit_labels": {
             "hall_tmr_rescued": "Hall / TMR геймпадов найдено", "replica_suspected": "Копий/реплик отсеяно",
@@ -1212,9 +1305,10 @@ def analyze_controllers():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"{audit_c.get('hall_tmr_rescued', 0)} Hall/TMR моделей найдено · {audit_c.get('replica_suspected', 0)} реплик отсеяно",
+        "summary_note": f"{store_note}{audit_c.get('hall_tmr_rescued', 0)} Hall/TMR моделей найдено · {audit_c.get('replica_suspected', 0)} реплик отсеяно",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("controllers", cfg, records, audit)

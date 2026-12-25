@@ -112,6 +112,8 @@ class TestDnsGpus(unittest.TestCase):
         self.assertIn("Kaspi.kz", spa_stores)
         self.assertIn("DNS-Shop.kz", spa_stores)
         self.assertTrue(any("dns-shop.kz/product/" in str(r.get("u", "")) for r in spa_recs))
+        # Fresh store.sqlite import: exactly 272 DNS GPUs flow through to the SPA bundle
+        self.assertEqual(sum(1 for r in spa_recs if r.get("st") == "DNS-Shop.kz"), 272)
 
         # Store switcher UI stays present in SPA category module
         cat_js = Path("web/assets/category.js").read_text(encoding="utf-8")

@@ -36,16 +36,25 @@ except Exception:
         "psu",
         "coolers",
         "cases",
+        "laptops",
+        "smartphones",
+        "tablets",
+        "tvs",
         "mice",
         "keyboards",
         "headphones",
         "controllers",
-        "smartphones",
-        "tablets",
+        "fridges",
+        "washers",
+        "vacuums",
+        "robot_vacuums",
+        "coffee",
+        "kettles",
         "meat_grinders",
     )
 
-LEGACY_HTML_SLUGS = frozenset({"global_monitors", *_STUDIO_CATEGORY_SLUGS})
+LEGACY_HTML_SLUGS = frozenset(_STUDIO_CATEGORY_SLUGS)
+LEGACY_GLOBAL_MONITORS_PATHS = frozenset({"/global_monitors", "/global_monitors.html"})
 SINGLE_HTML_REDIRECT_RE = re.compile(r"^/([a-z0-9_]+)\.html$")
 
 HIDDEN_METADATA_NAMES = frozenset({"_redirects", "_headers"})
@@ -235,6 +244,10 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
 
             if raw_path == "/index.html":
                 self._send_redirect(f"/{query_suffix}", head_only=head_only)
+                return
+
+            if raw_path in LEGACY_GLOBAL_MONITORS_PATHS:
+                self._send_redirect(f"/monitors{query_suffix}", head_only=head_only)
                 return
 
             html_match = SINGLE_HTML_REDIRECT_RE.match(raw_path)

@@ -2,6 +2,15 @@ import { uiSvg } from "./icons.js";
 
 const EMOJI_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0E}\u{FE0F}\u{200D}\u{23E9}-\u{23FA}\u{25AA}-\u{25FE}\u{2195}\u{2B06}\u{2B07}]+/gu;
 
+export const STORE_COLORS = {
+  "Kaspi.kz": "#dc2626",
+  "DNS-Shop.kz": "#2563eb",
+};
+
+export const STORE_FALLBACK_COLORS = ["#059669", "#7c3aed", "#d97706"];
+
+const STORE_ORDER = ["Kaspi.kz", "DNS-Shop.kz"];
+
 export function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
@@ -45,6 +54,104 @@ export function fmtUsd(n) {
   return `$${Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0")}`;
 }
 
+export function storeColor(storeName, fallbackIdx = 0) {
+  const raw = String(storeName || "Kaspi.kz").trim();
+  const key = raw.toLowerCase();
+  if (key === "kaspi.kz" || key.includes("kaspi")) return STORE_COLORS["Kaspi.kz"];
+  if (key === "dns-shop.kz" || key.includes("dns")) return STORE_COLORS["DNS-Shop.kz"];
+  let idx = Number.isInteger(fallbackIdx) ? fallbackIdx : 0;
+  if (!fallbackIdx && raw) {
+    let h = 0;
+    for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+    idx = h;
+  }
+  return STORE_FALLBACK_COLORS[Math.abs(idx) % STORE_FALLBACK_COLORS.length];
+}
+
+export function getStoreMeta(storeName, fallbackIdx = 0) {
+  const raw = String(storeName || "Kaspi.kz").trim() || "Kaspi.kz";
+  const key = raw.toLowerCase();
+  if (key === "kaspi.kz" || key.includes("kaspi")) {
+    return { name: "Kaspi.kz", short: "Kaspi", color: STORE_COLORS["Kaspi.kz"], cls: "tag-kaspi" };
+  }
+  if (key === "dns-shop.kz" || key.includes("dns")) {
+    return { name: "DNS-Shop.kz", short: "DNS", color: STORE_COLORS["DNS-Shop.kz"], cls: "tag-dns" };
+  }
+  return {
+    name: stripEmoji(raw),
+    short: stripEmoji(raw),
+    color: storeColor(raw, fallbackIdx),
+    cls: "tag-store-alt",
+  };
+}
+
+export function sortStoreNames(names) {
+  const list = [...new Set((names || []).filter(Boolean))];
+  return list.sort((a, b) => {
+    const ia = STORE_ORDER.indexOf(a);
+    const ib = STORE_ORDER.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return String(a).localeCompare(String(b));
+  });
+}
+
+export function discountPct(priceOrRow, maybeOldPrice) {
+  let p;
+  let op;
+  if (priceOrRow && typeof priceOrRow === "object") {
+    p = Number(priceOrRow.p);
+    op = Number(priceOrRow.op);
+  } else {
+    p = Number(priceOrRow);
+    op = Number(maybeOldPrice);
+  }
+  if (!Number.isFinite(p) || !Number.isFinite(op) || p <= 0 || op <= p) return 0;
+  const pct = Math.round((1 - p / op) * 100);
+  return pct >= 1 && pct < 100 ? pct : 0;
+}
+
+export function computeParetoFrontier(rows, xFn = (r) => r.p, yFn = (r) => r.idx) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const valid = [];
+  for (const r of rows) {
+    const x = Number(xFn(r));
+    const y = Number(yFn(r));
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      valid.push({ r, x, y });
+    }
+  }
+  valid.sort((a, b) => (a.x - b.x) || (b.y - a.y));
+  const out = [];
+  let maxY = -Infinity;
+  for (const it of valid) {
+    if (it.y > maxY) {
+      out.push(it.r);
+      maxY = it.y;
+    }
+  }
+  return out;
+}
+
+export function computeStoreParetos(rows, xFn = (r) => r.p, yFn = (r) => r.idx) {
+  const combined = computeParetoFrontier(rows, xFn, yFn);
+  const buckets = new Map();
+  if (Array.isArray(rows)) {
+    for (const r of rows) {
+      const st = String(r?.st || "Kaspi.kz").trim() || "Kaspi.kz";
+      if (!buckets.has(st)) buckets.set(st, []);
+      buckets.get(st).push(r);
+    }
+  }
+  const stores = sortStoreNames([...buckets.keys()]);
+  const byStore = {};
+  for (const st of stores) {
+    byStore[st] = computeParetoFrontier(buckets.get(st), xFn, yFn);
+  }
+  return { combined, byStore, stores };
+}
+
 export function loadLS(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
@@ -74,6 +181,7 @@ export function matchesPresetConstraints(d, preset) {
   if (cons.min_m1 !== undefined && Number(d.m1 || 0) < Number(cons.min_m1)) return false;
   if (cons.max_m1 !== undefined && Number(d.m1 || 0) > Number(cons.max_m1)) return false;
   if (cons.min_m2 !== undefined && Number(d.m2 || 0) < Number(cons.min_m2)) return false;
+  if (cons.seg !== undefined && d.seg !== cons.seg) return false;
   if (cons.seg_in !== undefined && !cons.seg_in.includes(d.seg)) return false;
   return true;
 }
@@ -142,7 +250,7 @@ export function initThemeFontControls(btnTheme, btnFont) {
 let methWired = false;
 
 function syncBodyModalLock() {
-  if (!document.querySelector(".modal-wrap.open")) {
+  if (!document.querySelector(".modal-wrap.open, .sheet-wrap.open")) {
     document.body.classList.remove("modal-open");
   }
 }
@@ -171,6 +279,9 @@ function wireMethodologyModalOnce() {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && modal.classList.contains("open")) {
       if (document.getElementById("cmdPaletteModal")?.classList.contains("open")) return;
+      if (document.getElementById("filterSheet")?.classList.contains("open")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
       closeMethodologyModal();
     }
   });
@@ -283,8 +394,11 @@ export function openMethodologyModal({
       closeMethodologyModal();
       const drawer = document.getElementById("inspectorDrawer") || document.getElementById("insDrawer");
       const bd = document.getElementById("drawerBackdrop");
+      // Proper close path: category view listens and clears activeId / selected row / backdrop
+      document.dispatchEvent(new CustomEvent("kts:close-inspector"));
       if (drawer) drawer.classList.remove("open");
       if (bd) bd.classList.remove("open");
+      document.querySelectorAll("tr.selected-row").forEach((r) => r.classList.remove("selected-row"));
       const p = document.getElementById("weightsPanel");
       if (p) {
         p.classList.add("open");

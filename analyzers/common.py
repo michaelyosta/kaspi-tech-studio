@@ -15,6 +15,23 @@ import pandas as pd
 
 DATA_DIR = Path("data")
 
+DNS_ONLY_SLUGS = {
+    "meat_grinders",
+    "laptops",
+    "tvs",
+    "fridges",
+    "washers",
+    "vacuums",
+    "robot_vacuums",
+    "coffee",
+    "kettles",
+}
+
+
+def _atomic_chmod_replace(tmp_path: Path, dest_path: Path) -> None:
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, dest_path)
+
 # ==============================================================================
 # AUDIT CLASSIFICATION (HONEST SEPARATION OF ERRORS, HEURISTICS & DUPLICATES)
 # ==============================================================================
@@ -125,20 +142,33 @@ def load_raw(slug: str) -> list[dict[str, Any]]:
 def get_dataset_freshness(slug: str) -> str:
     """Return latest ISO date (YYYY-MM-DD) of actual price/catalog fetch for a category."""
     if slug == "coolers":
-        raw_paths = [DATA_DIR / "air_coolers_raw.jsonl", DATA_DIR / "aio_coolers_raw.jsonl"]
-        cat_paths = [DATA_DIR / "air_coolers_catalog.json", DATA_DIR / "aio_coolers_catalog.json"]
-    elif slug == "gpus":
-        raw_paths = [DATA_DIR / "gpus_raw.jsonl", DATA_DIR / "dns_gpus_raw.jsonl"]
-        cat_paths = [DATA_DIR / "gpus_catalog.json", DATA_DIR / "dns_gpus_catalog.json", DATA_DIR / "gpus_raw.jsonl"]
+        raw_paths = [
+            DATA_DIR / "air_coolers_raw.jsonl",
+            DATA_DIR / "aio_coolers_raw.jsonl",
+            DATA_DIR / "dns_coolers_raw.jsonl",
+        ]
+        cat_paths = [
+            DATA_DIR / "air_coolers_catalog.json",
+            DATA_DIR / "aio_coolers_catalog.json",
+            DATA_DIR / "dns_coolers_raw.jsonl",
+        ]
     elif slug == "monitors":
-        raw_paths = [Path("kaspi_monitors_raw.jsonl")]
-        cat_paths = [Path("kaspi_monitors_raw.jsonl"), Path("kaspi_monitors_analysis.csv")]
-    elif slug == "meat_grinders":
-        raw_paths = [DATA_DIR / "dns_meat_grinders_raw.jsonl"]
-        cat_paths = [DATA_DIR / "dns_meat_grinders_catalog.json", DATA_DIR / "dns_meat_grinders_raw.jsonl"]
+        raw_paths = [Path("kaspi_monitors_raw.jsonl"), DATA_DIR / "dns_monitors_raw.jsonl"]
+        cat_paths = [
+            Path("kaspi_monitors_raw.jsonl"),
+            Path("kaspi_monitors_analysis.csv"),
+            DATA_DIR / "dns_monitors_raw.jsonl",
+        ]
+    elif slug in DNS_ONLY_SLUGS:
+        raw_paths = [DATA_DIR / f"dns_{slug}_raw.jsonl"]
+        cat_paths = [DATA_DIR / f"dns_{slug}_catalog.json", DATA_DIR / f"dns_{slug}_raw.jsonl"]
     else:
-        raw_paths = [DATA_DIR / f"{slug}_raw.jsonl"]
-        cat_paths = [DATA_DIR / f"{slug}_catalog.json", DATA_DIR / f"{slug}_raw.jsonl"]
+        raw_paths = [DATA_DIR / f"{slug}_raw.jsonl", DATA_DIR / f"dns_{slug}_raw.jsonl"]
+        cat_paths = [
+            DATA_DIR / f"{slug}_catalog.json",
+            DATA_DIR / f"{slug}_raw.jsonl",
+            DATA_DIR / f"dns_{slug}_raw.jsonl",
+        ]
 
     explicit_ts: list[str] = []
     for p in raw_paths:
@@ -150,9 +180,9 @@ def get_dataset_freshness(slug: str) -> str:
                     bf.seek(max(0, sz - 65536))
                     tail = bf.read().decode("utf-8", errors="ignore").splitlines()
                 for line in reversed(tail):
-                    if "price_updated_at" in line:
+                    if "price_updated_at" in line or "scraped_at" in line or "parsed_at" in line:
                         obj = json.loads(line)
-                        ts = obj.get("price_updated_at")
+                        ts = obj.get("price_updated_at") or obj.get("scraped_at") or obj.get("parsed_at")
                         if ts:
                             explicit_ts.append(str(ts)[:10])
                             break
@@ -260,8 +290,16 @@ def compute_spec_confidence(rec: dict[str, Any]) -> tuple[str, int, str]:
         if any(t in f for t in ("scam", "fake", "danger", "typo", "unverified", "mismatch", "inflated", "spam", "incomplete", "fixed", "weak", "trap", "replica"))
     ]
 
+    # Explicit missing_* flags (e.g. missing_brightness) mean a key spec was never published by the store:
+    # the card may look "filled" (no '—' cell) but the underlying criterion is estimated from nothing.
+    missing_flags = [f for f in flags if str(f).startswith("missing_")]
+
     score = 96
     score -= min(38, empty_sp * 11 + partial_missing * 5)
+    if missing_flags:
+        score -= min(30, len(missing_flags) * 10)
+        if len(missing_flags) >= 2:
+            score = min(score, 79)  # two or more absent key specs can never be 'high'
     has_heuristic = bool(heuristic_hits or inferred_flags)
     if has_heuristic:
         score -= min(28, 18 + (heuristic_hits + len(inferred_flags) - 1) * 5)
@@ -275,11 +313,16 @@ def compute_spec_confidence(rec: dict[str, Any]) -> tuple[str, int, str]:
     filled = max(0, total_sp - empty_sp)
     if score >= 80:
         level = "high"
-        note = f"Прямые спеки ({filled}/{total_sp})"
+        if missing_flags:
+            note = f"Прямые спеки ({filled}/{total_sp}), не указано в карточке: {len(missing_flags)}"
+        else:
+            note = f"Прямые спеки ({filled}/{total_sp})"
     elif score >= 58:
         level = "med"
         if heuristic_hits or inferred_flags:
             note = f"Частично эвристика/база ({filled}/{total_sp} полей)"
+        elif missing_flags:
+            note = f"Неполная карточка ({filled}/{total_sp} полей, не указано: {len(missing_flags)})"
         else:
             note = f"Неполная карточка ({filled}/{total_sp} полей)"
     else:
@@ -318,6 +361,8 @@ def filter_records_for_preset(records: list[dict[str, Any]], preset: dict[str, A
                 ok = False
             elif k == "min_m2" and float(d.get("m2") or 0) < float(v):
                 ok = False
+            elif k == "seg" and d.get("seg") != v:
+                ok = False
             elif k == "seg_in" and d.get("seg") not in v:
                 ok = False
             if not ok:
@@ -335,13 +380,14 @@ def apply_dedup_and_pareto(records: list[dict], weights: list[int], audit_counts
         r["_idx"] = round(sum((r["s"][i] or 0) * nw[i] for i in range(8)), 2)
 
     records.sort(key=lambda x: (x["p"], -x["_idx"]))
-    # Scope dedup by (main, mk) and NEVER allow susp=True records to poison clean records!
-    best_by_key: dict[tuple[bool, str], tuple[int, float]] = {}
+    # Scope dedup by (main, store, mk) so Kaspi.kz and DNS-Shop.kz listings never collapse into each other,
+    # and NEVER allow susp=True records to poison clean records!
+    best_by_key: dict[tuple[bool, str, str], tuple[int, float]] = {}
     for r in records:
         mk = r.get("_mkey")
         if not mk or r.get("susp"):
             continue
-        scope_key = (bool(r.get("main")), mk)
+        scope_key = (bool(r.get("main")), str(r.get("st") or ""), mk)
         if scope_key not in best_by_key:
             best_by_key[scope_key] = (r["p"], r["_idx"])
         else:
@@ -376,9 +422,22 @@ def save_category_outputs(slug: str, cfg: dict, records: list[dict], audit: dict
             conf_counts[cf] += 1
 
         clean_r = {k: v for k, v in r.items() if not k.startswith("_")}
+        op_val: int | None = None
+        if "op" in clean_r:
+            raw_op = clean_r.get("op")
+            try:
+                parsed_op = int(raw_op) if raw_op not in (None, "") else 0
+            except (TypeError, ValueError):
+                parsed_op = 0
+            if parsed_op > int(clean_r.get("p") or 0):
+                clean_r["op"] = parsed_op
+                op_val = parsed_op
+            else:
+                clean_r.pop("op", None)
         clean_recs.append(clean_r)
-        rows_csv.append({
+        row_out = {
             "id": r["id"], "name": r["n"], "brand": r["b"], "url": r["u"], "price": r["p"],
+            "old_price": op_val, "store": r.get("st") or "Kaspi.kz",
             "is_main": r["main"], "segment": r["seg"], "group": r["grp"],
             "index_balanced": r["_idx"], "is_pareto": r["_pareto"],
             "trust_score": r["tr"], "rating": r["rat"], "reviews": r["rev"],
@@ -388,7 +447,8 @@ def save_category_outputs(slug: str, cfg: dict, records: list[dict], audit: dict
             cfg["cols"][0]: r["c1"], cfg["cols"][1]: r["c2"],
             cfg["cols"][2]: r["c3"], cfg["cols"][3]: r["c4"],
             **{f"s_{i+1}_{lbl}": r["s"][i] for i, lbl in enumerate(cfg["score_labels"])},
-        })
+        }
+        rows_csv.append(row_out)
 
     df = pd.DataFrame(rows_csv)
     if df.empty:
@@ -397,12 +457,12 @@ def save_category_outputs(slug: str, cfg: dict, records: list[dict], audit: dict
     else:
         tmp_csv = DATA_DIR / f"{slug}_analysis.csv.tmp"
         df.to_csv(tmp_csv, index=False, encoding="utf-8-sig")
-        os.replace(tmp_csv, DATA_DIR / f"{slug}_analysis.csv")
+        _atomic_chmod_replace(tmp_csv, DATA_DIR / f"{slug}_analysis.csv")
 
         par_df = df[df["is_pareto"]].copy()
         tmp_par = DATA_DIR / f"{slug}_pareto.csv.tmp"
         par_df.to_csv(tmp_par, index=False, encoding="utf-8-sig")
-        os.replace(tmp_par, DATA_DIR / f"{slug}_pareto.csv")
+        _atomic_chmod_replace(tmp_par, DATA_DIR / f"{slug}_pareto.csv")
 
         seg_par_rows = []
         for _, g in df[df["is_main"] & (~df["is_suspicious"]) & (~df["is_duplicate"])].groupby("segment"):
@@ -420,22 +480,35 @@ def save_category_outputs(slug: str, cfg: dict, records: list[dict], audit: dict
             if len(seg_par_df):
                 seg_par_df.to_excel(writer, sheet_name="Парето по сегментам", index=False)
             df[df["flags"] != ""].to_excel(writer, sheet_name="Аудит и аномалии", index=False)
-        os.replace(tmp_xlsx, DATA_DIR / f"{slug}_analysis.xlsx")
+        _atomic_chmod_replace(tmp_xlsx, DATA_DIR / f"{slug}_analysis.xlsx")
 
+    store_counts_clean = Counter(
+        str(r.get("st") or "Kaspi.kz")
+        for r in clean_recs
+        if r.get("main") and not r.get("susp") and not r.get("dup")
+    )
+    store_counts_total = Counter(str(r.get("st") or "Kaspi.kz") for r in clean_recs)
+    disc_count = sum(
+        1 for r in clean_recs
+        if r.get("main") and not r.get("susp") and not r.get("dup") and r.get("op") and r["op"] > r["p"]
+    )
     audit["pareto_count"] = int(len(par_df))
     audit["breakdown"] = classify_audit_counts(audit.get("counts"))
     audit["confidence_summary"] = dict(conf_counts)
+    audit["store_counts"] = dict(sorted(store_counts_clean.items()))
+    audit["store_totals"] = dict(sorted(store_counts_total.items()))
+    audit["discounted_count"] = int(disc_count)
     audit["data_updated_at"] = get_dataset_freshness(slug)
 
     tmp_aud = DATA_DIR / f"{slug}_audit.json.tmp"
     with open(tmp_aud, "w", encoding="utf-8") as f:
         json.dump(audit, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_aud, DATA_DIR / f"{slug}_audit.json")
+    _atomic_chmod_replace(tmp_aud, DATA_DIR / f"{slug}_audit.json")
 
     tmp_stu = DATA_DIR / f"{slug}_studio.json.tmp"
     with open(tmp_stu, "w", encoding="utf-8") as f:
         json.dump({"cfg": cfg, "records": clean_recs, "audit": audit}, f, ensure_ascii=False)
-    os.replace(tmp_stu, DATA_DIR / f"{slug}_studio.json")
+    _atomic_chmod_replace(tmp_stu, DATA_DIR / f"{slug}_studio.json")
 
     bd = audit["breakdown"]
     print(

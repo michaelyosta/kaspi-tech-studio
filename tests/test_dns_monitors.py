@@ -94,6 +94,7 @@ class TestDnsMonitors(unittest.TestCase):
         self.assertIn("Kaspi.kz", stores)
         self.assertIn("DNS-Shop.kz", stores)
         self.assertGreaterEqual(int((df["store"] == "DNS-Shop.kz").sum()), 600)
+        self.assertEqual(int((df["store"] == "DNS-Shop.kz").sum()), 699)
 
         self.assertFalse(Path("studio/monitors.html").exists(), "Legacy studio/monitors.html should be removed")
         mon_path = Path("studio/data/categories/monitors.json")
@@ -107,14 +108,17 @@ class TestDnsMonitors(unittest.TestCase):
         self.assertGreaterEqual(sum(1 for r in mon_recs if r.get("st") == "DNS-Shop.kz"), 600)
         self.assertTrue(any("dns-shop.kz/product/" in str(r.get("u", "")) for r in mon_recs))
 
+        # Fresh store.sqlite import: exactly 699 DNS monitors flow through to the SPA bundle
+        summary = json.loads(Path("data/dns_sqlite_summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            sum(1 for r in mon_recs if r.get("st") == "DNS-Shop.kz"),
+            summary["categories"]["monitors"]["total"],
+        )
+        self.assertEqual(summary["categories"]["monitors"]["total"], 699)
+
+        # global_monitors was retired in v2: no legacy page/data may remain
         self.assertFalse(Path("studio/global_monitors.html").exists(), "Legacy studio/global_monitors.html should be removed")
-        gm_path = Path("studio/data/global_monitors.json")
-        self.assertTrue(gm_path.is_file(), f"Missing {gm_path}")
-        self.assertLess(gm_path.stat().st_size, 3_500_000, "global_monitors.json exceeds 3.5MB budget")
-        gm_data = json.loads(gm_path.read_text(encoding="utf-8"))
-        gm_recs = gm_data["records"]
-        self.assertTrue(any(r.get("st") == "DNS-Shop.kz" for r in gm_recs))
-        self.assertTrue(any("dns-shop.kz/product/" in str(r.get("ku", "")) for r in gm_recs))
+        self.assertFalse(Path("studio/data/global_monitors.json").exists(), "Retired global_monitors.json must not exist")
 
 
 if __name__ == "__main__":

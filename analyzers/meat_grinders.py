@@ -102,22 +102,32 @@ def _score_tray(tray_mat: str) -> tuple[float, str]:
     return 44.0, "Не указано"
 
 
-def _score_attachments(att_raw: str) -> tuple[float, list[str]]:
+def _score_attachments(
+    att_raw: str,
+    veg_slicer: bool = False,
+    juicer: bool = False,
+    sausage: bool = False,
+    kebbe: bool = False,
+    cookie: bool = False,
+) -> tuple[float, list[str]]:
     al = (att_raw or "").lower()
-    if not al:
+    if not al and not any((veg_slicer, juicer, sausage, kebbe, cookie)):
         return 26.0, []
     score = 26.0
     tags: list[str] = []
-    if "колбас" in al:
+    if sausage or "колбас" in al or "сосис" in al:
         score += 20.0
         tags.append("колбасы")
-    if "кеббе" in al:
+    if kebbe or "кеббе" in al:
         score += 18.0
         tags.append("кеббе")
-    if "шнеков" in al:
+    if juicer or "шнеков" in al or "соковыжим" in al:
         score += 26.0
         tags.append("соковыжималка")
-    if "печень" in al:
+    if veg_slicer or "овощ" in al or "терк" in al or "шинков" in al:
+        score += 16.0
+        tags.append("овощерезка")
+    if cookie or "печень" in al:
         score += 10.0
         tags.append("печенье")
     if "цитрус" in al:
@@ -200,31 +210,43 @@ def analyze_meat_grinders() -> None:
         title = str(r.get("title") or "").strip()
         brand = str(r.get("brand") or "Без бренда").strip()
         rat = float(r.get("rating") or 0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         store = str(r.get("store") or "DNS-Shop.kz")
         avail = str(r.get("avail") or "").strip()
         flags: list[str] = []
 
-        pow_val = parse_num(gspec(r, "mg*max_power", "Макс. мощность"))
+        pow_val = parse_num(gspec(r, "Мощность максимальная", "mg*max_power", "Макс. мощность"))
         power_w = int(round(pow_val)) if pow_val else None
+        nom_val = parse_num(gspec(r, "Мощность номинальная"))
+        nom_power_w = int(round(nom_val)) if nom_val else None
+        cont_val = parse_num(gspec(r, "Максимальное время непрерывной работы"))
+        cont_min = int(round(cont_val)) if cont_val else None
         prod_val = parse_num(gspec(r, "mg*productivity", "Производительность"))
         prod = round(float(prod_val), 2) if prod_val else None
         body_raw = gspec(r, "mg*body_material", "Материал корпуса")
         tray_raw = gspec(r, "mg*tray_material", "Материал лотка")
-        rev_raw = gspec(r, "mg*reverse", "Система реверса").lower()
+        rev_raw = gspec(r, "Реверс", "mg*reverse", "Система реверса").lower()
         has_reverse = rev_raw in ("true", "есть", "да")
+        veg_slicer = gspec(r, "Насадка для нарезки овощей").lower() in ("true", "есть", "да")
+        juicer = gspec(r, "Насадка-соковыжималка").lower() in ("true", "есть", "да")
+        sausage = gspec(r, "Насадка для приготовления колбас\\сосисок", "Насадка для приготовления колбас/сосисок").lower() in ("true", "есть", "да")
+        kebbe = gspec(r, "Насадка для кеббе").lower() in ("true", "есть", "да")
+        cookie = gspec(r, "Насадка для нарезки печенья").lower() in ("true", "есть", "да")
         att_raw = gspec(r, "mg*attachments", "Насадки")
         dim_raw = gspec(r, "mg*dimensions", "Габариты")
-        mat_typo_fixed = gspec(r, "mg*mat_typo_fixed").lower() == "true"
+        mat_typo_fixed = gspec(r, "mg*mat_typo_fixed").lower() == "true" or ("нержавеюшая" in (body_raw + " " + tray_raw).lower())
+        body_raw = body_raw.replace("нержавеюшая", "нержавеющая").replace("Нержавеюшая", "Нержавеющая")
+        tray_raw = tray_raw.replace("нержавеюшая", "нержавеющая").replace("Нержавеюшая", "Нержавеющая")
 
         sc_prod = _score_productivity(prod)
-        sc_pow = _score_power(power_w)
+        sc_pow = _score_power(power_w or nom_power_w)
         sc_body, body_bucket, is_metal_body = _score_body(body_raw)
         sc_tray, tray_bucket = _score_tray(tray_raw)
         sc_rev = 100.0 if has_reverse else 22.0
-        sc_att, att_tags = _score_attachments(att_raw)
+        sc_att, att_tags = _score_attachments(att_raw, veg_slicer=veg_slicer, juicer=juicer, sausage=sausage, kebbe=kebbe, cookie=cookie)
         sc_brand = _score_brand(brand)
-        sc_eff, eff_ratio = _score_efficiency(prod, power_w)
+        sc_eff, eff_ratio = _score_efficiency(prod, power_w or nom_power_w)
 
         if mat_typo_fixed:
             flags.append("mat_typo_fixed")
@@ -268,10 +290,16 @@ def analyze_meat_grinders() -> None:
             hl_parts.append(f"{prod:g} кг/мин")
         if power_w is not None:
             hl_parts.append(f"{power_w} Вт")
+        if nom_power_w is not None:
+            hl_parts.append(f"ном. {nom_power_w} Вт")
+        if cont_min is not None:
+            hl_parts.append(f"{cont_min} мин")
         if is_metal_body:
             hl_parts.append("металл корпус")
         if "соковыжималка" in att_tags:
             hl_parts.append("соковыжималка")
+        if "овощерезка" in att_tags:
+            hl_parts.append("овощерезка")
         if not has_reverse:
             hl_parts.append("без реверса")
 
@@ -281,8 +309,12 @@ def analyze_meat_grinders() -> None:
             ["Материал корпуса", body_raw.capitalize() if body_raw else "не указано"],
             ["Материал лотка", tray_raw.capitalize() if tray_raw else "не указано"],
             ["Система реверса", "Есть" if has_reverse else "не указано"],
-            ["Насадки", att_raw if att_raw else "не указано"],
+            ["Насадки", ", ".join(att_tags) if att_tags else (att_raw if att_raw else "не указано")],
         ]
+        if nom_power_w is not None:
+            sp.append(["Мощность номинальная", f"{nom_power_w} Вт"])
+        if cont_min is not None:
+            sp.append(["Макс. непрерывная работа", f"{cont_min} мин"])
         if eff_ratio is not None:
             sp.append(["Удельная эффективность", f"{eff_ratio:.2f} кг/мин на 1 кВт"])
         if dim_raw:
@@ -293,14 +325,15 @@ def analyze_meat_grinders() -> None:
             sp.append(["Наличие (DNS)", avail])
 
         prod_str = f"{prod:g} кг/мин" if prod is not None else "—"
-        pow_str = f"{power_w} Вт" if power_w is not None else "—"
+        pow_str = f"{power_w} Вт" if power_w is not None else (f"ном. {nom_power_w} Вт" if nom_power_w else "—")
         att_short = ", ".join(att_tags) if att_tags else "база"
-        body_short = "Нерж. сталь" if "нержавеющ" in body_raw else ("Алюминий" if "алюминий" in body_raw else ("Металл/пл." if ("металл" in body_raw and "пластик" in body_raw) else ("Металл" if "металл" in body_raw else ("Пластик" if "пластик" in body_raw else "—"))))
-        tray_short = "сталь" if "нержавеющ" in tray_raw else ("алюм." if "алюминий" in tray_raw else ("металл" if "металл" in tray_raw else ("пластик" if "пластик" in tray_raw else "—")))
+        body_short = "Нерж. сталь" if "нержавеющ" in body_raw.lower() else ("Алюминий" if "алюминий" in body_raw.lower() else ("Металл/пл." if ("металл" in body_raw.lower() and "пластик" in body_raw.lower()) else ("Металл" if "металл" in body_raw.lower() else ("Пластик" if "пластик" in body_raw.lower() else "—"))))
+        tray_short = "сталь" if "нержавеющ" in tray_raw.lower() else ("алюм." if "алюминий" in tray_raw.lower() else ("металл" if "металл" in tray_raw.lower() else ("пластик" if "пластик" in tray_raw.lower() else "—")))
 
-        mkey = make_mkey(brand, title, store)
+        base_mk = make_mkey(brand, title, store)
+        mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]),
             "n": title,
             "b": brand,
@@ -325,10 +358,10 @@ def analyze_meat_grinders() -> None:
             "b1": has_reverse,
             "b2": is_metal_body,
             "m1": round(float(prod), 2) if prod is not None else 0,
-            "m2": int(power_w or 0),
+            "m2": int(power_w or nom_power_w or 0),
             "c1": f"{prod_str} · {pow_str}",
             "c2": f"{body_short} · лоток {tray_short}",
-            "c3": "Реверс есть" if has_reverse else "Без реверса",
+            "c3": ("Реверс" if has_reverse else "Без реверса") + (f" · {cont_min} мин" if cont_min else ""),
             "c4": att_short,
             "sp": sp,
             "s": [
@@ -342,7 +375,11 @@ def analyze_meat_grinders() -> None:
                 round(sc_eff, 1),
             ],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
         "slug": "meat_grinders",

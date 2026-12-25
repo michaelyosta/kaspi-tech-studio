@@ -3,6 +3,8 @@ import {
   esc,
   stripEmoji,
   fmtInt,
+  sortStoreNames,
+  getStoreMeta,
   initThemeFontControls,
   closeMethodologyModal,
 } from "./utils.js";
@@ -10,9 +12,9 @@ import { mountHub } from "./hub.js";
 
 const DEFAULT_GROUPS = [
   { id: "pc", label: "ПК", full_label: "ПК-комплектующие", slugs: ["monitors", "cpus", "gpus", "motherboards", "ram", "ssds", "hdds", "psu", "coolers", "cases"] },
+  { id: "devices", label: "Устройства", full_label: "Ноутбуки и гаджеты", slugs: ["laptops", "smartphones", "tablets", "tvs"] },
   { id: "peripherals", label: "Периферия", full_label: "Периферия", slugs: ["mice", "keyboards", "headphones", "controllers"] },
-  { id: "mobile", label: "Мобильные", full_label: "Мобильные устройства", slugs: ["smartphones", "tablets"] },
-  { id: "appliances", label: "Бытовая", full_label: "Бытовая техника", slugs: ["meat_grinders"] },
+  { id: "home", label: "Дом и кухня", full_label: "Техника для дома и кухни", slugs: ["fridges", "washers", "vacuums", "robot_vacuums", "coffee", "kettles", "meat_grinders"] },
 ];
 
 const appRoot = document.getElementById("appRoot");
@@ -46,6 +48,8 @@ function normalizePath(rawPath) {
   if (!path.startsWith("/")) path = "/" + path;
   if (path.length > 1 && path.endsWith("/")) path = path.replace(/\/+$/, "");
   if (path.toLowerCase() === "/index.html") return "/";
+  const lower = path.toLowerCase();
+  if (lower === "/global_monitors" || lower === "/global_monitors.html") return "/monitors";
   const m = path.match(/^\/([a-z0-9_]+)\.html$/i);
   if (m) return `/${m[1].toLowerCase()}`;
   return path;
@@ -54,7 +58,6 @@ function normalizePath(rawPath) {
 function resolveRoute(rawPath) {
   const path = normalizePath(rawPath);
   if (path === "/") return { type: "hub", path: "/", slug: "index" };
-  if (path === "/global_monitors") return { type: "global_monitors", path: "/global_monitors", slug: "global_monitors" };
   const slug = path.slice(1);
   if (/^[a-z0-9_]+$/.test(slug) && categoryBySlug.has(slug)) {
     return { type: "category", path: `/${slug}`, slug };
@@ -102,11 +105,6 @@ function buildNav() {
             <span class="nav-ico">${uiSvg("index", 13)}</span>
             <span>Хаб</span>
           </a>
-          <a class="studio-link nav-pin" href="/global_monitors" data-nav-root="global_monitors">
-            <span class="nav-ico">${uiSvg("global_monitors", 13)}</span>
-            <span class="nav-full">Все мониторы</span>
-            <span class="nav-short">Мониторы</span>
-          </a>
           ${dropdownsHtml}
         </div>
       </div>
@@ -153,8 +151,7 @@ function toggleDropdown(gid) {
 
 function updateNavActive(route) {
   studioNav.querySelectorAll("[data-nav-root]").forEach((el) => {
-    const isAct = (route.type === "hub" && el.dataset.navRoot === "hub")
-      || (route.type === "global_monitors" && el.dataset.navRoot === "global_monitors");
+    const isAct = route.type === "hub" && el.dataset.navRoot === "hub";
     el.classList.toggle("active", isAct);
   });
 
@@ -168,28 +165,24 @@ function updateNavActive(route) {
   });
 }
 
+function formatStoreSummary(storesObj) {
+  if (!storesObj || typeof storesObj !== "object") return "";
+  const names = sortStoreNames(Object.keys(storesObj).filter((k) => Number(storesObj[k]) > 0));
+  return names.map((st) => `${getStoreMeta(st).short} ${fmtInt(storesObj[st])}`).join(" · ");
+}
+
 function buildPaletteEntries(query) {
   const q = String(query || "").trim().toLowerCase();
   const entries = [];
-  const gm = manifest?.global_monitors;
   const quick = [
     {
       path: "/",
       group: "Навигация",
       icon: "index",
       title: "Хаб категорий",
-      sub: `${fmtInt(manifest?.category_count ?? categoryBySlug.size)} категорий · сводка и лучшие модели`,
+      sub: `${fmtInt(manifest?.category_count ?? categoryBySlug.size)} категорий Kaspi.kz + DNS-Shop.kz · сводка и лидеры`,
       meta: "Главная",
-      hay: "хаб главная index home каталог",
-    },
-    {
-      path: "/global_monitors",
-      group: "Навигация",
-      icon: "global_monitors",
-      title: "Все мониторы (Open DB + Kaspi)",
-      sub: gm ? `${fmtInt(gm.clean_total || 0)} моделей на одной шкале 0–100` : "Единая база мониторов",
-      meta: gm ? `${fmtInt(gm.kaspi_total_count || 0)} в РК` : "Open DB",
-      hay: "все мониторы global_monitors open db opendb китай единая база",
+      hay: "хаб главная index home каталог kaspi dns",
     },
   ];
 
@@ -201,12 +194,18 @@ function buildPaletteEntries(query) {
       const title = stripEmoji(c.title || c.label || c.slug);
       const hay = `${c.slug} ${title} ${stripEmoji(c.label || "")} ${g.full_label} ${g.label}`.toLowerCase();
       if (q && !hay.includes(q)) continue;
+      const storeStr = formatStoreSummary(c.stores);
+      const subParts = [
+        storeStr || `${fmtInt(c.clean_count || 0)} моделей`,
+        `Парето: ${fmtInt(c.pareto_count || 0)}`,
+        Number(c.discounted_count) > 0 ? `скидки: ${fmtInt(c.discounted_count)}` : "",
+      ].filter(Boolean);
       entries.push({
         path: `/${c.slug}`,
         group: g.full_label,
         icon: c.icon || c.slug,
         title,
-        sub: `${fmtInt(c.clean_count || 0)} чистых из ${fmtInt(c.total_models || 0)} · Парето: ${fmtInt(c.pareto_count || 0)}`,
+        sub: subParts.join(" · "),
         meta: c.data_updated_at ? String(c.data_updated_at) : "",
       });
     }
@@ -261,7 +260,6 @@ function setCmdActive(nextIdx) {
 function openPalette() {
   if (!cmdModal) return;
   toggleDropdown(null);
-  closeMethodologyModal();
   cmdModal.classList.add("open");
   document.body.classList.add("modal-open");
   if (cmdSearch) {
@@ -274,7 +272,7 @@ function openPalette() {
 function closePalette() {
   if (!cmdModal || !cmdModal.classList.contains("open")) return;
   cmdModal.classList.remove("open");
-  if (!document.querySelector(".modal-wrap.open")) {
+  if (!document.querySelector(".modal-wrap.open, .sheet-wrap.open")) {
     document.body.classList.remove("modal-open");
   }
 }
@@ -357,7 +355,7 @@ function renderLoading(label) {
     <div class="shell-state">
       <div class="shell-state-card">
         <div class="shell-state-title">Загрузка «${esc(stripEmoji(label || "раздела"))}»…</div>
-        <div class="shell-state-sub">Получение очищенных данных и расчёт границы Парето</div>
+        <div class="shell-state-sub">Получение очищенных данных и расчёт границ Парето</div>
       </div>
     </div>`;
 }
@@ -446,7 +444,7 @@ async function renderRoute(rawPath) {
     teardownCurrentView();
     if (seq !== navSeq) return;
     const count = manifest?.category_count ?? categoryBySlug.size;
-    document.title = `Kaspi Tech Studio — Каталог и бенчмарк техники (${count} категорий)`;
+    document.title = `Kaspi Tech Studio — Бенчмарк техники Kaspi + DNS (${count} категорий)`;
     appRoot.innerHTML = "";
     resetScrollTop();
     activeCleanup = mountHub(appRoot, { manifest, navigate });
@@ -458,34 +456,6 @@ async function renderRoute(rawPath) {
     if (seq !== navSeq) return;
     resetScrollTop();
     renderNotFound(route.path);
-    return;
-  }
-
-  if (route.type === "global_monitors") {
-    const url = "/data/global_monitors.json";
-    if (!dataCache.has(url)) {
-      teardownCurrentView();
-      renderLoading("Все мониторы");
-    }
-    try {
-      const [payload, mod] = await Promise.all([
-        fetchJsonCached(url, controller.signal),
-        import("./monitors-db.js"),
-        ensureMethodology(),
-      ]);
-      if (seq !== navSeq) return;
-      teardownCurrentView();
-      document.title = "Единая база мониторов — Kaspi Tech Studio";
-      appRoot.innerHTML = "";
-      resetScrollTop();
-      const meth = methodologyMap.global_monitors || payload.methodology || {};
-      activeCleanup = mod.mountGlobalMonitors(appRoot, { payload, methodology: meth, navigate });
-    } catch (err) {
-      if (err?.name === "AbortError" || seq !== navSeq) return;
-      console.error("[app] Failed to load global_monitors:", err);
-      teardownCurrentView();
-      renderError(err?.message, () => renderRoute(route.path));
-    }
     return;
   }
 

@@ -1,4 +1,4 @@
-"""Build static SPA App Shell + lazy JSON datasets for Kaspi Tech Studio."""
+"""Build static SPA App Shell + lazy JSON datasets for Kaspi Tech Studio (25 KZ categories)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import tempfile
 import pandas as pd
 
 from analyzers.common import classify_audit_counts, compute_spec_confidence, get_dataset_freshness
-from analyzers.methodology import INDEX_METHODOLOGY, get_methodology
+from analyzers.methodology import get_methodology
 
 DATA_DIR = Path("data")
 STUDIO_DIR = Path("studio")
@@ -63,7 +63,6 @@ def render_template_single_pass(template: str, replacements: dict[str, str]) -> 
 
 SVG_PATHS = {
     "index": '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>',
-    "global_monitors": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>',
     "monitors": '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
     "cpus": '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
     "gpus": '<rect x="2" y="6" width="20" height="11" rx="2"/><circle cx="8" cy="11.5" r="2.2"/><circle cx="15.5" cy="11.5" r="2.2"/><path d="M6 17v3M10 17v3"/>',
@@ -74,14 +73,24 @@ SVG_PATHS = {
     "psu": '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
     "coolers": '<circle cx="12" cy="12" r="2"/><path d="M12 10V4a3 3 0 0 1 3 3c0 2-1.5 3-3 3ZM14 12h6a3 3 0 0 1-3 3c-2 0-3-1.5-3-3ZM12 14v6a3 3 0 0 1-3-3c0-2 1.5-3 3-3ZM10 12H4a3 3 0 0 1 3-3c2 0 3 1.5 3 3Z"/>',
     "cases": '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 6h4"/><circle cx="12" cy="15" r="2.5"/>',
+    "laptops": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/>',
+    "smartphones": '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
+    "tablets": '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 18h2"/>',
+    "tvs": '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M7 21h10M9 17l-1 4M15 17l1 4"/>',
     "mice": '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/>',
     "keyboards": '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
     "headphones": '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="1.5"/><rect x="17" y="13" width="4" height="7" rx="1.5"/>',
     "controllers": '<path d="M6 11h4M8 9v4M15 11h.01M18 11h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.9 3.2L2 14a3.5 3.5 0 0 0 6.2 2.4L10 14h4l1.8 2.4A3.5 3.5 0 0 0 22 14l-.8-5.8A4 4 0 0 0 17.3 5Z"/>',
-    "smartphones": '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
-    "tablets": '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 18h2"/>',
+    "fridges": '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M5 10h14M9 6v2M9 13v4"/>',
+    "washers": '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M4 7h16"/><circle cx="12" cy="14" r="4.5"/><path d="M8 4.5h.01M11 4.5h.01M16 4.5h2"/>',
+    "vacuums": '<path d="M12 3v12"/><rect x="9" y="6" width="6" height="7" rx="1.5"/><path d="M7 19h10l-1-4H8l-1 4Z"/>',
+    "robot_vacuums": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3M8 17h8"/>',
+    "coffee": '<path d="M4 8h12v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8Z"/><path d="M16 9h2.5a2.5 2.5 0 0 1 0 5H16M8 4v2M12 4v2M4 21h12"/>',
+    "kettles": '<path d="M6 8h10l1 12H5L6 8Z"/><path d="M16 10h2.5a2.5 2.5 0 0 1 0 6H17M4 8h13M9 5h4M5 20h12"/>',
     "meat_grinders": '<path d="M5 3h10l-1.5 5H6.5L5 3Z"/><rect x="5" y="8" width="12" height="10" rx="2"/><path d="M17 10.5h3v5h-3M8 21h6"/>',
+    "ladder": '<path d="M4 18h4v-4h4v-4h4V6h4"/><path d="M4 21h16"/>',
     "sliders": '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+    "filter": '<path d="M4 5h16l-6 7v6l-4 2v-8L4 5Z"/>',
     "book": '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5Z"/><path d="M8 7h7M8 11h5M4 19a2 2 0 0 1 2-2h13"/>',
     "star": '<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.8-5.4 2.8 1-6-4.4-4.3 6.1-.9L12 3Z"/>',
     "shield": '<path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>',
@@ -94,7 +103,7 @@ SVG_PATHS = {
     "lock": '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     "check": '<path d="m5 12 5 5 9-9"/>',
     "alert": '<path d="m12 3 9 16H3l9-16Z"/><path d="M12 9v4M12 16h.01"/>',
-    "ext": '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    "ext": '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
 }
 
 
@@ -120,22 +129,22 @@ CATEGORY_GROUPS: list[dict] = [
         "slugs": ["monitors", "cpus", "gpus", "motherboards", "ram", "ssds", "hdds", "psu", "coolers", "cases"],
     },
     {
+        "id": "devices",
+        "label": "Устройства",
+        "full_label": "Ноутбуки и гаджеты",
+        "slugs": ["laptops", "smartphones", "tablets", "tvs"],
+    },
+    {
         "id": "peripherals",
         "label": "Периферия",
         "full_label": "Периферия",
         "slugs": ["mice", "keyboards", "headphones", "controllers"],
     },
     {
-        "id": "mobile",
-        "label": "Мобильные",
-        "full_label": "Мобильные устройства",
-        "slugs": ["smartphones", "tablets"],
-    },
-    {
-        "id": "appliances",
-        "label": "Бытовая",
-        "full_label": "Бытовая техника",
-        "slugs": ["meat_grinders"],
+        "id": "home",
+        "label": "Дом и кухня",
+        "full_label": "Техника для дома и кухни",
+        "slugs": ["fridges", "washers", "vacuums", "robot_vacuums", "coffee", "kettles", "meat_grinders"],
     },
 ]
 
@@ -143,25 +152,32 @@ _SLUG_TO_GROUP = {slug: grp["id"] for grp in CATEGORY_GROUPS for slug in grp["sl
 CATEGORY_SLUGS: tuple[str, ...] = tuple(slug for grp in CATEGORY_GROUPS for slug in grp["slugs"])
 
 STUDIO_NAV: list[dict] = [
-    {"slug": "index",           "label": "Хаб",          "icon": "index",           "file": "index.html",           "href": "/"},
-    {"slug": "global_monitors", "label": "Все мониторы", "icon": "global_monitors", "file": "global_monitors.html", "href": "/global_monitors"},
-    {"slug": "monitors",        "label": "Мониторы",     "icon": "monitors",        "file": "monitors.html",        "href": "/monitors",        "group": "pc"},
-    {"slug": "cpus",            "label": "CPU",          "icon": "cpus",            "file": "cpus.html",            "href": "/cpus",            "group": "pc"},
-    {"slug": "gpus",            "label": "GPU",          "icon": "gpus",            "file": "gpus.html",            "href": "/gpus",            "group": "pc"},
-    {"slug": "motherboards",    "label": "Платы",        "icon": "motherboards",    "file": "motherboards.html",    "href": "/motherboards",    "group": "pc"},
-    {"slug": "ram",             "label": "ОЗУ",          "icon": "ram",             "file": "ram.html",             "href": "/ram",             "group": "pc"},
-    {"slug": "ssds",            "label": "SSD",          "icon": "ssds",            "file": "ssds.html",            "href": "/ssds",            "group": "pc"},
-    {"slug": "hdds",            "label": "HDD",          "icon": "hdds",            "file": "hdds.html",            "href": "/hdds",            "group": "pc"},
-    {"slug": "psu",             "label": "БП",           "icon": "psu",             "file": "psu.html",             "href": "/psu",             "group": "pc"},
-    {"slug": "coolers",         "label": "Кулеры",       "icon": "coolers",         "file": "coolers.html",         "href": "/coolers",         "group": "pc"},
-    {"slug": "cases",           "label": "Корпуса",      "icon": "cases",           "file": "cases.html",           "href": "/cases",           "group": "pc"},
-    {"slug": "mice",            "label": "Мышки",        "icon": "mice",            "file": "mice.html",            "href": "/mice",            "group": "peripherals"},
-    {"slug": "keyboards",       "label": "Клавы",        "icon": "keyboards",       "file": "keyboards.html",       "href": "/keyboards",       "group": "peripherals"},
-    {"slug": "headphones",      "label": "Наушники",     "icon": "headphones",      "file": "headphones.html",      "href": "/headphones",      "group": "peripherals"},
-    {"slug": "controllers",     "label": "Геймпады",     "icon": "controllers",     "file": "controllers.html",     "href": "/controllers",     "group": "peripherals"},
-    {"slug": "smartphones",     "label": "Смартфоны",    "icon": "smartphones",     "file": "smartphones.html",     "href": "/smartphones",     "group": "mobile"},
-    {"slug": "tablets",         "label": "Планшеты",     "icon": "tablets",         "file": "tablets.html",         "href": "/tablets",         "group": "mobile"},
-    {"slug": "meat_grinders",   "label": "Мясорубки",    "icon": "meat_grinders",   "file": "meat_grinders.html",   "href": "/meat_grinders",   "group": "appliances"},
+    {"slug": "index",         "label": "Хаб",          "icon": "index",         "file": "index.html",         "href": "/"},
+    {"slug": "monitors",      "label": "Мониторы",     "icon": "monitors",      "file": "monitors.html",      "href": "/monitors",      "group": "pc"},
+    {"slug": "cpus",          "label": "CPU",          "icon": "cpus",          "file": "cpus.html",          "href": "/cpus",          "group": "pc"},
+    {"slug": "gpus",          "label": "GPU",          "icon": "gpus",          "file": "gpus.html",          "href": "/gpus",          "group": "pc"},
+    {"slug": "motherboards",  "label": "Платы",        "icon": "motherboards",  "file": "motherboards.html",  "href": "/motherboards",  "group": "pc"},
+    {"slug": "ram",           "label": "ОЗУ",          "icon": "ram",           "file": "ram.html",           "href": "/ram",           "group": "pc"},
+    {"slug": "ssds",          "label": "SSD",          "icon": "ssds",          "file": "ssds.html",          "href": "/ssds",          "group": "pc"},
+    {"slug": "hdds",          "label": "HDD",          "icon": "hdds",          "file": "hdds.html",          "href": "/hdds",          "group": "pc"},
+    {"slug": "psu",           "label": "БП",           "icon": "psu",           "file": "psu.html",           "href": "/psu",           "group": "pc"},
+    {"slug": "coolers",       "label": "Кулеры",       "icon": "coolers",       "file": "coolers.html",       "href": "/coolers",       "group": "pc"},
+    {"slug": "cases",         "label": "Корпуса",      "icon": "cases",         "file": "cases.html",         "href": "/cases",         "group": "pc"},
+    {"slug": "laptops",       "label": "Ноутбуки",     "icon": "laptops",       "file": "laptops.html",       "href": "/laptops",       "group": "devices"},
+    {"slug": "smartphones",   "label": "Смартфоны",    "icon": "smartphones",   "file": "smartphones.html",   "href": "/smartphones",   "group": "devices"},
+    {"slug": "tablets",       "label": "Планшеты",     "icon": "tablets",       "file": "tablets.html",       "href": "/tablets",       "group": "devices"},
+    {"slug": "tvs",           "label": "ТВ",           "icon": "tvs",           "file": "tvs.html",           "href": "/tvs",           "group": "devices"},
+    {"slug": "mice",          "label": "Мышки",        "icon": "mice",          "file": "mice.html",          "href": "/mice",          "group": "peripherals"},
+    {"slug": "keyboards",     "label": "Клавы",        "icon": "keyboards",     "file": "keyboards.html",     "href": "/keyboards",     "group": "peripherals"},
+    {"slug": "headphones",    "label": "Наушники",     "icon": "headphones",    "file": "headphones.html",    "href": "/headphones",    "group": "peripherals"},
+    {"slug": "controllers",   "label": "Геймпады",     "icon": "controllers",   "file": "controllers.html",   "href": "/controllers",   "group": "peripherals"},
+    {"slug": "fridges",       "label": "Холодильники", "icon": "fridges",       "file": "fridges.html",       "href": "/fridges",       "group": "home"},
+    {"slug": "washers",       "label": "Стиральные",   "icon": "washers",       "file": "washers.html",       "href": "/washers",       "group": "home"},
+    {"slug": "vacuums",       "label": "Пылесосы",     "icon": "vacuums",       "file": "vacuums.html",       "href": "/vacuums",       "group": "home"},
+    {"slug": "robot_vacuums", "label": "Роботы-пыл.",  "icon": "robot_vacuums", "file": "robot_vacuums.html", "href": "/robot_vacuums", "group": "home"},
+    {"slug": "coffee",        "label": "Кофемашины",   "icon": "coffee",        "file": "coffee.html",        "href": "/coffee",        "group": "home"},
+    {"slug": "kettles",       "label": "Чайники",      "icon": "kettles",       "file": "kettles.html",       "href": "/kettles",       "group": "home"},
+    {"slug": "meat_grinders", "label": "Мясорубки",    "icon": "meat_grinders", "file": "meat_grinders.html", "href": "/meat_grinders", "group": "home"},
 ]
 
 _NAV_BY_SLUG = {item["slug"]: item for item in STUDIO_NAV}
@@ -270,8 +286,27 @@ def _sync_assets_dir(src_dir: Path, dst_dir: Path) -> int:
     return copied
 
 
+def _parse_positive_old_price(val: object, price: object) -> int | None:
+    if val is None or val == "":
+        return None
+    try:
+        if isinstance(val, float) and math.isnan(val):
+            return None
+        op_i = int(round(float(val)))
+        p_i = int(round(float(price)))
+    except (TypeError, ValueError):
+        return None
+    if p_i > 0 and op_i > p_i:
+        return op_i
+    return None
+
+
 def _sanitize_record(rec: dict) -> dict:
     clean = {k: v for k, v in rec.items() if k != "_mkey"} if "_mkey" in rec else dict(rec)
+    raw_op = clean.pop("op", None)
+    op_val = _parse_positive_old_price(raw_op, clean.get("p"))
+    if op_val is not None:
+        clean["op"] = op_val
     if "cf" not in clean or "cfp" not in clean or "cfn" not in clean:
         cf, cfp, cfn = compute_spec_confidence(clean)
         clean["cf"], clean["cfp"], clean["cfn"] = cf, cfp, cfn
@@ -281,7 +316,7 @@ def _sanitize_record(rec: dict) -> dict:
 def _compact_hub_pick(item: dict | None) -> dict | None:
     if not item:
         return None
-    return {
+    out = {
         "id": item.get("id"),
         "n": strip_emoji(str(item.get("n") or "")),
         "u": safe_http_url(item.get("u")),
@@ -293,13 +328,32 @@ def _compact_hub_pick(item: dict | None) -> dict | None:
         "rat": round(float(item.get("rat") or 0.0), 1),
         "rev": int(item.get("rev") or 0),
     }
+    op_val = _parse_positive_old_price(item.get("op"), item.get("p"))
+    if op_val is not None:
+        out["op"] = op_val
+    return out
 
 
 def _build_redirects_content(slugs: list[str] | tuple[str, ...]) -> str:
-    lines = ["/global_monitors.html /global_monitors 301"]
+    lines = [
+        "/global_monitors /monitors 301",
+        "/global_monitors.html /monitors 301",
+    ]
     for slug in slugs:
         lines.append(f"/{slug}.html /{slug} 301")
     return "\n".join(lines) + "\n"
+
+
+def _vesa_label(raw) -> str:
+    """Clean VESA mount spec: '100 x 100' / '100x100 мм' / 'есть, 75x75 мм' -> 'VESA 100×100' (bare 'VESA' if no dimensions)."""
+    if raw is None or (isinstance(raw, float) and math.isnan(raw)):
+        return "VESA"
+    pairs = []
+    for a, b in re.findall(r"(\d{2,3})\s*[xXхХ×*]\s*(\d{2,3})", html.unescape(str(raw))):
+        t = f"{a}×{b}"
+        if t not in pairs:
+            pairs.append(t)
+    return "VESA " + " / ".join(pairs) if pairs else "VESA"
 
 
 def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
@@ -313,8 +367,9 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
             if line.strip():
                 rec = json.loads(line)
                 raw_extra[str(rec["id"])] = {
-                    "add": str(rec.get("additionally_raw") or "")[:240],
+                    "add": html.unescape(str(rec.get("additionally_raw") or ""))[:240],
                     "sync": str(rec.get("sync_tech_raw") or ""),
+                    "old_price": rec.get("old_price"),
                 }
     dns_mon_raw = DATA_DIR / "dns_monitors_raw.jsonl"
     if dns_mon_raw.exists():
@@ -323,7 +378,7 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
                 if line.strip():
                     rec = json.loads(line)
                     raw_extra[str(rec["id"])] = {
-                        "add": str(rec.get("additionally_raw") or "")[:240],
+                        "add": html.unescape(str(rec.get("additionally_raw") or (rec.get("specs_by_name") or {}).get("Дополнительно") or ""))[:240],
                         "sync": str(rec.get("sync_tech_raw") or ""),
                         "installment_price": rec.get("installment_price"),
                         "installment_note": rec.get("installment_note") or "",
@@ -382,7 +437,7 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
             ["Яркость / Контраст", f"{br or '—'} нит ({r['brightness_mode']}) · " + (f"{int(r['contrast_ratio']):,}:1".replace(",", " ") if pd.notna(r["contrast_ratio"]) else "—")],
             ["Отклик / Sync", f"{r['response_time_ms'] if pd.notna(r['response_time_ms']) else '—'} мс" + (f" · {ex['sync']}" if ex.get("sync") else "")],
             ["Блок питания", psu_disp],
-            ["Подставка / Вес", st + (" · VESA" if bool(r["has_vesa"]) else "") + (f" · {wt_kg} кг" if wt_kg else "")],
+            ["Подставка / Вес", st + (f" · {_vesa_label(r.get('vesa_size'))}" if bool(r["has_vesa"]) else "") + (f" · {wt_kg} кг" if wt_kg else "")],
             ["Порты", pts or "—"],
         ]
         store = "Kaspi.kz" if ("store" not in r or pd.isna(r["store"])) else str(r["store"])
@@ -393,8 +448,10 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
             sp.append(["Цена в рассрочку (DNS)", f"{int(ex['installment_price']):,} ₸".replace(",", " ")])
         elif ex.get("installment_note"):
             sp.append(["Условия оплаты (DNS)", str(ex["installment_note"])])
-        if ex.get("old_price"):
-            sp.append(["Цена до скидки", f"{int(ex['old_price']):,} ₸".replace(",", " ")])
+        raw_op = r["old_price"] if ("old_price" in r and pd.notna(r["old_price"])) else ex.get("old_price")
+        op_val = _parse_positive_old_price(raw_op, r["price"])
+        if op_val is not None:
+            sp.append(["Цена до скидки", f"{op_val:,} ₸".replace(",", " ")])
         if ex.get("avail"):
             sp.append(["Наличие (DNS)", str(ex["avail"])])
 
@@ -419,6 +476,8 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
                 round(float(r["score_ports"]), 1), round(float(r["score_ergonomics"]), 1),
             ],
         }
+        if op_val is not None:
+            rec_item["op"] = op_val
         cf, cfp, cfn = compute_spec_confidence(rec_item)
         rec_item["cf"], rec_item["cfp"], rec_item["cfn"] = cf, cfp, cfn
         records.append(rec_item)
@@ -505,9 +564,14 @@ def compute_hub_picks(records: list[dict], weights: list[int]) -> dict:
     s_w = sum(weights) or 1
     nw = [w / s_w for w in weights]
     clean = []
+    stores_counter: Counter[str] = Counter()
+    discounted_count = 0
     for d in records:
-        if not d["main"] or d["susp"] or d["dup"]:
+        if not d.get("main") or d.get("susp") or d.get("dup"):
             continue
+        stores_counter[str(d.get("st") or "Kaspi.kz")] += 1
+        if _parse_positive_old_price(d.get("op"), d.get("p")) is not None:
+            discounted_count += 1
         idx = round(sum((d["s"][i] or 0) * nw[i] for i in range(8)), 2)
         clean.append({**d, "idx": idx})
     clean.sort(key=lambda x: (x["p"], -x["idx"]))
@@ -520,7 +584,7 @@ def compute_hub_picks(records: list[dict], weights: list[int]) -> dict:
 
     sweet = None
     if len(pareto) >= 2:
-        lps = [math.log10(x["p"]) for x in pareto]
+        lps = [math.log10(max(10, x["p"])) for x in pareto]
         idxs = [x["idx"] for x in pareto]
         minLP, maxLP = min(lps), max(lps)
         minI, maxI = min(idxs), max(idxs)
@@ -539,12 +603,19 @@ def compute_hub_picks(records: list[dict], weights: list[int]) -> dict:
     reviewed = [d for d in clean if d["rev"] >= 15 and d["rat"] >= 4.7]
     if not reviewed:
         reviewed = [d for d in clean if d["rev"] >= 5]
-    people = max(reviewed, key=lambda d: d["idx"] - math.log10(d["p"]) * 8) if reviewed else (pareto[-1] if pareto else None)
-    return {"clean_count": len(clean), "pareto_count": len(pareto), "sweet": sweet, "people": people}
+    people = max(reviewed, key=lambda d: d["idx"] - math.log10(max(10, d["p"])) * 8) if reviewed else (pareto[-1] if pareto else None)
+    return {
+        "clean_count": len(clean),
+        "pareto_count": len(pareto),
+        "stores": dict(stores_counter),
+        "discounted_count": discounted_count,
+        "sweet": sweet,
+        "people": people,
+    }
 
 
 def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
-    """Copy the SPA app shell, export lazy JSON datasets, and write Cloudflare Pages metadata."""
+    """Copy the SPA app shell, export lazy JSON datasets for all 25 categories, and write Pages metadata."""
     web_path = Path(web_dir)
     studio_path = Path(studio_dir)
 
@@ -559,29 +630,50 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
     _atomic_copy_file(index_src, studio_path / "index.html")
     asset_count = _sync_assets_dir(assets_src, studio_path / "assets")
 
-    # Remove legacy monolithic top-level HTML files (only index.html should remain).
-    for legacy_name in [*(f"{slug}.html" for slug in CATEGORY_SLUGS), "global_monitors.html", "404.html"]:
-        legacy_path = studio_path / legacy_name
+    # Explicitly clean legacy monolithic HTML files and deprecated global_monitors artifacts.
+    for legacy_path in [
+        *(studio_path / f"{slug}.html" for slug in CATEGORY_SLUGS),
+        studio_path / "global_monitors.html",
+        studio_path / "404.html",
+        studio_path / "data" / "global_monitors.json",
+        studio_path / "assets" / "monitors-db.js",
+    ]:
         if legacy_path.exists():
             legacy_path.unlink()
 
     bundles: list[tuple[dict, list[dict], dict]] = []
-    if Path("kaspi_monitors_analysis.csv").exists():
-        bundles.append(load_monitors_bundle())
+    missing_sources: list[str] = []
     for slug in CATEGORY_SLUGS:
         if slug == "monitors":
+            if not Path("kaspi_monitors_analysis.csv").exists():
+                missing_sources.append("kaspi_monitors_analysis.csv")
+                continue
+            bundles.append(load_monitors_bundle())
             continue
         pack_path = DATA_DIR / f"{slug}_studio.json"
-        if pack_path.exists():
-            with open(pack_path, "r", encoding="utf-8") as f:
-                pack = json.load(f)
-            bundles.append((pack["cfg"], pack["records"], pack["audit"]))
+        if not pack_path.exists():
+            missing_sources.append(str(pack_path))
+            continue
+        with open(pack_path, "r", encoding="utf-8") as f:
+            pack = json.load(f)
+        bundles.append((pack["cfg"], pack["records"], pack["audit"]))
+
+    if missing_sources:
+        raise FileNotFoundError(
+            f"Missing required category dataset(s) ({len(missing_sources)}/{len(CATEGORY_SLUGS)}): "
+            + ", ".join(missing_sources)
+        )
 
     categories_dir = studio_path / "data" / "categories"
     categories_dir.mkdir(parents=True, exist_ok=True)
+    expected_cat_files = {f"{slug}.json" for slug in CATEGORY_SLUGS}
+    for existing in list(categories_dir.glob("*.json")):
+        if existing.name not in expected_cat_files:
+            existing.unlink()
 
     total_analyzed = total_clean = total_pareto = 0
-    total_errors = total_inferred = total_dups = 0
+    total_errors = total_inferred = total_dups = total_discounted = 0
+    total_stores: Counter[str] = Counter()
     categories_meta: list[dict] = []
     built_slugs: list[str] = []
 
@@ -613,6 +705,8 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
         total_errors += err_cnt
         total_inferred += inf_cnt
         total_dups += dup_cnt
+        total_discounted += int(hp["discounted_count"])
+        total_stores.update(hp["stores"])
 
         nav_item = _NAV_BY_SLUG.get(slug, {})
         categories_meta.append(
@@ -625,6 +719,8 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
                 "total_models": int(clean_audit["total_models"]),
                 "clean_count": int(hp["clean_count"]),
                 "pareto_count": int(hp["pareto_count"]),
+                "stores": hp["stores"],
+                "discounted_count": int(hp["discounted_count"]),
                 "errors": err_cnt,
                 "inferred": inf_cnt,
                 "duplicates": dup_cnt,
@@ -634,22 +730,10 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
             }
         )
 
-    # Export methodologies for all 18 slugs (17 categories + global_monitors).
-    methodology_slugs = list(INDEX_METHODOLOGY.keys())
-    for required_slug in (*CATEGORY_SLUGS, "global_monitors"):
-        if required_slug not in methodology_slugs:
-            methodology_slugs.append(required_slug)
-    methodology_map = {slug: get_methodology(slug) for slug in methodology_slugs}
+    # Export methodologies for strictly the 25 category slugs.
+    methodology_map = {slug: get_methodology(slug) for slug in CATEGORY_SLUGS}
     meth_out = studio_path / "data" / "methodology.json"
     meth_bytes = _atomic_write_json(meth_out, methodology_map)
-
-    gm_meta = None
-    gm_meta_path = DATA_DIR / "global_monitors_meta.json"
-    if gm_meta_path.exists():
-        try:
-            gm_meta = json.loads(gm_meta_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            gm_meta = None
 
     manifest = {
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -659,12 +743,13 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
             "analyzed": total_analyzed,
             "clean": total_clean,
             "pareto": total_pareto,
+            "stores": dict(total_stores),
+            "discounted": total_discounted,
             "errors": total_errors,
             "inferred": total_inferred,
             "duplicates": total_dups,
         },
         "categories": categories_meta,
-        "global_monitors": gm_meta,
     }
     manifest_out = studio_path / "data" / "manifest.json"
     manifest_bytes = _atomic_write_json(manifest_out, manifest)

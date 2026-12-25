@@ -38,11 +38,16 @@ COOLER_ELITE_RE = re.compile(
 def analyze_coolers():
     air_raw = load_raw("air_coolers")
     aio_raw = load_raw("aio_coolers")
+    dns_raw = load_raw("dns_coolers")
     for r in air_raw:
         r["_kind"] = "air"
     for r in aio_raw:
         r["_kind"] = "aio"
-    raw = air_raw + aio_raw
+    for r in dns_raw:
+        r["_kind"] = "aio" if str(r.get("subcat") or "") == "СЖО" else "air"
+    kaspi_cnt = len(air_raw) + len(aio_raw)
+    dns_loaded = len(dns_raw)
+    raw = air_raw + aio_raw + dns_raw
 
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
@@ -58,6 +63,7 @@ def analyze_coolers():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
         raw_kind = r["_kind"]
         kind = raw_kind
         title = str(r.get("title") or "")
@@ -68,16 +74,17 @@ def analyze_coolers():
         pfx = "cpu liquid cooler*" if raw_kind == "aio" else "cpu air cooler*"
 
         sock_raw = gspec(r, f"{pfx}socket", "Сокет")
-        tdp_raw = gspec(r, f"{pfx}thermal design power", "Рассеиваемая мощность")
+        tdp_raw = gspec(r, f"{pfx}thermal design power", "Рассеиваемая мощность, TDP", "Рассеиваемая мощность", "Максимальное тепловыделение (TDP)")
         noise_raw = gspec(r, f"{pfx}maximum noise level", "Максимальный уровень шума")
-        fans_raw = gspec(r, f"{pfx}number of fans in package", "Количество вентиляторов")
-        fsize_raw = gspec(r, f"{pfx}fan sizes", f"{pfx}included fan sizes", "Размеры вентиляторов")
-        rad_len_raw = gspec(r, f"{pfx}radiator length", "Длина радиатора")
+        fans_raw = gspec(r, f"{pfx}number of fans in package", "Количество вентиляторов в комплекте", "Количество вентиляторов")
+        fsize_raw = gspec(r, f"{pfx}fan sizes", f"{pfx}included fan sizes", "Размеры комплектных вентиляторов", "Размеры вентиляторов", "Размеры вентилятора")
+        rad_len_raw = gspec(r, f"{pfx}radiator length", "Длина радиатора", "Типоразмер радиатора")
         h_raw = gspec(r, f"{pfx}cooler height", f"{pfx}height", "Высота кулера", "Высота")
-        bear_raw = gspec(r, f"{pfx}fan bearing type", "Тип подшипника")
-        conn_raw = gspec(r, f"{pfx}fan connector", "Разъем подключения")
+        bear_raw = gspec(r, f"{pfx}fan bearing type", "Тип подшипника вентилятора", "Тип подшипника")
+        conn_raw = gspec(r, f"{pfx}fan connector", "Разъем для подключения вентиляторов", "Разъем подключения")
         mat_raw = gspec(r, f"{pfx}radiator material", "Материал радиатора")
         wt_raw = gspec(r, f"{pfx}weight", "Вес")
+        lcd_raw = gspec(r, "LCD дисплей").lower()
         full = f"{title} | {sock_raw} | {fsize_raw} | {rad_len_raw} | {bear_raw} | {mat_raw}".lower()
 
         # Reclassify AIOs mistakenly placed in air_coolers AND air coolers mistakenly placed in aio_coolers!
@@ -231,7 +238,7 @@ def analyze_coolers():
         score_pwm = min(100.0, score_pwm)
 
         # 6. Radiator / Build quality (copper base, nickel, thick 38mm Arctic rad, LCD)
-        has_lcd = any(k in t_low for k in ("lcd", "display", "экран", "vision", "mystique", "panorama", "digital", "ryujin", "kraken elite", "hydroshift"))
+        has_lcd = (lcd_raw in ("да", "есть", "true")) or any(k in t_low for k in ("lcd", "display", "экран", "vision", "mystique", "panorama", "digital", "ryujin", "kraken elite", "hydroshift"))
         score_build = 72.0 + (14.0 if "медь" in mat_raw.lower() or is_elite else 0.0) + (10.0 if has_lcd else 0.0) + (6.0 if "arctic" in b_low and kind == "aio" else 0.0)
         score_build = min(100.0, score_build)
 
@@ -260,7 +267,8 @@ def analyze_coolers():
 
         is_main = not (is_server or is_custom_loop)
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, COOLER_TIER1_BRANDS)
         is_susp = is_server or is_custom_loop or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -276,17 +284,21 @@ def analyze_coolers():
         tdp_disp = f"{est_tdp} Вт" if tdp is not None else f"~{est_tdp} Вт"
         sp = [
             ["Тип и формат", f"{size_lbl}" + (f" · {fans_n} вент." if fans_n else "")],
-            ["Рассеивание (TDP)", tdp_disp + (f" (Kaspi: {tdp_raw})" if (tdp_raw and tdp is not None and abs(est_tdp - tdp) >= 15) else "")],
+            ["Рассеивание (TDP)", tdp_disp + (f" (карточка: {tdp_raw})" if (tdp_raw and tdp is not None and abs(est_tdp - tdp) >= 15) else "")],
             ["Уровень шума", f"до {noise:.1f} дБ" if noise else "—"],
             ["Подшипник / PWM", f"{bear_raw or '—'} · {conn_raw or ('4-pin PWM' if has_pwm else '—')}"],
             ["Сокеты", sock_raw[:120] if sock_raw else sock_bucket],
             ["Материал / Вес", f"{mat_raw or '—'} · {wt_raw or '—'}"],
         ]
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        mkey = make_mkey(brand, title, f"{kind_cls}|{est_tdp // 30}")
+        base_mk = make_mkey(brand, title, f"{kind_cls}|{est_tdp // 30}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -298,35 +310,39 @@ def analyze_coolers():
             "sp": sp,
             "s": [round(score_perf, 1), score_noise, score_sock, score_rel, score_pwm, score_build, score_fit, score_brand],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "coolers", "title": "Охлаждение CPU (Башни + СЖО)", "icon": "❄️",
-        "all_main_label": "❄️ Всё охлаждение CPU",
-        "search_placeholder": "Поиск: Arctic Liquid Freezer III, Thermalright PA120, DeepCool AK620/LT720, ID-COOLING FX360, Noctua...",
+        "slug": "coolers", "title": "Охлаждение CPU (Kaspi + DNS)" if dns_loaded else "Охлаждение CPU (Башни + СЖО)", "icon": "coolers",
+        "all_main_label": "Всё охлаждение CPU",
+        "search_placeholder": "Поиск: Arctic Liquid Freezer III, Thermalright PA120, DeepCool AK620/LT720, ID-COOLING FX360, Noctua, DNS...",
         "score_labels": [
             "Эффективность охлаждения", "Тишина (дБ)", "Совместимость (AM5/1700)",
             "Надёжность (подшипник)", "PWM и вентиляторы", "Конструкция / LCD",
             "Совместимость с корпусом", "Бренд и гарантия"
         ],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",       "w": [30, 18, 12, 14, 8, 6, 4, 8]},
-            {"id": "max_cool", "label": "🔥 Под горячие i7/i9/R9",  "w": [44, 12, 10, 10, 8, 8, 2, 6],
+            {"id": "balanced", "label": "Универсальный",       "w": [30, 18, 12, 14, 8, 6, 4, 8]},
+            {"id": "max_cool", "label": "Под горячие i7/i9/R9",  "w": [44, 12, 10, 10, 8, 8, 2, 6],
              "constraints": {"min_m1": 240}, "constraint_note": "Только кулеры и СЖО с рассеиванием от 240 Вт"},
-            {"id": "quiet",    "label": "🤫 Максимальная тишина",   "w": [20, 36,  8, 14, 6, 4, 4, 8]},
-            {"id": "reliable", "label": "🏔️ Вечный воздух (Башни)", "w": [26, 18, 12, 24, 6, 4, 4, 6],
+            {"id": "quiet",    "label": "Максимальная тишина",   "w": [20, 36,  8, 14, 6, 4, 4, 8]},
+            {"id": "reliable", "label": "Вечный воздух (Башни)", "w": [26, 18, 12, 24, 6, 4, 4, 6],
              "constraints": {"b1": False}, "constraint_note": "Только воздушные кулеры (СЖО скрыты)"},
-            {"id": "compact",  "label": "📐 Компакт / ITX",         "w": [22, 18, 14, 12, 6, 4, 20, 4],
+            {"id": "compact",  "label": "Компакт / ITX",         "w": [22, 18, 14, 12, 6, 4, 20, 4],
              "constraints": {"f1_in": ["Низкопроф. / Мини", "Башня 1-секц.", "СЖО 240/280"]},
              "constraint_note": "Только компактные кулеры, 1-секц. башни и СЖО 240/280 мм"},
         ],
         "segments": [
-            {"id": "СЖО 360 / 420 мм (Топ)",       "label": "❄️ СЖО 360/420"},
-            {"id": "СЖО 240 / 280 мм",             "label": "💧 СЖО 240/280"},
-            {"id": "Топ-башни (2 секции · Воздух)","label": "🏔️ Топ-башни (2 секц.)"},
-            {"id": "Башни (1 секция · Оптимум)",   "label": "🌬️ Башни (1 секц.)"},
-            {"id": "Компакт / Low-Profile",        "label": "📐 Компакт / Low-Profile"},
-            {"id": "Серверные / Кастом СЖО",       "label": "🖥️ Сервер / Кастом"},
+            {"id": "СЖО 360 / 420 мм (Топ)",       "label": "СЖО 360/420"},
+            {"id": "СЖО 240 / 280 мм",             "label": "СЖО 240/280"},
+            {"id": "Топ-башни (2 секции · Воздух)","label": "Топ-башни (2 секц.)"},
+            {"id": "Башни (1 секция · Оптимум)",   "label": "Башни (1 секц.)"},
+            {"id": "Компакт / Low-Profile",        "label": "Компакт / Low-Profile"},
+            {"id": "Серверные / Кастом СЖО",       "label": "Сервер / Кастом"},
         ],
         "budget_chips": [
             {"val": 12000, "label": "до 12k"}, {"val": 25000, "label": "до 25k"},
@@ -339,7 +355,7 @@ def analyze_coolers():
             {"id": "tr",  "label": "Индекс доверия"},
         ],
         "f1_label": "Тип", "f2_label": "TDP",
-        "f3_label": "🎯 Сокет",
+        "f3_label": "Сокет",
         "f3_options": [
             ["ALL", "Любой"],
             ["AM5 + LGA1700/1851", "AM5 + LGA1700/1851"],
@@ -347,7 +363,7 @@ def analyze_coolers():
             ["LGA1700 / 1851", "LGA1700 / 1851"],
             ["AM4 / Прочие", "AM4 / Прочие"],
         ],
-        "b1_label": "💧 Только СЖО", "b2_label": "🤫 Тихие (≤30 дБ)",
+        "b1_label": "Только СЖО", "b2_label": "Тихие (≤30 дБ)",
         "grp_label": "Тип", "diamond_group": "СЖО 360/420",
         "cols": ["Формат", "TDP", "Шум", "Сокеты"],
         "color_map": {
@@ -355,8 +371,8 @@ def analyze_coolers():
             "Башня 1-секц.": "#10b981", "Компакт": "#7c3aed", "Серверный / Кастом": "#94a3b8",
         },
         "flag_text": {
-            "tdp_inflated_note": "⚠️ Маркетингово завышенный TDP для 1-секционной башни — скорректировано",
-            "kind_fixed_aio": "🔧 СЖО ошибочно попала в раздел воздушных кулеров на Kaspi — переведена в СЖО",
+            "tdp_inflated_note": "Маркетингово завышенный TDP для 1-секционной башни — скорректировано",
+            "kind_fixed_aio": "СЖО ошибочно попала в раздел воздушных кулеров — переведена в СЖО",
         },
         "audit_labels": {
             "tdp_inflated_note": "Завышенных TDP скорректировано",
@@ -370,9 +386,10 @@ def analyze_coolers():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     aio_cnt = sum(1 for r in records if r["main"] and r["b1"] and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({kaspi_cnt}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"Единый рейтинг Башни + СЖО · {aio_cnt} СЖО и {clean_main - aio_cnt} башен · отсеяны 1U/2U",
+        "summary_note": f"{store_note}Единый рейтинг Башни + СЖО · {aio_cnt} СЖО и {clean_main - aio_cnt} башен · отсеяны 1U/2U",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("coolers", cfg, records, audit)

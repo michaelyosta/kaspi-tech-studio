@@ -10,13 +10,12 @@ import {
   matchesPresetConstraints,
   openMethodologyModal,
   closeMethodologyModal,
+  storeColor,
+  getStoreMeta,
+  discountPct,
+  computeStoreParetos,
 } from "./utils.js";
 import { uiSvg } from "./icons.js";
-
-const STORE_STYLE_MAP = {
-  "dns-shop.kz": { short: "DNS", cls: "tag-dns", bg: "#ea580c" },
-  "kaspi.kz": { short: "Kaspi", cls: "tag-kaspi", bg: "#dc2626" },
-};
 
 function cleanText(s) {
   return stripEmoji(s == null ? "" : String(s))
@@ -34,6 +33,16 @@ function fmtPrice(p) {
   return String(fmtKzt(n)).replace(/\s*₸\s*$/u, "");
 }
 
+function fmtShortKzt(p) {
+  const n = Number(p);
+  if (!Number.isFinite(n)) return "—";
+  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (Math.abs(n) >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(Math.round(n));
+}
+
+const GENERIC_NOUN_RE = /^(?:Видеокарта|Монитор|Холодильник|Ноутбук|Телевизор|Стиральная машина|Пылесос|Робот-пылесос|Кофемашина|Кофеварка|Электрочайник|Мясорубка)\s+/i;
+
 function fmtNum(n) {
   if (n == null || n === "") return "0";
   const v = Number(n);
@@ -47,18 +56,20 @@ function starSvg(size = 14, filled = false) {
 
 function themeVars() {
   const cs = getComputedStyle(document.documentElement);
-  const g = k => cs.getPropertyValue(k).trim();
+  const g = (k) => cs.getPropertyValue(k).trim();
   return {
     chartGrid: g("--chart-grid") || "rgba(23,23,23,0.08)",
-    chartAxis: g("--chart-axis") || "#737373",
+    chartAxis: g("--chart-axis") || "#666666",
     chartLabelBg: g("--chart-label-bg") || "rgba(255,255,255,0.94)",
     chartLabelFg: g("--chart-label-fg") || "#171717",
     pareto: g("--pareto") || "#dc2626",
+    kaspi: g("--kaspi") || "#dc2626",
+    dns: g("--dns") || "#2563eb",
     gold: g("--gold") || "#b45309",
     accent: g("--accent") || "#1d4ed8",
     card: g("--card") || "#ffffff",
     text: g("--text") || "#171717",
-    muted: g("--muted") || "#737373",
+    muted: g("--muted") || "#666666",
     fontMono: g("--font-mono") || "ui-monospace, monospace",
     fontSans: g("--font-sans") || "sans-serif",
   };
@@ -83,12 +94,18 @@ function confMeta(d) {
   return { cls: "tag-conf-low", dot: "var(--pareto)", label: `Оценка (${pct}%)`, short: `оценка ${pct}%` };
 }
 
-function storeMeta(st) {
-  const key = String(st || "Kaspi.kz").toLowerCase();
-  if (STORE_STYLE_MAP[key]) return STORE_STYLE_MAP[key];
-  if (key.includes("dns")) return STORE_STYLE_MAP["dns-shop.kz"];
-  if (key.includes("kaspi")) return STORE_STYLE_MAP["kaspi.kz"];
-  return { short: cleanText(st || "Магазин"), cls: "tag-blue", bg: "#1d4ed8" };
+function canvasStoreColor(storeName, idx, tv) {
+  const key = String(storeName || "Kaspi.kz").trim().toLowerCase();
+  if (key.includes("kaspi")) return tv.kaspi;
+  if (key.includes("dns")) return tv.dns;
+  return storeColor(storeName, idx);
+}
+
+function cssStoreVar(storeName, idx = 0) {
+  const key = String(storeName || "Kaspi.kz").trim().toLowerCase();
+  if (key.includes("kaspi")) return "var(--kaspi)";
+  if (key.includes("dns")) return "var(--dns)";
+  return storeColor(storeName, idx);
 }
 
 function storeLabel(d) {
@@ -102,13 +119,50 @@ function revStarsHTML(d) {
   return `<span class="rev-inline"><span class="star-ico">${starSvg(12, true)}</span><strong>${rat.toFixed(1)}</strong> <span style="color:var(--muted);">(${fmtInt(rev)})</span></span>`;
 }
 
-function buildViewMarkup(slug, cfg, cleanTitle, hasGlobalLink) {
-  const iconSvg = uiSvg(cfg.icon || slug, 18);
-  const gmLink = hasGlobalLink
-    ? ` · <a class="gm-inline-link" href="/global_monitors" data-nav="/global_monitors">Все мониторы Open DB + Kaspi/DNS →</a>`
-    : "";
+function discountInlineHtml(d, { showOld = true } = {}) {
+  const pct = discountPct(d);
+  if (!pct) return "";
+  const oldBit = showOld ? `<s class="old-price">${fmtPrice(d.op)}\u00a0₸</s>` : "";
+  return `<span class="discount-badge">−${pct}%</span>${oldBit}`;
+}
 
-  return `<div class="view-cat">
+function shortCriterionLabel(lbl) {
+  const clean = cleanText(lbl).replace(/\s*\([^)]*\)/g, "").trim();
+  return clean.length > 20 ? clean.slice(0, 19).trim() + "…" : clean;
+}
+
+function roundNicePrice(val, minP, maxP) {
+  const span = maxP - minP;
+  let step = 500;
+  if (span >= 800_000) step = 10_000;
+  else if (span >= 200_000) step = 5_000;
+  else if (span >= 30_000) step = 1_000;
+  const rounded = Math.round(val / step) * step;
+  return Math.max(minP, Math.min(maxP, rounded));
+}
+
+function sliderToPrice(sliderVal, minP, maxP) {
+  if (!Number.isFinite(minP) || !Number.isFinite(maxP) || minP <= 0 || maxP <= minP) return maxP;
+  const t = Math.max(0, Math.min(1, Number(sliderVal) / 1000));
+  if (t >= 1) return maxP;
+  if (t <= 0) return minP;
+  const raw = minP * Math.pow(maxP / minP, t);
+  return roundNicePrice(raw, minP, maxP);
+}
+
+function priceToSlider(price, minP, maxP) {
+  if (!Number.isFinite(minP) || !Number.isFinite(maxP) || minP <= 0 || maxP <= minP) return 1000;
+  if (price == null || !Number.isFinite(Number(price))) return 1000;
+  const p = Math.max(minP, Math.min(maxP, Number(price)));
+  const t = Math.log(p / minP) / Math.log(maxP / minP);
+  return Math.max(0, Math.min(1000, Math.round(t * 1000)));
+}
+
+function buildViewMarkup(slug, cfg, cleanTitle) {
+  const iconSvg = uiSvg(cfg.icon || slug, 18);
+  const searchPlaceholder = cleanText(cfg.search_placeholder || "Поиск по модели, бренду или характеристикам");
+
+  return `<div class="view-cat" data-mobile-view="ladder" data-desktop-view="chart">
   <header>
     <div class="header-inner">
       <div class="cat-title-wrap">
@@ -153,22 +207,76 @@ function buildViewMarkup(slug, cfg, cleanTitle, hasGlobalLink) {
     </div>
     <div class="segment-bar" id="segmentBar"></div>
     <div class="constraint-banner" id="presetConstraintBanner" style="display:none;"></div>
+
+    <div class="mobile-filter-bar" id="mobileFilterBar">
+      <div class="mobile-search-wrap">
+        <span class="mobile-search-ico" aria-hidden="true">${uiSvg("search", 15)}</span>
+        <input type="text" id="mSearch" class="mobile-search-input" placeholder="${esc(searchPlaceholder)}" autocomplete="off" />
+      </div>
+      <button type="button" class="pill-btn mobile-sheet-trigger" id="btnOpenFilterSheet" aria-haspopup="dialog" aria-expanded="false" aria-controls="filterSheet">
+        ${uiSvg("filter", 15)}
+        <span>Фильтры</span>
+        <span class="filter-badge" id="mobileFilterBadge" hidden>0</span>
+      </button>
+    </div>
+
+    <div class="view-switcher-row">
+      <div class="mobile-view-tabs" id="mobileViewTabs" role="tablist" aria-label="Режим просмотра">
+        <button type="button" class="vt-btn active" data-mobile-view="ladder" role="tab" aria-selected="true">${uiSvg("ladder", 15)} <span>Ступени Парето</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="catalog" role="tab" aria-selected="false">${uiSvg("list", 15)} <span>Каталог</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="chart" role="tab" aria-selected="false">${uiSvg("chart", 15)} <span>График</span></button>
+      </div>
+      <div class="desktop-view-tabs" id="desktopViewTabs" role="tablist" aria-label="Вид анализа">
+        <button type="button" class="vt-btn active" data-desktop-view="chart" role="tab" aria-selected="true">${uiSvg("chart", 14)} <span>Карта 2D</span></button>
+        <button type="button" class="vt-btn" data-desktop-view="ladder" role="tab" aria-selected="false">${uiSvg("ladder", 14)} <span>Лестница Парето</span></button>
+      </div>
+    </div>
+
     <div class="picks-grid" id="picksGrid"></div>
 
-    <section class="card">
+    <section class="card decision-card" id="decisionSection">
+      <div class="budget-slider-box">
+        <div class="budget-slider-head">
+          <label for="budgetSlider" class="budget-slider-lbl">Бюджет для подбора оптимума</label>
+          <div class="budget-slider-readout">
+            <span class="budget-val-pill mono" id="budgetSliderVal">Любой бюджет</span>
+            <button type="button" class="btn-sm budget-reset-btn" id="btnResetBudget" hidden>${uiSvg("x", 13)} Снять лимит</button>
+          </div>
+        </div>
+        <div class="budget-range-wrap">
+          <input type="range" id="budgetSlider" min="0" max="1000" step="1" value="1000" aria-label="Ограничение бюджета (логарифмическая шкала)" />
+          <div class="budget-ticks mono" id="budgetTicks"></div>
+        </div>
+      </div>
+      <div class="decision-pair" id="decisionPair"></div>
+    </section>
+
+    <section class="card ladder-card" id="paretoLadderCard">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Лестница Парето</div>
+          <div class="card-subtitle" id="ladderSubtitle">Модели с максимальным индексом за каждый бюджет</div>
+        </div>
+        <div class="ladder-store-pills" id="ladderStorePills" style="display:none;"></div>
+      </div>
+      <div class="pareto-ladder" id="paretoLadder"></div>
+    </section>
+
+    <section class="card chart-card" id="chartSection">
       <div class="card-header">
         <div>
           <div class="card-title">Карта выбора: качество и цена</div>
-          <div class="card-subtitle">Клик по точке открывает разбор критериев, характеристики, альтернативы и сравнение${gmLink}</div>
+          <div class="card-subtitle">Клик по точке открывает разбор критериев, характеристики, альтернативы и сравнение</div>
         </div>
         <div class="card-tools">
           <div class="fg">
             <label for="fYAxis">Ось Y:</label>
             <select id="fYAxis"></select>
           </div>
+          <button type="button" class="pill-btn accent-active" id="btnStoreLines" style="display:none;">Кривые магазинов</button>
           <button type="button" class="pill-btn accent-active" id="btnLogScale">Лог. цена</button>
           <button type="button" class="pill-btn accent-active" id="btnShowLabels">Подписи Парето</button>
-          <button type="button" class="pill-btn" id="btnOnlyPareto">Только Парето</button>
+          <button type="button" class="pill-btn" id="btnOnlyPareto" title="Показывать на графике только точки границы Парето (каталог не фильтруется)">Только Парето</button>
         </div>
       </div>
 
@@ -182,10 +290,18 @@ function buildViewMarkup(slug, cfg, cleanTitle, hasGlobalLink) {
         <div class="tooltip" id="tooltip"></div>
       </div>
 
+      <div class="chart-price-slice" id="chartPriceSlice">
+        <span class="slice-lbl">Срез цены:</span>
+        <input type="number" id="chartMinPrice" placeholder="От ₸" step="5000" aria-label="Минимальная цена на графике" />
+        <span class="slice-sep">—</span>
+        <input type="number" id="chartMaxPrice" placeholder="До ₸" step="5000" aria-label="Максимальная цена на графике" />
+        <button type="button" class="btn-sm slice-clear" id="btnClearPriceSlice" hidden aria-label="Сбросить срез цены">${uiSvg("x", 13)}</button>
+      </div>
+
       <div class="legend" id="chartLegend"></div>
     </section>
 
-    <section class="card">
+    <section class="card catalog-card" id="catalogSection">
       <div class="card-header">
         <div>
           <div class="card-title">Рейтинг и каталог</div>
@@ -222,6 +338,22 @@ function buildViewMarkup(slug, cfg, cleanTitle, hasGlobalLink) {
       </div>
     </section>
   </main>
+
+  <div class="sheet-wrap" id="filterSheet" role="dialog" aria-modal="true" aria-label="Фильтры каталога">
+    <div class="sheet-backdrop" id="filterSheetBackdrop"></div>
+    <div class="sheet-panel">
+      <div class="sheet-handle-wrap" aria-hidden="true"><span class="sheet-handle"></span></div>
+      <div class="sheet-head">
+        <strong>Фильтры</strong>
+        <button type="button" class="close-x" id="btnCloseFilterSheet" aria-label="Закрыть фильтры">${uiSvg("x", 15)}</button>
+      </div>
+      <div class="sheet-body" id="filterSheetBody"></div>
+      <div class="sheet-foot">
+        <button type="button" class="btn-sm sheet-reset-btn" id="btnSheetReset">${uiSvg("rotate", 14)} Сбросить</button>
+        <button type="button" class="btn-primary sheet-apply-btn" id="btnSheetApply">Показать 0 моделей</button>
+      </div>
+    </div>
+  </div>
 
   <div class="drawer-backdrop" id="drawerBackdrop"></div>
   <aside class="drawer" id="inspectorDrawer">
@@ -271,7 +403,7 @@ function buildViewMarkup(slug, cfg, cleanTitle, hasGlobalLink) {
 </div>`;
 }
 
-export function mountCategory(root, { slug, payload, methodology, navigate }) {
+export function mountCategory(root, { slug, payload, methodology }) {
   const CFG = (payload && payload.cfg) || { slug };
   const RAW_DATA = Array.isArray(payload && payload.records) ? payload.records : [];
   const AUDIT = (payload && payload.audit) || {
@@ -313,10 +445,11 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     globalUnsubs.push(() => target.removeEventListener(type, fn, opts));
   }
 
-  root.innerHTML = buildViewMarkup(activeSlug, CFG, cleanTitle, activeSlug === "monitors");
+  root.innerHTML = buildViewMarkup(activeSlug, CFG, cleanTitle);
   const view = root.querySelector(".view-cat");
-  const $ = id => view.querySelector("#" + id);
+  const $ = (id) => view.querySelector("#" + id);
 
+  const isInitialMobile = window.innerWidth <= 680;
   const state = {
     preset: presets[0].id,
     weights: [...presets[0].w],
@@ -326,7 +459,8 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     yAxis: yAxes[0].id,
     logScale: true,
     showLabels: true,
-    onlyPareto: false,
+    showStoreLines: true,
+    onlyPareto: isInitialMobile,
     onlyFav: false,
     onlyTrusted: false,
     cleanOnly: true,
@@ -343,36 +477,44 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     page: 1,
     pageSize: 50,
     favorites: new Set(Array.isArray(savedFav) ? savedFav : []),
-    compare: (Array.isArray(savedCmp) ? savedCmp : []).filter(id => RAW_DATA.some(d => d.id === id)).slice(0, 4),
+    compare: (Array.isArray(savedCmp) ? savedCmp : []).filter((id) => RAW_DATA.some((d) => d.id === id)).slice(0, 4),
     activeId: null,
+    mobileView: "ladder",
+    desktopView: "chart",
+    ladderStore: "ALL",
+    decisionBudget: null,
   };
 
   let computed = [];
   let filtered = [];
   let paretoList = [];
+  let storeParetos = { combined: [], byStore: {}, stores: [] };
   let sweetSpotItem = null;
   let plottedPoints = [];
   let hoveredPoint = null;
   let lastPointerType = "mouse";
+  let budgetMinP = 0;
+  let budgetMaxP = 0;
 
-  const AVAILABLE_STORES = [...new Set(RAW_DATA.map(d => d.st).filter(Boolean))];
+  const AVAILABLE_STORES = [...new Set(RAW_DATA.map((d) => d.st).filter(Boolean))];
   const HAS_MULTI_STORES = AVAILABLE_STORES.length > 1;
 
   function storeBadge(d) {
     if (!HAS_MULTI_STORES || !d.st) return "";
-    const m = storeMeta(d.st);
-    return `<span class="tag ${m.cls}"><span class="sdot" style="background:${m.bg};"></span>${esc(m.short)}</span>`;
+    const m = getStoreMeta(d.st);
+    const dotCol = cssStoreVar(d.st);
+    return `<span class="tag ${m.cls}"><span class="sdot" style="background:${dotCol};"></span>${esc(m.short)}</span>`;
   }
 
   function getNormalizedWeights() {
     const sum = state.weights.reduce((a, b) => a + b, 0) || 1;
     const hwFrac = (100 - state.trustWeight) / 100;
-    return { hw: state.weights.map(w => (w / sum) * hwFrac), tr: state.trustWeight / 100 };
+    return { hw: state.weights.map((w) => (w / sum) * hwFrac), tr: state.trustWeight / 100 };
   }
 
   function recomputeScores() {
     const { hw, tr } = getNormalizedWeights();
-    computed = RAW_DATA.map(d => {
+    computed = RAW_DATA.map((d) => {
       let idx = (d.tr || 0) * tr;
       const scores = Array.isArray(d.s) ? d.s : [];
       for (let i = 0; i < 8; i++) idx += (scores[i] || 0) * (hw[i] || 0);
@@ -386,19 +528,39 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   }
 
   function getActivePreset() {
-    return presets.find(x => x.id === state.preset) || null;
+    return presets.find((x) => x.id === state.preset) || null;
   }
 
   function syncModalBodyClass() {
     const anyLocal = Boolean(
       $("compareModal")?.classList.contains("open") ||
-      $("auditModal")?.classList.contains("open")
+      $("auditModal")?.classList.contains("open") ||
+      $("filterSheet")?.classList.contains("open")
     );
     const anyGlobal = Boolean(
       document.getElementById("methodologyModal")?.classList.contains("open") ||
       document.getElementById("cmdPaletteModal")?.classList.contains("open")
     );
     document.body.classList.toggle("modal-open", anyLocal || anyGlobal);
+  }
+
+  function openFilterSheet() {
+    const sheet = $("filterSheet");
+    const trigger = $("btnOpenFilterSheet");
+    if (!sheet) return;
+    syncFilterControlsUI();
+    sheet.classList.add("open");
+    if (trigger) trigger.setAttribute("aria-expanded", "true");
+    syncModalBodyClass();
+  }
+
+  function closeFilterSheet() {
+    const sheet = $("filterSheet");
+    const trigger = $("btnOpenFilterSheet");
+    if (!sheet) return;
+    sheet.classList.remove("open");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+    syncModalBodyClass();
   }
 
   function closeLocalModals() {
@@ -422,9 +584,55 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   }
 
   function closeAllOverlays() {
+    closeFilterSheet();
     closeInspector();
     closeModals();
     document.body.classList.remove("modal-open");
+  }
+
+  function setMobileView(nextView) {
+    const valid = ["ladder", "catalog", "chart"].includes(nextView) ? nextView : "ladder";
+    state.mobileView = valid;
+    view.dataset.mobileView = valid;
+    view.querySelectorAll("#mobileViewTabs [data-mobile-view]").forEach((btn) => {
+      const active = btn.dataset.mobileView === valid;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    if (valid === "chart") {
+      requestAnimationFrame(() => {
+        if (!disposed) renderChart();
+      });
+    }
+  }
+
+  function setDesktopView(nextView) {
+    const valid = ["chart", "ladder"].includes(nextView) ? nextView : "chart";
+    state.desktopView = valid;
+    view.dataset.desktopView = valid;
+    view.querySelectorAll("#desktopViewTabs [data-desktop-view]").forEach((btn) => {
+      const active = btn.dataset.desktopView === valid;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    if (valid === "chart") {
+      requestAnimationFrame(() => {
+        if (!disposed) renderChart();
+      });
+    }
+  }
+
+  function setDecisionBudget(priceOrNull) {
+    if (priceOrNull == null || priceOrNull === "") {
+      state.decisionBudget = null;
+    } else {
+      const num = Number(priceOrNull);
+      state.decisionBudget = Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+    }
+    renderBudgetSliderUI();
+    renderDecisionPair();
+    renderParetoLadder();
+    renderChart();
   }
 
   function openCatMethodology() {
@@ -442,36 +650,190 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   function syncPresetButtons() {
     const pb = $("presetBar");
     if (!pb) return;
-    pb.querySelectorAll("[data-preset]").forEach(b => {
+    pb.querySelectorAll("[data-preset]").forEach((b) => {
       b.classList.toggle("active", b.dataset.preset === state.preset);
     });
   }
 
-  function buildStaticUI() {
-    const gmInline = view.querySelector(".gm-inline-link");
-    if (gmInline && typeof navigate === "function") {
-      gmInline.addEventListener("click", e => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-        e.preventDefault();
-        navigate("/global_monitors");
-      });
+  function topImprovements(curr, prev, maxChips = 3) {
+    if (!curr || !prev) return [];
+    const { hw } = getNormalizedWeights();
+    const cs = Array.isArray(curr.s) ? curr.s : [];
+    const ps = Array.isArray(prev.s) ? prev.s : [];
+    const diffs = [];
+    for (let i = 0; i < scoreLabels.length; i++) {
+      const delta = (Number(cs[i]) || 0) - (Number(ps[i]) || 0);
+      if (delta >= 2) {
+        diffs.push({
+          label: shortCriterionLabel(scoreLabels[i]),
+          delta: Math.round(delta),
+          weight: delta * ((hw[i] || 0) + 0.04),
+        });
+      }
     }
+    diffs.sort((a, b) => b.weight - a.weight || b.delta - a.delta);
+    return diffs.slice(0, maxChips);
+  }
 
+  function countActiveSecondaryFilters() {
+    let cnt = 0;
+    if (state.f1 !== "ALL") cnt++;
+    if (state.f2 !== "ALL") cnt++;
+    if (state.f3 !== "ALL") cnt++;
+    if (state.b1) cnt++;
+    if (state.b2) cnt++;
+    if (state.onlyTrusted) cnt++;
+    if (!state.cleanOnly) cnt++;
+    if (state.onlyFav) cnt++;
+    if (state.minPrice != null && state.minPrice !== "") cnt++;
+    if (state.maxPrice != null && state.maxPrice !== "") cnt++;
+    return cnt;
+  }
+
+  function syncFilterControlsUI() {
+    const setVal = (el, val) => { if (el && el.value !== val) el.value = val; };
+    setVal($("fSearch"), state.search);
+    setVal($("mSearch"), state.search);
+    const minStr = state.minPrice != null ? String(state.minPrice) : "";
+    const maxStr = state.maxPrice != null ? String(state.maxPrice) : "";
+    setVal($("fMinPrice"), minStr);
+    setVal($("fMaxPrice"), maxStr);
+    setVal($("sfMinPrice"), minStr);
+    setVal($("sfMaxPrice"), maxStr);
+    setVal($("chartMinPrice"), minStr);
+    setVal($("chartMaxPrice"), maxStr);
+
+    const clearSlice = $("btnClearPriceSlice");
+    if (clearSlice) clearSlice.hidden = !(state.minPrice != null || state.maxPrice != null);
+
+    setVal($("selF1"), state.f1);
+    setVal($("selF2"), state.f2);
+    setVal($("selF3"), state.f3);
+    setVal($("sf1"), state.f1);
+    setVal($("sf2"), state.f2);
+    setVal($("sf3"), state.f3);
+
+    view.querySelectorAll(".budget-chip").forEach((b) => {
+      const bm = b.dataset.max ? Number(b.dataset.max) : null;
+      b.classList.toggle("active", bm === state.maxPrice);
+    });
+
+    const togglePair = (ids, cls, on) => {
+      for (const id of ids) {
+        const el = $(id);
+        if (el) el.classList.toggle(cls, Boolean(on));
+      }
+    };
+    togglePair(["btnB1", "sbtnB1"], "accent-active", state.b1);
+    togglePair(["btnB2", "sbtnB2"], "accent-active", state.b2);
+    togglePair(["btnOnlyTrusted", "sbtnOnlyTrusted"], "green-active", state.onlyTrusted);
+    togglePair(["btnCleanOnly", "sbtnCleanOnly"], "green-active", state.cleanOnly);
+    togglePair(["btnFavFilter", "sbtnOnlyFav"], "gold-active", state.onlyFav);
+    togglePair(["btnOnlyPareto"], "red-active", state.onlyPareto);
+    togglePair(["btnStoreLines"], "accent-active", state.showStoreLines);
+
+    const cnt = countActiveSecondaryFilters();
+    const badge = $("mobileFilterBadge");
+    const trigger = $("btnOpenFilterSheet");
+    if (badge) {
+      badge.textContent = String(cnt);
+      badge.hidden = cnt === 0;
+    }
+    if (trigger) trigger.classList.toggle("accent-active", cnt > 0);
+    const applyBtn = $("btnSheetApply");
+    if (applyBtn) applyBtn.textContent = `Показать ${fmtNum(filtered.length)} моделей`;
+  }
+
+  function buildFilterSheetContent(f1Opts, f2Opts) {
+    const body = $("filterSheetBody");
+    if (!body) return;
+    const f3Html = CFG.f3_label ? `
+      <div class="sheet-field">
+        <label for="sf3">${esc(cleanText(CFG.f3_label))}</label>
+        <select id="sf3">${(CFG.f3_options || [["ALL", "Все"]]).map(([v, l]) => `<option value="${esc(v)}">${esc(cleanText(l))}</option>`).join("")}</select>
+      </div>` : "";
+    const chipHtml = budgetChips.length ? `
+      <div class="sheet-group">
+        <div class="sheet-group-lbl">Быстрый потолок цены</div>
+        <div class="sheet-budget-chips">
+          <button type="button" class="budget-chip text-chip active" data-max="">Любой</button>
+          ${budgetChips.map((b) => `<button type="button" class="budget-chip" data-max="${esc(b.val)}">${esc(cleanText(b.label))}</button>`).join("")}
+        </div>
+      </div>` : "";
+
+    body.innerHTML = `
+      ${chipHtml}
+      <div class="sheet-group">
+        <div class="sheet-group-lbl">Диапазон цены (₸)</div>
+        <div class="sheet-price-row">
+          <input type="number" id="sfMinPrice" placeholder="От ₸" step="5000" />
+          <span class="slice-sep">—</span>
+          <input type="number" id="sfMaxPrice" placeholder="До ₸" step="5000" />
+        </div>
+      </div>
+      <div class="sheet-group">
+        <div class="sheet-group-lbl">Параметры</div>
+        <div class="sheet-field">
+          <label for="sf1">${esc(cleanText(CFG.f1_label))}</label>
+          <select id="sf1"><option value="ALL">Все</option>${f1Opts.map((v) => `<option value="${esc(v)}">${esc(cleanText(v))}</option>`).join("")}</select>
+        </div>
+        <div class="sheet-field">
+          <label for="sf2">${esc(cleanText(CFG.f2_label))}</label>
+          <select id="sf2"><option value="ALL">Все</option>${f2Opts.map((v) => `<option value="${esc(v)}">${esc(cleanText(v))}</option>`).join("")}</select>
+        </div>
+        ${f3Html}
+      </div>
+      <div class="sheet-group">
+        <div class="sheet-group-lbl">Опции</div>
+        <div class="sheet-toggles">
+          <button type="button" class="pill-btn" id="sbtnB1">${esc(cleanText(CFG.b1_label))}</button>
+          <button type="button" class="pill-btn" id="sbtnB2">${esc(cleanText(CFG.b2_label))}</button>
+          <button type="button" class="pill-btn" id="sbtnOnlyTrusted">${uiSvg("shield", 14)} Отзывы ≥ 5</button>
+          <button type="button" class="pill-btn green-active" id="sbtnCleanOnly">${uiSvg("check", 14)} Без скама и дублей</button>
+          <button type="button" class="pill-btn" id="sbtnOnlyFav">${uiSvg("star", 14)} Только избранное</button>
+        </div>
+      </div>`;
+
+    body.querySelectorAll(".budget-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.maxPrice = btn.dataset.max ? Number(btn.dataset.max) : null;
+        applyFiltersAndRender();
+      });
+    });
+    $("sfMinPrice")?.addEventListener("input", (e) => {
+      state.minPrice = e.target.value ? Number(e.target.value) : null;
+      applyFiltersAndRender();
+    });
+    $("sfMaxPrice")?.addEventListener("input", (e) => {
+      state.maxPrice = e.target.value ? Number(e.target.value) : null;
+      applyFiltersAndRender();
+    });
+    $("sf1")?.addEventListener("change", (e) => { state.f1 = e.target.value; applyFiltersAndRender(); });
+    $("sf2")?.addEventListener("change", (e) => { state.f2 = e.target.value; applyFiltersAndRender(); });
+    $("sf3")?.addEventListener("change", (e) => { state.f3 = e.target.value; applyFiltersAndRender(); });
+    $("sbtnB1")?.addEventListener("click", () => { state.b1 = !state.b1; applyFiltersAndRender(); });
+    $("sbtnB2")?.addEventListener("click", () => { state.b2 = !state.b2; applyFiltersAndRender(); });
+    $("sbtnOnlyTrusted")?.addEventListener("click", () => { state.onlyTrusted = !state.onlyTrusted; applyFiltersAndRender(); });
+    $("sbtnCleanOnly")?.addEventListener("click", () => { state.cleanOnly = !state.cleanOnly; applyFiltersAndRender(); });
+    $("sbtnOnlyFav")?.addEventListener("click", () => { state.onlyFav = !state.onlyFav; applyFiltersAndRender(); });
+  }
+
+  function buildStaticUI() {
     const pb = $("presetBar");
     pb.innerHTML = presets.map((p, idx) =>
       `<button type="button" class="preset-btn ${idx === 0 ? "active" : ""}" data-preset="${esc(p.id)}">${esc(cleanText(p.label))}</button>`
     ).join("");
 
-    pb.querySelectorAll("[data-preset]").forEach(btn => {
+    pb.querySelectorAll("[data-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const pr = presets.find(x => x.id === btn.dataset.preset);
+        const pr = presets.find((x) => x.id === btn.dataset.preset);
         if (!pr) return;
         state.preset = pr.id;
         state.weights = [...pr.w];
         syncPresetButtons();
         if (pr.constraints && state.segment !== "ALL_MAIN") {
           const hasAnyInSeg = computed.some(
-            d =>
+            (d) =>
               passesClean(d) &&
               (state.store === "ALL" || (d.st || "Kaspi.kz") === state.store) &&
               d.seg === state.segment &&
@@ -485,17 +847,28 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     });
 
     const fy = $("fYAxis");
-    fy.innerHTML = yAxes.map(y => `<option value="${esc(y.id)}">${esc(cleanText(y.label))}</option>`).join("");
-    fy.addEventListener("change", e => {
+    fy.innerHTML = yAxes.map((y) => `<option value="${esc(y.id)}">${esc(cleanText(y.label))}</option>`).join("");
+    fy.addEventListener("change", (e) => {
       state.yAxis = e.target.value;
       renderChart();
     });
+
+    const btnStoreLines = $("btnStoreLines");
+    if (btnStoreLines) {
+      btnStoreLines.style.display = HAS_MULTI_STORES ? "" : "none";
+      btnStoreLines.addEventListener("click", () => {
+        state.showStoreLines = !state.showStoreLines;
+        btnStoreLines.classList.toggle("accent-active", state.showStoreLines);
+        renderChart();
+        renderChartLegend();
+      });
+    }
 
     const searchPlaceholder = cleanText(CFG.search_placeholder || "Поиск по модели, бренду или характеристикам");
     const br = $("budgetRow");
     br.innerHTML = `<div class="budget-chips-strip"><span style="font-size:12px;font-weight:500;color:var(--muted);flex-shrink:0;">Бюджет:</span>
       <button type="button" class="budget-chip text-chip active" data-max="">Любой</button>` +
-      budgetChips.map(b => `<button type="button" class="budget-chip" data-max="${esc(b.val)}">${esc(cleanText(b.label))}</button>`).join("") +
+      budgetChips.map((b) => `<button type="button" class="budget-chip" data-max="${esc(b.val)}">${esc(cleanText(b.label))}</button>`).join("") +
       `</div>
       <div class="fg price-range-fg">
         <input type="number" id="fMinPrice" placeholder="От ₸" step="5000" style="width:92px;" />
@@ -504,57 +877,59 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       </div>
       <div class="fg search-fg" style="flex:1;min-width:200px;">
         <input type="text" id="fSearch" placeholder="${esc(searchPlaceholder)}" style="width:100%;" />
-        <button type="button" class="pill-btn mobile-filter-toggle" id="btnToggleFilters" aria-expanded="false" aria-controls="extraFilterRow">${uiSvg("sliders", 14)} <span id="filterToggleLbl">Фильтры</span></button>
       </div>`;
 
-    br.querySelectorAll(".budget-chip").forEach(btn => {
+    br.querySelectorAll(".budget-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
-        br.querySelectorAll(".budget-chip").forEach(b => b.classList.remove("active"));
-        btn.classList.add("active");
         const v = btn.dataset.max ? Number(btn.dataset.max) : null;
         state.maxPrice = v;
-        $("fMaxPrice").value = v || "";
         applyFiltersAndRender();
       });
     });
-    $("fMinPrice").addEventListener("input", e => {
+    $("fMinPrice").addEventListener("input", (e) => {
       state.minPrice = e.target.value ? Number(e.target.value) : null;
       applyFiltersAndRender();
     });
-    $("fMaxPrice").addEventListener("input", e => {
+    $("fMaxPrice").addEventListener("input", (e) => {
       state.maxPrice = e.target.value ? Number(e.target.value) : null;
-      br.querySelectorAll(".budget-chip").forEach(b => b.classList.remove("active"));
       applyFiltersAndRender();
     });
-    $("fSearch").addEventListener("input", e => {
+    $("fSearch").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      applyFiltersAndRender();
+    });
+    $("mSearch").addEventListener("input", (e) => {
       state.search = e.target.value;
       applyFiltersAndRender();
     });
 
-    const btnToggleFilters = $("btnToggleFilters");
-    if (btnToggleFilters) {
-      btnToggleFilters.addEventListener("click", () => {
-        const box = $("filterBox");
-        if (!box) return;
-        const open = box.classList.toggle("filters-open");
-        btnToggleFilters.setAttribute("aria-expanded", String(open));
-        updateFilterToggleBadge();
-      });
-    }
+    $("chartMinPrice").addEventListener("input", (e) => {
+      state.minPrice = e.target.value ? Number(e.target.value) : null;
+      applyFiltersAndRender();
+    });
+    $("chartMaxPrice").addEventListener("input", (e) => {
+      state.maxPrice = e.target.value ? Number(e.target.value) : null;
+      applyFiltersAndRender();
+    });
+    $("btnClearPriceSlice").addEventListener("click", () => {
+      state.minPrice = null;
+      state.maxPrice = null;
+      applyFiltersAndRender();
+    });
 
     const er = $("extraFilterRow");
-    const f1Opts = [...new Set(RAW_DATA.map(d => d.f1).filter(Boolean))].sort();
-    const f2Opts = [...new Set(RAW_DATA.map(d => d.f2).filter(Boolean))].sort();
+    const f1Opts = [...new Set(RAW_DATA.map((d) => d.f1).filter(Boolean))].sort();
+    const f2Opts = [...new Set(RAW_DATA.map((d) => d.f2).filter(Boolean))].sort();
     const f3Html = CFG.f3_label ? `
       <div class="fg"><label for="selF3">${esc(cleanText(CFG.f3_label))}:</label>
         <select id="selF3">${(CFG.f3_options || [["ALL", "Все"]]).map(([v, l]) => `<option value="${esc(v)}">${esc(cleanText(l))}</option>`).join("")}</select>
       </div>` : "";
     er.innerHTML = `
       <div class="fg"><label for="selF1">${esc(cleanText(CFG.f1_label))}:</label>
-        <select id="selF1"><option value="ALL">Все</option>${f1Opts.map(v => `<option value="${esc(v)}">${esc(cleanText(v))}</option>`).join("")}</select>
+        <select id="selF1"><option value="ALL">Все</option>${f1Opts.map((v) => `<option value="${esc(v)}">${esc(cleanText(v))}</option>`).join("")}</select>
       </div>
       <div class="fg"><label for="selF2">${esc(cleanText(CFG.f2_label))}:</label>
-        <select id="selF2"><option value="ALL">Все</option>${f2Opts.map(v => `<option value="${esc(v)}">${esc(cleanText(v))}</option>`).join("")}</select>
+        <select id="selF2"><option value="ALL">Все</option>${f2Opts.map((v) => `<option value="${esc(v)}">${esc(cleanText(v))}</option>`).join("")}</select>
       </div>
       ${f3Html}
       <div class="extra-toggles">
@@ -565,42 +940,41 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
         <button type="button" class="btn-sm" id="btnResetFilters" style="margin-left:auto;">${uiSvg("x", 14)} Сброс</button>
       </div>`;
 
-    $("selF1").addEventListener("change", e => { state.f1 = e.target.value; applyFiltersAndRender(); });
-    $("selF2").addEventListener("change", e => { state.f2 = e.target.value; applyFiltersAndRender(); });
-    const selF3 = $("selF3");
-    if (selF3) selF3.addEventListener("change", e => { state.f3 = e.target.value; applyFiltersAndRender(); });
-    $("btnB1").addEventListener("click", e => {
-      state.b1 = !state.b1;
-      e.currentTarget.classList.toggle("accent-active", state.b1);
-      applyFiltersAndRender();
-    });
-    $("btnB2").addEventListener("click", e => {
-      state.b2 = !state.b2;
-      e.currentTarget.classList.toggle("accent-active", state.b2);
-      applyFiltersAndRender();
-    });
-    $("btnOnlyTrusted").addEventListener("click", e => {
-      state.onlyTrusted = !state.onlyTrusted;
-      e.currentTarget.classList.toggle("green-active", state.onlyTrusted);
-      applyFiltersAndRender();
-    });
-    $("btnCleanOnly").addEventListener("click", e => {
-      state.cleanOnly = !state.cleanOnly;
-      e.currentTarget.classList.toggle("green-active", state.cleanOnly);
-      applyFiltersAndRender();
-    });
+    $("selF1").addEventListener("change", (e) => { state.f1 = e.target.value; applyFiltersAndRender(); });
+    $("selF2").addEventListener("change", (e) => { state.f2 = e.target.value; applyFiltersAndRender(); });
+    $("selF3")?.addEventListener("change", (e) => { state.f3 = e.target.value; applyFiltersAndRender(); });
+    $("btnB1").addEventListener("click", () => { state.b1 = !state.b1; applyFiltersAndRender(); });
+    $("btnB2").addEventListener("click", () => { state.b2 = !state.b2; applyFiltersAndRender(); });
+    $("btnOnlyTrusted").addEventListener("click", () => { state.onlyTrusted = !state.onlyTrusted; applyFiltersAndRender(); });
+    $("btnCleanOnly").addEventListener("click", () => { state.cleanOnly = !state.cleanOnly; applyFiltersAndRender(); });
     $("btnResetFilters").addEventListener("click", resetFilters);
 
-    const lg = $("chartLegend");
-    lg.innerHTML = `<div class="legend-item"><span class="line-sample"></span> Граница Парето</div>
-      <div class="legend-item"><span class="dot" style="background:var(--gold);box-shadow:0 0 0 3px var(--gold-soft);"></span> Sweet Spot</div>` +
-      Object.entries(colorMap).map(([k, col]) => {
-        const safeCol = safeHexColor(col);
-        const shape = (k === CFG.diamond_group)
-          ? `<span class="diamond" style="background:${safeCol}"></span>`
-          : `<span class="dot" style="background:${safeCol}"></span>`;
-        return `<div class="legend-item">${shape} ${esc(cleanText(k))}</div>`;
-      }).join("");
+    buildFilterSheetContent(f1Opts, f2Opts);
+
+    $("btnOpenFilterSheet").addEventListener("click", openFilterSheet);
+    $("btnCloseFilterSheet").addEventListener("click", closeFilterSheet);
+    $("filterSheetBackdrop").addEventListener("click", closeFilterSheet);
+    $("btnSheetApply").addEventListener("click", closeFilterSheet);
+    $("btnSheetReset").addEventListener("click", () => {
+      resetFilters();
+    });
+
+    view.querySelectorAll("#mobileViewTabs [data-mobile-view]").forEach((btn) => {
+      btn.addEventListener("click", () => setMobileView(btn.dataset.mobileView));
+    });
+    view.querySelectorAll("#desktopViewTabs [data-desktop-view]").forEach((btn) => {
+      btn.addEventListener("click", () => setDesktopView(btn.dataset.desktopView));
+    });
+
+    $("budgetSlider").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      if (v >= 1000) {
+        setDecisionBudget(null);
+      } else {
+        setDecisionBudget(sliderToPrice(v, budgetMinP, budgetMaxP));
+      }
+    });
+    $("btnResetBudget").addEventListener("click", () => setDecisionBudget(null));
 
     const th = $("tableHead");
     th.innerHTML = `<tr>
@@ -616,7 +990,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       <th data-sort="c4">${esc(cleanText(cols[3]))}</th>
       <th data-sort="rev">Отзывы</th>
     </tr>`;
-    th.querySelectorAll("th[data-sort]").forEach(el => {
+    th.querySelectorAll("th[data-sort]").forEach((el) => {
       el.addEventListener("click", () => {
         const col = el.dataset.sort;
         if (col === "rank") state.sortBy = "pareto_first";
@@ -627,18 +1001,18 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       });
     });
 
-    $("btnWeights").addEventListener("click", e => {
+    $("btnWeights").addEventListener("click", (e) => {
       const p = $("weightsPanel");
       p.classList.toggle("open");
       e.currentTarget.classList.toggle("accent-active", p.classList.contains("open"));
     });
-    $("wTrust").addEventListener("input", e => {
+    $("wTrust").addEventListener("input", (e) => {
       state.trustWeight = Number(e.target.value);
       $("wTrustVal").textContent = state.trustWeight + "%";
       applyFiltersAndRender();
     });
     $("btnResetWeights").addEventListener("click", () => {
-      const pr = presets.find(x => x.id === state.preset) || presets[0];
+      const pr = presets.find((x) => x.id === state.preset) || presets[0];
       state.weights = [...pr.w];
       state.trustWeight = 0;
       $("wTrust").value = 0;
@@ -646,9 +1020,8 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       renderWeightsGrid();
       applyFiltersAndRender();
     });
-    $("btnFavFilter").addEventListener("click", e => {
+    $("btnFavFilter").addEventListener("click", () => {
       state.onlyFav = !state.onlyFav;
-      e.currentTarget.classList.toggle("gold-active", state.onlyFav);
       applyFiltersAndRender();
     });
     $("btnMethodology").addEventListener("click", openCatMethodology);
@@ -659,6 +1032,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   function resetFilters() {
     state.store = "ALL";
     state.segment = "ALL_MAIN";
+    state.ladderStore = "ALL";
     state.f1 = "ALL";
     state.f2 = "ALL";
     state.f3 = "ALL";
@@ -671,20 +1045,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     state.minPrice = null;
     state.maxPrice = null;
     state.search = "";
-    $("selF1").value = "ALL";
-    $("selF2").value = "ALL";
-    const sf3 = $("selF3");
-    if (sf3) sf3.value = "ALL";
-    $("fMinPrice").value = "";
-    $("fMaxPrice").value = "";
-    $("fSearch").value = "";
-    view.querySelectorAll(".budget-chip").forEach(b => b.classList.toggle("active", !b.dataset.max));
-    ["btnB1", "btnB2", "btnOnlyTrusted", "btnFavFilter", "btnOnlyPareto"].forEach(id => {
-      const el = $(id);
-      if (el) el.classList.remove("accent-active", "green-active", "gold-active", "red-active");
-    });
-    const btnClean = $("btnCleanOnly");
-    if (btnClean) btnClean.classList.add("green-active");
+    state.decisionBudget = null;
     applyFiltersAndRender();
   }
 
@@ -701,7 +1062,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
         <input type="range" min="0" max="50" value="${state.weights[i]}" data-wi="${i}" />
       </div>`;
     }).join("");
-    wg.querySelectorAll("input[data-wi]").forEach(inp => {
+    wg.querySelectorAll("input[data-wi]").forEach((inp) => {
       inp.addEventListener("input", () => {
         state.weights[Number(inp.dataset.wi)] = Number(inp.value);
         state.preset = "custom";
@@ -761,16 +1122,17 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     bar.style.display = "flex";
     const pills = [{ id: "ALL", lbl: "Все", cnt: counts.ALL, dot: "" }];
     for (const st of AVAILABLE_STORES) {
-      const m = storeMeta(st);
-      pills.push({ id: st, lbl: m.short, cnt: counts[st] || 0, dot: m.bg });
+      const m = getStoreMeta(st);
+      pills.push({ id: st, lbl: m.short, cnt: counts[st] || 0, dot: cssStoreVar(st) });
     }
     bar.innerHTML = `<span class="store-lbl">Магазин:</span>` +
-      pills.map(p =>
+      pills.map((p) =>
         `<button type="button" class="store-pill ${state.store === p.id ? "active" : ""}" data-store="${esc(p.id)}">${p.dot ? `<span class="sdot" style="background:${p.dot};"></span>` : ""}${esc(p.lbl)} <span class="scnt">${p.cnt}</span></button>`
       ).join("");
-    bar.querySelectorAll("[data-store]").forEach(btn => {
+    bar.querySelectorAll("[data-store]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.store = btn.dataset.store;
+        state.ladderStore = "ALL";
         applyFiltersAndRender();
       });
     });
@@ -793,14 +1155,14 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     const bar = $("segmentBar");
     const segs = [
       { id: "ALL_MAIN", label: cleanText(CFG.all_main_label || "Все модели") },
-      ...segments.map(s => ({ id: s.id, label: cleanText(s.label) })),
+      ...segments.map((s) => ({ id: s.id, label: cleanText(s.label) })),
     ];
-    bar.innerHTML = segs.map(s => {
+    bar.innerHTML = segs.map((s) => {
       const cnt = s.id === "ALL_MAIN" ? mainCnt : (counts[s.id] || 0);
       if (s.id !== "ALL_MAIN" && cnt === 0) return "";
       return `<button type="button" class="seg-tab ${state.segment === s.id ? "active" : ""}" data-seg="${esc(s.id)}">${esc(s.label)} <span class="cnt">${cnt}</span></button>`;
     }).join("");
-    bar.querySelectorAll(".seg-tab").forEach(btn => {
+    bar.querySelectorAll(".seg-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.segment = btn.dataset.seg;
         applyFiltersAndRender();
@@ -808,24 +1170,314 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     });
   }
 
-  function updateFilterToggleBadge() {
-    const lbl = $("filterToggleLbl");
-    const btn = $("btnToggleFilters");
-    if (!lbl || !btn) return;
-    let cnt = 0;
-    if (state.f1 !== "ALL") cnt++;
-    if (state.f2 !== "ALL") cnt++;
-    if (state.f3 !== "ALL") cnt++;
-    if (state.b1) cnt++;
-    if (state.b2) cnt++;
-    if (state.onlyTrusted) cnt++;
-    if (!state.cleanOnly) cnt++;
-    if (state.minPrice != null && state.minPrice !== "") cnt++;
-    const chipMaxMatch = budgetChips.some(b => Number(b.val) === Number(state.maxPrice));
-    if (state.maxPrice != null && state.maxPrice !== "" && !chipMaxMatch) cnt++;
-    lbl.textContent = cnt > 0 ? `Фильтры (${cnt})` : "Фильтры";
-    const isOpen = $("filterBox")?.classList.contains("filters-open");
-    btn.classList.toggle("accent-active", Boolean(isOpen || cnt > 0));
+  function renderBudgetSliderUI() {
+    const slider = $("budgetSlider");
+    const valEl = $("budgetSliderVal");
+    const resetBtn = $("btnResetBudget");
+    const ticksEl = $("budgetTicks");
+    if (!slider || !valEl) return;
+
+    const prices = filtered.map((d) => Number(d.p)).filter((p) => Number.isFinite(p) && p > 0);
+    if (!prices.length) {
+      budgetMinP = 0;
+      budgetMaxP = 0;
+      slider.disabled = true;
+      slider.value = "1000";
+      valEl.textContent = "Нет данных";
+      if (resetBtn) resetBtn.hidden = true;
+      if (ticksEl) ticksEl.innerHTML = "";
+      return;
+    }
+    budgetMinP = Math.min(...prices);
+    budgetMaxP = Math.max(...prices);
+    const samePrice = budgetMaxP <= budgetMinP;
+    slider.disabled = samePrice;
+    if (state.decisionBudget == null) {
+      slider.value = "1000";
+      valEl.textContent = "Любой бюджет";
+      if (resetBtn) resetBtn.hidden = true;
+    } else {
+      const clampedForThumb = Math.max(budgetMinP, Math.min(budgetMaxP, state.decisionBudget));
+      slider.value = String(priceToSlider(clampedForThumb, budgetMinP, budgetMaxP));
+      valEl.textContent = `до ${fmtPrice(state.decisionBudget)}\u00a0₸`;
+      if (resetBtn) resetBtn.hidden = false;
+    }
+    if (ticksEl) {
+      const midP = sliderToPrice(500, budgetMinP, budgetMaxP);
+      ticksEl.innerHTML = samePrice
+        ? `<span>${fmtShortKzt(budgetMinP)}\u00a0₸</span>`
+        : `<span>${fmtShortKzt(budgetMinP)}\u00a0₸</span><span>${fmtShortKzt(midP)}\u00a0₸</span><span>${fmtShortKzt(budgetMaxP)}\u00a0₸</span>`;
+    }
+  }
+
+  function computeDecisionPair() {
+    const activeSet = state.ladderStore !== "ALL" && storeParetos.byStore[state.ladderStore]
+      ? filtered.filter((d) => (d.st || "Kaspi.kz") === state.ladderStore)
+      : filtered;
+    const activeFrontier = state.ladderStore !== "ALL" && storeParetos.byStore[state.ladderStore]
+      ? storeParetos.byStore[state.ladderStore]
+      : paretoList;
+
+    if (!activeSet.length || !activeFrontier.length) {
+      return { optimum: null, stepUp: null, minInSet: null, isUnlimited: state.decisionBudget == null };
+    }
+    const minInSet = Math.min(...activeSet.map((d) => d.p));
+    if (state.decisionBudget == null) {
+      const base = (sweetSpotItem && activeFrontier.some((x) => x.id === sweetSpotItem.id))
+        ? sweetSpotItem
+        : activeFrontier[Math.floor(activeFrontier.length / 2)];
+      const stepUp = activeFrontier.find((d) => d.p > base.p && d.idx > base.idx) || null;
+      return { optimum: base, stepUp, minInSet, isUnlimited: true };
+    }
+
+    const budget = state.decisionBudget;
+    const within = activeSet.filter((d) => d.p <= budget);
+    const optimum = within.length
+      ? [...within].sort((a, b) => b.idx - a.idx || a.p - b.p)[0]
+      : null;
+
+    let stepUp = null;
+    if (optimum) {
+      stepUp = activeFrontier.find((d) => d.p > budget && d.p > optimum.p && d.idx > optimum.idx) || null;
+    } else {
+      stepUp = activeFrontier[0] || null;
+    }
+    return { optimum, stepUp, minInSet, isUnlimited: false };
+  }
+
+  function renderDecisionPair() {
+    const container = $("decisionPair");
+    if (!container) return;
+    const { optimum, stepUp, minInSet, isUnlimited } = computeDecisionPair();
+
+    const optTag = isUnlimited
+      ? `<span class="dp-kicker gold"><span class="sdot" style="background:var(--gold);"></span>Оптимум (Sweet Spot)</span>`
+      : `<span class="dp-kicker accent"><span class="sdot" style="background:var(--accent);"></span>Оптимум в бюджет</span>`;
+
+    let optHtml;
+    if (!optimum) {
+      optHtml = `
+        <div class="dp-card empty">
+          ${optTag}
+          <div class="dp-empty-title">В этом бюджете моделей нет</div>
+          <div class="dp-empty-sub">${minInSet != null ? `Минимум в выборке: ${fmtPrice(minInSet)}\u00a0₸. Поднимите ползунок бюджета или ослабьте фильтры.` : "Измените фильтры, чтобы увидеть варианты."}</div>
+        </div>`;
+    } else {
+      const cm = confMeta(optimum);
+      const specs = [cleanText(optimum.grp), cleanText(optimum.c1), cleanText(optimum.c2)].filter(Boolean).join(" · ");
+      optHtml = `
+        <div class="dp-card is-opt" data-open="${esc(optimum.id)}">
+          <div class="dp-top">
+            ${optTag}
+            <span class="dp-idx">${optimum.idx.toFixed(1)}<span class="den">/100</span></span>
+          </div>
+          <div class="dp-title" title="${esc(optimum.n)}">${esc(optimum.n)}</div>
+          <div class="dp-price-row">
+            <span class="dp-price">${fmtPrice(optimum.p)}\u00a0₸</span>
+            ${discountInlineHtml(optimum)}
+          </div>
+          <div class="dp-meta-row">
+            ${storeBadge(optimum)}
+            <span class="tag ${cm.cls}"><span class="sdot" style="background:${cm.dot};"></span>${esc(cm.short)}</span>
+          </div>
+          <div class="dp-specs">${esc(specs)}</div>
+        </div>`;
+    }
+
+    const upTag = `<span class="dp-kicker green">${uiSvg("arrowUp", 13)}Шаг вверх</span>`;
+    let upHtml;
+    if (!stepUp) {
+      upHtml = `
+        <div class="dp-card empty">
+          ${upTag}
+          <div class="dp-empty-title">${optimum ? "Максимум качества достигнут" : "Нет следующей ступени"}</div>
+          <div class="dp-empty-sub">${optimum ? "В текущей выборке нет более качественной модели на границе Парето." : "Ослабьте фильтры для поиска вариантов."}</div>
+        </div>`;
+    } else {
+      const deltaP = optimum ? stepUp.p - optimum.p : (state.decisionBudget != null ? stepUp.p - state.decisionBudget : 0);
+      const deltaIdx = optimum ? stepUp.idx - optimum.idx : null;
+      const chips = optimum ? topImprovements(stepUp, optimum, 3) : [];
+      const chipsHtml = chips.length
+        ? `<div class="dp-chips">${chips.map((c) => `<span class="imp-chip">${esc(c.label)} +${c.delta}</span>`).join("")}</div>`
+        : "";
+      upHtml = `
+        <div class="dp-card is-up" data-open="${esc(stepUp.id)}">
+          <div class="dp-top">
+            ${upTag}
+            <span class="dp-idx">${stepUp.idx.toFixed(1)}<span class="den">/100</span></span>
+          </div>
+          <div class="dp-title" title="${esc(stepUp.n)}">${esc(stepUp.n)}</div>
+          <div class="dp-price-row">
+            <span class="dp-price">${fmtPrice(stepUp.p)}\u00a0₸</span>
+            ${discountInlineHtml(stepUp)}
+          </div>
+          <div class="dp-delta-row mono">
+            ${deltaP > 0 ? `<span class="delta-pill price">+${fmtPrice(deltaP)}\u00a0₸</span>` : ""}
+            ${deltaIdx != null && deltaIdx > 0 ? `<span class="delta-pill score">+${deltaIdx.toFixed(1)} б.</span>` : ""}
+            ${storeBadge(stepUp)}
+          </div>
+          ${chipsHtml}
+        </div>`;
+    }
+
+    container.innerHTML = optHtml + upHtml;
+    container.querySelectorAll(".dp-card[data-open]").forEach((el) => {
+      el.addEventListener("click", () => openInspector(el.dataset.open));
+    });
+  }
+
+  function renderParetoLadder() {
+    const pillsEl = $("ladderStorePills");
+    const listEl = $("paretoLadder");
+    const subEl = $("ladderSubtitle");
+    if (!listEl) return;
+
+    const avail = storeParetos.stores || [];
+    if (state.ladderStore !== "ALL" && !avail.includes(state.ladderStore)) {
+      state.ladderStore = "ALL";
+    }
+
+    if (pillsEl) {
+      if (avail.length >= 2) {
+        pillsEl.style.display = "flex";
+        const pills = [{ id: "ALL", lbl: "Общая", cnt: paretoList.length, dot: "" }];
+        avail.forEach((st) => {
+          const m = getStoreMeta(st);
+          pills.push({ id: st, lbl: m.name, cnt: (storeParetos.byStore[st] || []).length, dot: cssStoreVar(st) });
+        });
+        pillsEl.innerHTML = pills.map((p) =>
+          `<button type="button" class="ladder-pill ${state.ladderStore === p.id ? "active" : ""}" data-lstore="${esc(p.id)}">${p.dot ? `<span class="sdot" style="background:${p.dot};"></span>` : ""}${esc(p.lbl)} <span class="cnt">${p.cnt}</span></button>`
+        ).join("");
+        pillsEl.querySelectorAll("[data-lstore]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.ladderStore = btn.dataset.lstore;
+            renderDecisionPair();
+            renderParetoLadder();
+          });
+        });
+      } else {
+        pillsEl.style.display = "none";
+        pillsEl.innerHTML = "";
+      }
+    }
+
+    const steps = (state.ladderStore !== "ALL" && storeParetos.byStore[state.ladderStore])
+      ? storeParetos.byStore[state.ladderStore]
+      : paretoList;
+
+    if (subEl) {
+      const storeTxt = state.ladderStore === "ALL"
+        ? (avail.length === 1 ? `${getStoreMeta(avail[0]).name} · ` : "Все магазины · ")
+        : `${getStoreMeta(state.ladderStore).name} · `;
+      subEl.textContent = `${storeTxt}${steps.length} ступеней от дешёвой к флагману`;
+    }
+
+    if (!steps.length) {
+      listEl.innerHTML = `<div class="ladder-empty">По текущим фильтрам ступеней Парето нет. Ослабьте фильтры или нажмите «Сбросить».</div>`;
+      return;
+    }
+
+    const { optimum, stepUp } = computeDecisionPair();
+    listEl.innerHTML = steps.map((d, i) => {
+      const prev = i > 0 ? steps[i - 1] : null;
+      const dPrice = prev ? d.p - prev.p : 0;
+      const dIdx = prev ? d.idx - prev.idx : 0;
+      const chips = prev ? topImprovements(d, prev, 3) : [];
+      const cm = confMeta(d);
+      const isOpt = optimum && optimum.id === d.id;
+      const isUp = stepUp && stepUp.id === d.id;
+      const isReachable = state.decisionBudget != null && d.p <= state.decisionBudget;
+      const isAbove = state.decisionBudget != null && d.p > state.decisionBudget;
+      const stateCls = [
+        isOpt ? "is-opt" : "",
+        isUp ? "is-up" : "",
+        isReachable ? "reachable" : "",
+        isAbove ? "above-budget" : "",
+      ].filter(Boolean).join(" ");
+
+      const statusTag = isOpt
+        ? `<span class="tag tag-blue">Оптимум</span>`
+        : (isUp ? `<span class="tag tag-green">Шаг вверх</span>` : (sweetSpotItem && sweetSpotItem.id === d.id ? `<span class="tag tag-sweet">Sweet Spot</span>` : ""));
+
+      const deltaHtml = prev
+        ? `<span class="delta-pill price">+${fmtPrice(dPrice)}\u00a0₸</span><span class="delta-pill score">+${dIdx.toFixed(1)} б.</span>`
+        : `<span class="delta-pill muted">Старт границы</span>`;
+
+      const chipsHtml = chips.length
+        ? `<div class="ladder-chips">${chips.map((c) => `<span class="imp-chip">${esc(c.label)} +${c.delta}</span>`).join("")}</div>`
+        : "";
+
+      const specs = [cleanText(d.grp), cleanText(d.c1), cleanText(d.c2)].filter(Boolean).join(" · ");
+      const stDot = HAS_MULTI_STORES ? `<span class="ladder-store-dot" style="background:${cssStoreVar(d.st)};" title="${esc(storeLabel(d))}"></span>` : "";
+
+      return `
+        <article class="ladder-step ${stateCls}" data-open="${esc(d.id)}" role="button" tabindex="0">
+          <div class="ladder-rail" aria-hidden="true">
+            <span class="ladder-num">${i + 1}</span>
+            ${i < steps.length - 1 ? `<span class="ladder-line"></span>` : ""}
+          </div>
+          <div class="ladder-body">
+            <div class="ladder-top">
+              <div class="ladder-title-wrap">
+                ${stDot}
+                <span class="ladder-title">${esc(d.n)}</span>
+              </div>
+              <span class="ladder-idx mono">${d.idx.toFixed(1)}<span class="den">/100</span></span>
+            </div>
+            <div class="ladder-price-row">
+              <span class="ladder-price mono">${fmtPrice(d.p)}\u00a0₸</span>
+              ${discountInlineHtml(d)}
+              ${deltaHtml}
+            </div>
+            <div class="ladder-meta-row">
+              ${storeBadge(d)}
+              ${statusTag}
+              <span class="tag ${cm.cls}" title="${esc(cleanText(d.cfn || ""))}"><span class="sdot" style="background:${cm.dot};"></span>${esc(cm.short)}</span>
+              <span class="ladder-specs">${esc(specs)}</span>
+            </div>
+            ${chipsHtml}
+          </div>
+        </article>`;
+    }).join("");
+
+    listEl.querySelectorAll(".ladder-step[data-open]").forEach((el) => {
+      el.addEventListener("click", () => openInspector(el.dataset.open));
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openInspector(el.dataset.open);
+        }
+      });
+    });
+  }
+
+  function renderChartLegend() {
+    const lg = $("chartLegend");
+    if (!lg) return;
+    const avail = storeParetos.stores || [];
+    const parts = [];
+    if (avail.length >= 2 && state.showStoreLines) {
+      avail.forEach((st, idx) => {
+        const m = getStoreMeta(st, idx);
+        const cnt = (storeParetos.byStore[st] || []).length;
+        parts.push(`<div class="legend-item"><span class="line-sample" style="background:${cssStoreVar(st, idx)};"></span> ${esc(m.short)} · ${cnt}</div>`);
+      });
+      parts.push(`<div class="legend-item"><span class="line-sample dashed"></span> Общая граница · ${paretoList.length}</div>`);
+    } else if (avail.length === 1) {
+      const m = getStoreMeta(avail[0], 0);
+      parts.push(`<div class="legend-item"><span class="line-sample" style="background:${cssStoreVar(avail[0], 0)};"></span> ${esc(m.short)} · ${paretoList.length}</div>`);
+    } else {
+      parts.push(`<div class="legend-item"><span class="line-sample"></span> Граница Парето</div>`);
+    }
+    parts.push(`<div class="legend-item"><span class="dot" style="background:var(--gold);box-shadow:0 0 0 3px var(--gold-soft);"></span> Sweet Spot</div>`);
+    for (const [k, col] of Object.entries(colorMap)) {
+      const safeCol = safeHexColor(col);
+      const shape = k === CFG.diamond_group
+        ? `<span class="diamond" style="background:${safeCol}"></span>`
+        : `<span class="dot" style="background:${safeCol}"></span>`;
+      parts.push(`<div class="legend-item">${shape} ${esc(cleanText(k))}</div>`);
+    }
+    lg.innerHTML = parts.join("");
   }
 
   function applyFiltersAndRender() {
@@ -835,11 +1487,10 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     renderConstraintBanner();
     renderStoreBar();
     renderSegmentBar();
-    updateFilterToggleBadge();
     const activePr = getActivePreset();
     const q = state.search.trim().toLowerCase();
 
-    filtered = computed.filter(d => {
+    filtered = computed.filter((d) => {
       if (state.onlyFav && !state.favorites.has(d.id)) return false;
       if (!passesClean(d) && !state.onlyFav) return false;
       if (state.store !== "ALL" && (d.st || "Kaspi.kz") !== state.store) return false;
@@ -856,8 +1507,8 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       if (state.b1 && !d.b1) return false;
       if (state.b2 && !d.b2) return false;
       if (state.onlyTrusted && (d.rev < 5 || d.rat < 4.5)) return false;
-      if (state.minPrice && d.p < state.minPrice) return false;
-      if (state.maxPrice && d.p > state.maxPrice) return false;
+      if (state.minPrice != null && Number.isFinite(state.minPrice) && d.p < state.minPrice) return false;
+      if (state.maxPrice != null && Number.isFinite(state.maxPrice) && d.p > state.maxPrice) return false;
 
       if (q) {
         const hay = (d.n + " " + d.b + " " + (d.st || "") + " " + d.grp + " " + d.c1 + " " + d.c2 + " " + d.c3 + " " + d.c4 + " " + d.seg + " " + (d.hl || "")).toLowerCase();
@@ -866,25 +1517,27 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       return true;
     });
 
+    storeParetos = computeStoreParetos(filtered, (d) => d.p, (d) => d.idx);
+    paretoList = storeParetos.combined;
+    const paretoSet = new Set(paretoList.map((d) => d.id));
+
     const sorted = [...filtered].sort((a, b) => a.p - b.p || b.idx - a.idx);
     let maxIdx = -1;
-    paretoList = [];
     for (const item of sorted) {
-      if (item.idx > maxIdx) {
+      if (paretoSet.has(item.id)) {
         item.pareto = true;
         item.deltaP = 0;
-        paretoList.push(item);
-        maxIdx = item.idx;
+        if (item.idx > maxIdx) maxIdx = item.idx;
       } else {
         item.pareto = false;
-        item.deltaP = Math.round((maxIdx - item.idx) * 10) / 10;
+        item.deltaP = Math.max(0, Math.round((maxIdx - item.idx) * 10) / 10);
       }
     }
 
     sweetSpotItem = null;
     if (paretoList.length >= 2) {
-      const lps = paretoList.map(d => Math.log10(Math.max(10, d.p)));
-      const idxs = paretoList.map(d => d.idx);
+      const lps = paretoList.map((d) => Math.log10(Math.max(10, d.p)));
+      const idxs = paretoList.map((d) => d.idx);
       const minLP = Math.min(...lps);
       const maxLP = Math.max(...lps);
       const minI = Math.min(...idxs);
@@ -912,7 +1565,12 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     subEl.textContent = subTxt;
     subEl.title = subTxt;
 
+    syncFilterControlsUI();
+    renderBudgetSliderUI();
     renderPicks();
+    renderDecisionPair();
+    renderParetoLadder();
+    renderChartLegend();
     renderChart();
     renderTable();
     renderCompareTray();
@@ -921,10 +1579,10 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   function renderPicks() {
     const bestMax = [...filtered].sort((a, b) => b.idx - a.idx || a.p - b.p)[0];
     const peopleChoice = [...filtered]
-      .filter(d => d.rev >= 15 && d.rat >= 4.7)
+      .filter((d) => d.rev >= 15 && d.rat >= 4.7)
       .sort((a, b) => (b.idx - Math.log10(Math.max(10, b.p)) * 8) - (a.idx - Math.log10(Math.max(10, a.p)) * 8))[0]
-      || [...filtered].filter(d => d.rev >= 5).sort((a, b) => b.idx - a.idx)[0];
-    const prices = filtered.map(d => d.p).sort((a, b) => a - b);
+      || [...filtered].filter((d) => d.rev >= 5).sort((a, b) => b.idx - a.idx)[0];
+    const prices = filtered.map((d) => d.p).sort((a, b) => a - b);
     const medP = prices.length ? prices[Math.floor(prices.length / 2)] : null;
     const minP = prices.length ? prices[0] : null;
     const maxP = prices.length ? prices[prices.length - 1] : null;
@@ -933,15 +1591,17 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       const tagHTML = `<div class="pick-tag ${cls}"><span class="sdot" style="background:${dotCol};"></span>${esc(lbl)}</div>`;
       if (!item) return `<div class="pick-card static">${tagHTML}<div class="pick-specs">${esc(empty)}</div></div>`;
       const scoreCls = isSweet ? "sweet" : (item.pareto ? "pareto" : "");
-      const specsParts = [HAS_MULTI_STORES && item.st ? storeMeta(item.st).short : "", cleanText(item.grp), cleanText(item.c1), cleanText(item.c2)].filter(Boolean).join(" · ");
+      const specsParts = [HAS_MULTI_STORES && item.st ? getStoreMeta(item.st).short : "", cleanText(item.grp), cleanText(item.c1), cleanText(item.c2)].filter(Boolean).join(" · ");
       const rev = Number(item.rev) || 0;
       const rat = Number(item.rat) || 0;
       const revBit = rev > 0 ? `<span class="rev-inline" style="flex-shrink:0;"><span class="star-ico">${starSvg(12, true)}</span>${rat.toFixed(1)} (${fmtInt(rev)})</span>` : "0 отз.";
+      const pct = discountPct(item);
+      const discBit = pct ? `<span class="discount-badge">−${pct}%</span>` : "";
       return `<div class="pick-card" data-open="${esc(item.id)}">
         ${tagHTML}
         <div class="pick-title" title="${esc(item.n)}">${esc(item.n)}</div>
         <div class="pick-meta">
-          <div class="pick-price">${fmtPrice(item.p)} ₸</div>
+          <div class="pick-price">${fmtPrice(item.p)}\u00a0₸ ${discBit}</div>
           <div class="pick-score ${scoreCls}">${item.idx.toFixed(1)} / 100<span class="cal-bar" style="width:${Math.min(100, item.idx)}%;"></span></div>
         </div>
         <div class="pick-specs"><span style="overflow:hidden;text-overflow:ellipsis;">${esc(specsParts)}</span> · ${revBit}</div>
@@ -955,14 +1615,14 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       cardHTML("green", "Народный выбор", "var(--green)", peopleChoice, "Нет моделей с ≥5 отз.", false) +
       `<div class="pick-card static">
         <div class="pick-tag muted">Сводка выборки</div>
-        <div class="pick-specs mono">${minP != null ? `${fmtPrice(minP)} – ${fmtPrice(maxP)} ₸` : "Нет диапазона"}</div>
+        <div class="pick-specs mono">${minP != null ? `${fmtPrice(minP)} – ${fmtPrice(maxP)}\u00a0₸` : "Нет диапазона"}</div>
         <div class="pick-meta">
           <div class="pick-price">${fmtNum(filtered.length)} <span class="unit">моделей</span></div>
           <div class="pick-score pareto-pill">Парето: ${paretoList.length}</div>
         </div>
-        <div class="pick-specs mono">Медиана: ${medP ? fmtPrice(medP) + " ₸" : "—"} · ${state.segment === "ALL_MAIN" ? "Все сегменты" : esc(cleanText(state.segment))}</div>
+        <div class="pick-specs mono">Медиана: ${medP ? fmtPrice(medP) + "\u00a0₸" : "—"} · ${state.segment === "ALL_MAIN" ? "Все сегменты" : esc(cleanText(state.segment))}</div>
       </div>`;
-    grid.querySelectorAll(".pick-card[data-open]").forEach(el => {
+    grid.querySelectorAll(".pick-card[data-open]").forEach((el) => {
       el.addEventListener("click", () => openInspector(el.dataset.open));
     });
   }
@@ -991,7 +1651,8 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     const W = rect.width;
     const H = rect.height;
     const isNarrow = W < 520;
-    const pad = isNarrow ? { l: 42, r: 12, t: 14, b: 36 } : { l: 58, r: 24, t: 20, b: 42 };
+    const frontierDotR = W <= 640 ? 6.5 : 5;
+    const pad = isNarrow ? { l: 42, r: 12, t: 16, b: 36 } : { l: 58, r: 24, t: 20, b: 42 };
     const plotW = W - pad.l - pad.r;
     const plotH = H - pad.t - pad.b;
 
@@ -1005,8 +1666,21 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       return;
     }
 
-    const scaleSrc = (state.onlyPareto && paretoList.length) ? paretoList : filtered;
-    const prices = scaleSrc.map(d => d.p);
+    const availStores = storeParetos.stores || [];
+    const useStoreCurves = Boolean(state.showStoreLines && availStores.length >= 2);
+    const storeFrontierIds = new Set();
+    if (useStoreCurves) {
+      for (const st of availStores) {
+        for (const item of storeParetos.byStore[st] || []) storeFrontierIds.add(item.id);
+      }
+    }
+    const combinedFrontierIds = new Set(paretoList.map((d) => d.id));
+    const anyFrontierIds = useStoreCurves ? storeFrontierIds : combinedFrontierIds;
+    const scaleSrc = (state.onlyPareto && paretoList.length)
+      ? filtered.filter((d) => anyFrontierIds.has(d.id))
+      : filtered;
+
+    const prices = scaleSrc.map((d) => d.p);
     const minP = Math.max(1000, Math.min(...prices) * 0.88);
     const maxP = Math.max(minP * 1.15, Math.max(...prices) * 1.12);
     const yVals = scaleSrc.map(getYVal);
@@ -1014,7 +1688,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     let maxY = Math.max(...yVals);
     if (state.yAxis === "idx" || state.yAxis === "tr") {
       minY = Math.max(0, Math.floor((minY - 6) / 10) * 10);
-      maxY = Math.min(102, Math.ceil((maxY + 8) / 10) * 10);
+      maxY = Math.min(100, Math.ceil((maxY + 8) / 10) * 10);
     } else {
       const sp = Math.max(5, maxY - minY);
       minY = Math.max(0, minY - sp * 0.08);
@@ -1022,10 +1696,10 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     }
     if (maxY <= minY) maxY = minY + 10;
 
-    const xScale = p => state.logScale
+    const xScale = (p) => state.logScale
       ? pad.l + ((Math.log10(Math.max(1, p)) - Math.log10(minP)) / (Math.log10(maxP) - Math.log10(minP))) * plotW
       : pad.l + ((p - minP) / (maxP - minP)) * plotW;
-    const yScale = y => pad.t + plotH - ((y - minY) / (maxY - minY)) * plotH;
+    const yScale = (y) => pad.t + plotH - ((y - minY) / (maxY - minY)) * plotH;
 
     // Grid Y
     ctx.strokeStyle = tv.chartGrid;
@@ -1045,9 +1719,9 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     }
 
     // Grid X
-    const allTicks = [3000, 5000, 10000, 15000, 25000, 40000, 60000, 100000, 150000, 250000, 400000, 600000, 1000000, 1500000, 2500000];
+    const allTicks = [3000, 5000, 10000, 15000, 25000, 40000, 60000, 100000, 150000, 250000, 400000, 600000, 1000000, 1500000, 2500000, 4000000];
     let ticks = state.logScale
-      ? allTicks.filter(t => t >= minP * 0.95 && t <= maxP * 1.04)
+      ? allTicks.filter((t) => t >= minP * 0.95 && t <= maxP * 1.04)
       : Array.from({ length: isNarrow ? 4 : 6 }, (_, i) => Math.round(minP + (maxP - minP) * (i / (isNarrow ? 3 : 5))));
     if (ticks.length < 3) {
       ticks = Array.from({ length: isNarrow ? 4 : 5 }, (_, i) => Math.round(minP * Math.pow(maxP / minP, i / (isNarrow ? 3 : 4))));
@@ -1062,12 +1736,12 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       ctx.moveTo(px, pad.t);
       ctx.lineTo(px, H - pad.b);
       ctx.stroke();
-      const lbl = t >= 1000000 ? (t / 1000000).toFixed(1) + "M" : Math.round(t / 1000) + "k";
+      const lbl = t >= 1_000_000 ? (t / 1_000_000).toFixed(1) + "M" : Math.round(t / 1_000) + "k";
       ctx.fillText(lbl + (isNarrow ? "" : " ₸"), px, H - pad.b + 16);
     }
 
     // Axis Titles
-    const yOpt = yAxes.find(y => y.id === state.yAxis) || yAxes[0];
+    const yOpt = yAxes.find((y) => y.id === state.yAxis) || yAxes[0];
     ctx.fillStyle = tv.muted;
     ctx.font = `500 ${isNarrow ? 11 : 12}px ${tv.fontSans}`;
     ctx.fillText("Цена (₸)", pad.l + plotW / 2, H - 8);
@@ -1077,12 +1751,28 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     ctx.fillText(cleanText(yOpt.label), 0, 0);
     ctx.restore();
 
+    // Optional vertical budget slider line
+    if (state.decisionBudget != null && state.decisionBudget >= minP && state.decisionBudget <= maxP) {
+      const bx = Math.round(xScale(state.decisionBudget)) + 0.5;
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = tv.accent;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(bx, pad.t);
+      ctx.lineTo(bx, H - pad.b);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     plottedPoints = [];
     const cmpSet = new Set(state.compare);
 
+    // Non-frontier scatter dots
     if (!state.onlyPareto) {
       for (const d of filtered) {
-        if (d.pareto) continue;
+        if (anyFrontierIds.has(d.id)) continue;
         const x = xScale(d.p);
         const y = yScale(getYVal(d));
         plottedPoints.push({ x, y, d, r: 5 });
@@ -1101,7 +1791,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
         } else {
           ctx.beginPath();
           ctx.arc(x, y, 3.6, 0, Math.PI * 2);
-          ctx.globalAlpha = 0.48;
+          ctx.globalAlpha = 0.44;
           ctx.fillStyle = col;
           ctx.fill();
         }
@@ -1109,62 +1799,115 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       }
     }
 
-    // Pareto line & dots render regardless of state.yAxis (regression #4)
-    if (paretoList.length > 1) {
+    // Per-store & combined Pareto curves — ALWAYS rendered regardless of state.yAxis (bug #4 invariant)
+    const drawCurve = (items, strokeStyle, { dashed = false, lineWidth = 2, alpha = 1 } = {}) => {
+      if (!items || items.length < 2) return;
       ctx.save();
       ctx.beginPath();
-      paretoList.forEach((d, i) => {
+      items.forEach((d, i) => {
         const x = xScale(d.p);
         const y = yScale(getYVal(d));
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
-      if (state.yAxis === "idx") {
-        ctx.strokeStyle = tv.pareto;
-        ctx.lineWidth = 2;
-      } else {
-        ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = tv.pareto;
-        ctx.globalAlpha = 0.52;
-        ctx.lineWidth = 1.5;
-      }
+      if (dashed) ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = strokeStyle;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = lineWidth;
       ctx.stroke();
       ctx.restore();
-    }
-    for (const d of paretoList) {
-      const x = xScale(d.p);
-      const y = yScale(getYVal(d));
-      plottedPoints.push({ x, y, d, r: 8 });
-      const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
-      if (isSweet) {
-        ctx.save();
+    };
+
+    if (useStoreCurves) {
+      availStores.forEach((st, idx) => {
+        const col = canvasStoreColor(st, idx, tv);
+        drawCurve(storeParetos.byStore[st] || [], col, {
+          dashed: state.yAxis !== "idx",
+          lineWidth: 2,
+          alpha: state.yAxis === "idx" ? 0.95 : 0.58,
+        });
+      });
+      // Combined dashed envelope is drawn ON TOP so it stays visible over overlapping solid store curves
+      drawCurve(paretoList, tv.text, {
+        dashed: true,
+        lineWidth: 1.5,
+        alpha: state.yAxis === "idx" ? 0.85 : 0.6,
+      });
+
+      const dotDrawn = new Set();
+      availStores.forEach((st, idx) => {
+        const col = canvasStoreColor(st, idx, tv);
+        for (const d of storeParetos.byStore[st] || []) {
+          if (dotDrawn.has(d.id)) continue;
+          dotDrawn.add(d.id);
+          const x = xScale(d.p);
+          const y = yScale(getYVal(d));
+          plottedPoints.push({ x, y, d, r: frontierDotR + 3 });
+          const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
+          if (isSweet) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(x, y, frontierDotR + 5.5, 0, Math.PI * 2);
+            ctx.globalAlpha = 0.20;
+            ctx.fillStyle = tv.gold;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = tv.gold;
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            ctx.restore();
+          }
+          ctx.beginPath();
+          ctx.arc(x, y, frontierDotR, 0, Math.PI * 2);
+          ctx.fillStyle = col;
+          ctx.fill();
+          ctx.strokeStyle = tv.card;
+          ctx.lineWidth = combinedFrontierIds.has(d.id) ? 1.8 : 1.2;
+          ctx.stroke();
+        }
+      });
+    } else {
+      const singleColor = availStores.length === 1 ? canvasStoreColor(availStores[0], 0, tv) : tv.pareto;
+      drawCurve(paretoList, singleColor, {
+        dashed: state.yAxis !== "idx",
+        lineWidth: state.yAxis === "idx" ? 2 : 1.5,
+        alpha: state.yAxis === "idx" ? 1 : 0.55,
+      });
+      for (const d of paretoList) {
+        const x = xScale(d.p);
+        const y = yScale(getYVal(d));
+        plottedPoints.push({ x, y, d, r: frontierDotR + 3 });
+        const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
+        if (isSweet) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x, y, frontierDotR + 5.5, 0, Math.PI * 2);
+          ctx.globalAlpha = 0.20;
+          ctx.fillStyle = tv.gold;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = tv.gold;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.beginPath();
-        ctx.arc(x, y, 10.5, 0, Math.PI * 2);
-        ctx.globalAlpha = 0.18;
-        ctx.fillStyle = tv.gold;
+        ctx.arc(x, y, frontierDotR, 0, Math.PI * 2);
+        ctx.fillStyle = isSweet ? tv.gold : singleColor;
         ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = tv.gold;
+        ctx.strokeStyle = tv.card;
         ctx.lineWidth = 1.6;
         ctx.stroke();
-        ctx.restore();
       }
-      ctx.beginPath();
-      ctx.arc(x, y, 5, 0, Math.PI * 2);
-      ctx.fillStyle = isSweet ? tv.gold : tv.pareto;
-      ctx.fill();
-      ctx.strokeStyle = tv.card;
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
     }
 
-    const ringSrc = state.onlyPareto ? paretoList : filtered;
+    const ringSrc = state.onlyPareto ? scaleSrc : filtered;
     for (const d of ringSrc) {
       if (cmpSet.has(d.id) || state.favorites.has(d.id)) {
         const x = xScale(d.p);
         const y = yScale(getYVal(d));
         ctx.beginPath();
-        ctx.arc(x, y, 8.5, 0, Math.PI * 2);
+        ctx.arc(x, y, frontierDotR + 3.5, 0, Math.PI * 2);
         ctx.strokeStyle = cmpSet.has(d.id) ? tv.text : tv.gold;
         ctx.lineWidth = 2;
         ctx.stroke();
@@ -1188,9 +1931,10 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
         const x = xScale(d.p);
         const y = yScale(getYVal(d));
         const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
-        const minCoordDist = isNarrow ? 68 : 42;
-        if (!isSweet && labeledCoords.some(c => Math.hypot(c.x - x, c.y - y) < minCoordDist)) continue;
-        let shortN = d.n.replace(/\s*(черный|белый|серый|серебристый|синий|розовый|золотой|зеленый|фиолетовый|оранжевый|красный)\b/gi, "").trim();
+        const minCoordDist = isNarrow ? 72 : 42;
+        if (!isSweet && labeledCoords.some((c) => Math.hypot(c.x - x, c.y - y) < minCoordDist)) continue;
+        let shortN = d.n.replace(GENERIC_NOUN_RE, "").trim();
+        shortN = shortN.replace(/\s*(черный|белый|серый|серебристый|синий|розовый|золотой|зеленый|фиолетовый|оранжевый|красный)\b/gi, "").trim();
         const maxLen = isNarrow ? 14 : 23;
         if (shortN.length > maxLen) shortN = shortN.slice(0, maxLen - 1) + "…";
         const txt = `${shortN} · ${Math.round(d.p / 1000)}k`;
@@ -1208,7 +1952,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
         const boxGap = isNarrow ? 12 : 10;
         for (const c of cands) {
           if (c.bx < pad.l + 6 || c.bx + tw > W - pad.r - 4 || c.by < pad.t + 4 || c.by + th > H - pad.b - 4) continue;
-          if (!placedBoxes.some(b => !(c.bx + tw + boxGap < b.bx || c.bx > b.bx + b.tw + boxGap || c.by + th + 8 < b.by || c.by > b.by + b.th + 8))) {
+          if (!placedBoxes.some((b) => !(c.bx + tw + boxGap < b.bx || c.bx > b.bx + b.tw + boxGap || c.by + th + 8 < b.by || c.by > b.by + b.th + 8))) {
             chosen = c;
             break;
           }
@@ -1217,18 +1961,19 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
         placedBoxes.push({ ...chosen, tw, th });
         labeledCoords.push({ x, y });
 
+        const lblCol = isSweet ? tv.gold : (availStores.length ? canvasStoreColor(d.st, 0, tv) : tv.pareto);
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(chosen.bx + (chosen.bx > x ? 0 : tw), chosen.by + th / 2);
-        ctx.strokeStyle = isSweet ? tv.gold : tv.pareto;
+        ctx.strokeStyle = lblCol;
         ctx.globalAlpha = 0.55;
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.restore();
 
         ctx.fillStyle = tv.chartLabelBg;
-        ctx.strokeStyle = isSweet ? tv.gold : tv.pareto;
+        ctx.strokeStyle = lblCol;
         ctx.lineWidth = 1;
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(chosen.bx, chosen.by, tw, th, 6);
@@ -1251,8 +1996,9 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     const rect = canvasEl.getBoundingClientRect();
     const mx = clientX - rect.left;
     const my = clientY - rect.top;
-    const hitRadius = (rect.width < 640 || isTouch) ? 22 : 12;
-    const paretoPriorityRadius = (rect.width < 640 || isTouch) ? 24 : 13;
+    const isMobileHit = rect.width < 640 || isTouch;
+    const hitRadius = isMobileHit ? 26 : 12;
+    const paretoPriorityRadius = isMobileHit ? 28 : 13;
     let best = null;
     let bestDist = hitRadius;
     for (const pt of plottedPoints) {
@@ -1268,10 +2014,10 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   function bindChartEvents() {
     const canvasEl = $("paretoCanvas");
     const tooltipEl = $("tooltip");
-    canvasEl.addEventListener("pointerdown", e => {
+    canvasEl.addEventListener("pointerdown", (e) => {
       lastPointerType = e.pointerType || "mouse";
     });
-    canvasEl.addEventListener("pointermove", e => {
+    canvasEl.addEventListener("pointermove", (e) => {
       if (e.pointerType === "touch") {
         hoveredPoint = null;
         tooltipEl.classList.remove("visible");
@@ -1285,7 +2031,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
         const d = best.d;
         const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
         let badges = "";
-        if (HAS_MULTI_STORES && d.st) badges += `<span class="tt-badge"><span class="sdot" style="background:${storeMeta(d.st).bg};"></span>${esc(d.st)}</span>`;
+        if (HAS_MULTI_STORES && d.st) badges += `<span class="tt-badge"><span class="sdot" style="background:${cssStoreVar(d.st)};"></span>${esc(d.st)}</span>`;
         if (isSweet) badges += `<span class="tt-badge"><span class="sdot" style="background:var(--gold);"></span>Sweet Spot</span>`;
         if (d.pareto) badges += `<span class="tt-badge"><span class="sdot" style="background:var(--pareto);"></span>Парето</span>`;
         badges += `<span class="tt-badge"><span class="sdot" style="background:${safeHexColor(colorMap[d.grp])};"></span>${esc(cleanText(d.grp))}</span>`;
@@ -1294,11 +2040,13 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
           ? `<span>Блок питания:</span><strong>${d.psu === "встроенный" ? "Встроенный" : (d.psu === "внешний" ? "Внешний" : "Не указано")}${d.psus && d.psu !== "не указано" ? " (" + esc(cleanText(d.psus)) + ")" : ""}</strong>`
           : "";
         const cm = confMeta(d);
+        const pct = discountPct(d);
+        const priceStr = pct ? `${fmtPrice(d.p)}\u00a0₸ (−${pct}%, было ${fmtPrice(d.op)}\u00a0₸)` : `${fmtPrice(d.p)}\u00a0₸`;
         tooltipEl.innerHTML = `
           <div class="tt-badges">${badges}</div>
           <div class="tt-title">${esc(d.n)}</div>
           <div class="tt-grid">
-            <span>Цена:</span><strong class="mono">${fmtPrice(d.p)} ₸</strong>
+            <span>Цена:</span><strong class="mono">${priceStr}</strong>
             <span>Индекс:</span><strong class="mono">${d.idx.toFixed(1)} / 100 ${d.pareto ? "(лидер)" : `(−${d.deltaP} до Парето)`}</strong>
             <span>${esc(cleanText(cols[0]))}:</span><strong>${esc(cleanText(d.c1) || "—")}</strong>
             <span>${esc(cleanText(cols[1]))}:</span><strong>${esc(cleanText(d.c2) || "—")}</strong>
@@ -1327,7 +2075,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       hoveredPoint = null;
       tooltipEl.classList.remove("visible");
     });
-    canvasEl.addEventListener("click", e => {
+    canvasEl.addEventListener("click", (e) => {
       const isTouch = lastPointerType === "touch";
       if (isTouch) tooltipEl.classList.remove("visible");
       const { best } = findChartPoint(e.clientX, e.clientY, isTouch);
@@ -1337,7 +2085,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   }
 
   function getSortedList() {
-    const list = state.onlyPareto ? [...paretoList] : [...filtered];
+    const list = [...filtered];
     const dir = state.sortDir === "asc" ? 1 : -1;
     list.sort((a, b) => {
       switch (state.sortBy) {
@@ -1401,13 +2149,18 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
         const cm = confMeta(d);
         tags += `<span class="tag ${cm.cls}" title="${esc(cleanText(d.cfn || ""))}"><span class="sdot" style="background:${cm.dot};"></span>${esc(cm.short)}</span>`;
       }
-      if (d.fl && d.fl.some(f => f.includes("scam") || f.includes("fake") || f.includes("fixed"))) {
+      if (d.fl && d.fl.some((f) => f.includes("scam") || f.includes("fake") || f.includes("fixed"))) {
         tags += `<span class="tag tag-warn">${uiSvg("alert", 12)} аудит</span>`;
       }
-      if (d.dup && d.twp) tags += `<span class="tag tag-dup">дубль (есть ${fmtPrice(d.twp)} ₸)</span>`;
+      if (d.dup && d.twp) tags += `<span class="tag tag-dup">дубль (есть ${fmtPrice(d.twp)}\u00a0₸)</span>`;
+
+      const pct = discountPct(d);
+      const priceCell = pct
+        ? `<div>${fmtPrice(d.p)}\u00a0₸</div><div class="price-disc-line"><span class="discount-badge">−${pct}%</span><s class="old-price">${fmtPrice(d.op)}\u00a0₸</s></div>`
+        : `${fmtPrice(d.p)}\u00a0₸`;
 
       const revCol = `${revStarsHTML(d)}<span class="rev-sep" aria-hidden="true">·</span><div style="font-size:12px;color:var(--muted);">дов. ${fmtTrust(d.tr)}</div>`;
-      const smShort = storeMeta(d.st).short;
+      const smShort = getStoreMeta(d.st).short;
       const isFav = state.favorites.has(d.id);
 
       return `<tr data-id="${esc(d.id)}" class="${state.activeId === d.id ? "selected-row" : ""}">
@@ -1418,7 +2171,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
         </div></td>
         <td class="num c-rank" style="color:var(--muted);">${start + idx + 1}</td>
         <td class="c-model" style="max-width:280px;"><span class="model-name">${esc(d.n)}</span><div class="model-sub">${tags}</div></td>
-        <td class="num c-price" style="font-weight:500;">${fmtPrice(d.p)} ₸</td>
+        <td class="num c-price" style="font-weight:500;">${priceCell}</td>
         <td class="c-idx">
           <div class="bar-cell">
             <span class="idx-val">${d.idx.toFixed(1)}<span class="den"> / 100</span></span>
@@ -1435,14 +2188,14 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       </tr>`;
     }).join("");
 
-    tbody.querySelectorAll("td.c-actions").forEach(td => td.addEventListener("click", e => e.stopPropagation()));
-    tbody.querySelectorAll("tr[data-id]").forEach(tr => tr.addEventListener("click", () => openInspector(tr.dataset.id)));
-    tbody.querySelectorAll("button[data-cmp]").forEach(b => b.addEventListener("click", () => toggleCompare(b.dataset.cmp)));
-    tbody.querySelectorAll("button[data-fav]").forEach(b => b.addEventListener("click", () => toggleFav(b.dataset.fav)));
+    tbody.querySelectorAll("td.c-actions").forEach((td) => td.addEventListener("click", (e) => e.stopPropagation()));
+    tbody.querySelectorAll("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => openInspector(tr.dataset.id)));
+    tbody.querySelectorAll("button[data-cmp]").forEach((b) => b.addEventListener("click", () => toggleCompare(b.dataset.cmp)));
+    tbody.querySelectorAll("button[data-fav]").forEach((b) => b.addEventListener("click", () => toggleFav(b.dataset.fav)));
   }
 
   function openInspector(id) {
-    const d = computed.find(x => x.id === id);
+    const d = computed.find((x) => x.id === id);
     if (!d) return;
     state.activeId = id;
     const { hw, tr } = getNormalizedWeights();
@@ -1453,28 +2206,31 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     const trNum = Number(d.tr) || 0;
     const revNum = Number(d.rev) || 0;
     const ratNum = Number(d.rat) || 0;
+    const pct = discountPct(d);
 
     let badges = `${storeBadge(d)}<span class="cat-pill"><span class="sdot" style="background:${col};"></span>${esc(cleanText(d.grp))}</span>`;
     badges += `<span class="tag">${esc(cleanText(d.seg))}</span>`;
     if (isSweet) badges += `<span class="tag tag-sweet"><span class="sdot" style="background:var(--gold);"></span>Sweet Spot</span>`;
     if (d.pareto) badges += `<span class="tag tag-pareto"><span class="sdot" style="background:var(--pareto);"></span>Парето</span>`;
+    if (pct) badges += `<span class="discount-badge">−${pct}%</span>`;
     if (d.hl) badges += `<span class="tag ${/SMR/i.test(cleanText(d.hl)) ? "tag-warn" : "tag-blue"}">${esc(cleanText(d.hl))}</span>`;
     const cm = confMeta(d);
     badges += `<span class="tag ${cm.cls}" title="${esc(cleanText(d.cfn || ""))}"><span class="sdot" style="background:${cm.dot};"></span>Достоверность: ${esc(cm.label)}</span>`;
     $("insBadges").innerHTML = badges;
     $("insTitle").textContent = d.n;
+    const oldBit = pct ? ` (было ${fmtPrice(d.op)}\u00a0₸, −${pct}%)` : "";
     $("insSub").textContent =
-      `${fmtPrice(d.p)} ₸ · индекс ${d.idx.toFixed(1)} / 100 · доверие ${fmtTrust(trNum)}/100 (${revNum > 0 ? ratNum.toFixed(1) + ", " + fmtInt(revNum) + " отз." : "нет отзывов"})` +
+      `${fmtPrice(d.p)}\u00a0₸${oldBit} · индекс ${d.idx.toFixed(1)} / 100 · доверие ${fmtTrust(trNum)}/100 (${revNum > 0 ? ratNum.toFixed(1) + ", " + fmtInt(revNum) + " отз." : "нет отзывов"})` +
       (d.cfn ? ` · ${cleanText(d.cfn)}` : "");
 
     let alerts = "";
     if (d.fl && d.fl.length) {
-      const isWarn = d.fl.some(f => f.includes("scam") || f.includes("fake") || f.includes("fixed") || f.includes("mismatch"));
+      const isWarn = d.fl.some((f) => f.includes("scam") || f.includes("fake") || f.includes("fixed") || f.includes("mismatch"));
       alerts += `<div class="alert-box ${isWarn ? "" : "info"}"><strong>Заметки очистки данных</strong>` +
-        d.fl.map(f => `<div>• ${esc(cleanText(flagText[f] || f))}</div>`).join("") + `</div>`;
+        d.fl.map((f) => `<div>• ${esc(cleanText(flagText[f] || f))}</div>`).join("") + `</div>`;
     }
     if (d.dup && d.twp) {
-      alerts += `<div class="alert-box"><div><strong>Есть карточка этой модели дешевле: ${fmtPrice(d.twp)} ₸</strong> (экономия ${fmtPrice(d.p - d.twp)} ₸)</div></div>`;
+      alerts += `<div class="alert-box"><div><strong>Есть карточка этой модели дешевле: ${fmtPrice(d.twp)}\u00a0₸</strong> (экономия ${fmtPrice(d.p - d.twp)}\u00a0₸)</div></div>`;
     }
 
     const critList = (METH && METH.criteria) || [];
@@ -1510,7 +2266,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
 
     const activePr = getActivePreset();
     const alts = computed
-      .filter(x =>
+      .filter((x) =>
         x.id !== d.id &&
         x.main === d.main &&
         !x.susp &&
@@ -1522,23 +2278,27 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       )
       .sort((a, b) => (b.seg === d.seg ? 3 : 0) + b.idx - ((a.seg === d.seg ? 3 : 0) + a.idx))
       .slice(0, 4);
-    const altsHTML = alts.length ? alts.map(a => `
+    const altsHTML = alts.length ? alts.map((a) => `
       <div class="alt-item" data-open="${esc(a.id)}">
         <div style="min-width:0;">
           <div style="font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px;">${storeBadge(a)}<span style="overflow:hidden;text-overflow:ellipsis;">${esc(a.n)}</span></div>
           <div style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${esc(cleanText(a.grp))} · ${esc(cleanText(a.c1))} · ${esc(cleanText(a.c2))} · ${(Number(a.rev) || 0) > 0 ? (Number(a.rat) || 0).toFixed(1) + " (" + fmtInt(Number(a.rev) || 0) + ")" : "0 отз."}</div>
         </div>
         <div style="text-align:right;flex-shrink:0;">
-          <div class="num" style="font-weight:500;font-size:12.5px;">${fmtPrice(a.p)} ₸</div>
+          <div class="num" style="font-weight:500;font-size:12.5px;">${fmtPrice(a.p)}\u00a0₸</div>
           <div class="num" style="font-size:12px;font-weight:500;color:${a.idx >= d.idx ? "var(--green)" : "var(--muted)"};">${a.idx.toFixed(1)} / 100</div>
         </div>
       </div>`).join("") : `<div style="font-size:12px;color:var(--muted);">Нет совместимых альтернатив в ±22% по цене</div>`;
 
-    const sm = storeMeta(d.st);
-    const openStyle = (HAS_MULTI_STORES && d.st && sm.short !== "Kaspi") ? ` style="background:${sm.bg};color:#fff;"` : "";
+    const sm = getStoreMeta(d.st);
+    const priceBanner = pct
+      ? `<div class="ins-price-banner"><span class="ins-cur-price mono">${fmtPrice(d.p)}\u00a0₸</span><s class="old-price">${fmtPrice(d.op)}\u00a0₸</s><span class="discount-badge">−${pct}%</span></div>`
+      : "";
+    const openCls = sm.short === "DNS" ? "btn-primary store-dns" : (sm.short === "Kaspi" ? "btn-primary store-kaspi" : "btn-primary");
     $("insBody").innerHTML = `
+      ${priceBanner}
       <div class="cta-row">
-        <a class="btn-primary"${openStyle} href="${esc(safeUrl(d.u))}" target="_blank" rel="noopener">Открыть на ${esc(storeLabel(d))} ↗</a>
+        <a class="${openCls}" href="${esc(safeUrl(d.u))}" target="_blank" rel="noopener">Открыть на ${esc(storeLabel(d))} ↗</a>
         <button type="button" class="pill-btn ${isCmp ? "accent-active" : ""}" id="insCmpBtn">${uiSvg("scale", 14)} ${isCmp ? "В сравнении" : "К сравнению"}</button>
         <button type="button" class="pill-btn ${isFav ? "gold-active" : ""}" id="insFavBtn">${starSvg(14, isFav)} ${isFav ? "В избранном" : "В избранное"}</button>
       </div>
@@ -1556,7 +2316,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     $("insCmpBtn").addEventListener("click", () => { toggleCompare(id); openInspector(id); });
     $("insFavBtn").addEventListener("click", () => { toggleFav(id); openInspector(id); });
     $("insMethBtn").addEventListener("click", openCatMethodology);
-    $("insBody").querySelectorAll(".alt-item[data-open]").forEach(el => {
+    $("insBody").querySelectorAll(".alt-item[data-open]").forEach((el) => {
       el.addEventListener("click", () => openInspector(el.dataset.open));
     });
     $("drawerBackdrop").classList.add("open");
@@ -1594,65 +2354,70 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       return;
     }
     tray.classList.add("visible");
-    $("compareChips").innerHTML = state.compare.map(id => {
-      const d = computed.find(x => x.id === id);
+    $("compareChips").innerHTML = state.compare.map((id) => {
+      const d = computed.find((x) => x.id === id);
       return d ? `<div class="cmp-chip"><span title="${esc(d.n)}">${esc(d.n)}</span><button type="button" data-rm="${esc(id)}" aria-label="Убрать">${uiSvg("x", 12)}</button></div>` : "";
     }).join("");
     $("btnOpenCompare").textContent = `Сравнить (${state.compare.length})`;
-    tray.querySelectorAll("button[data-rm]").forEach(b => {
+    tray.querySelectorAll("button[data-rm]").forEach((b) => {
       b.addEventListener("click", () => toggleCompare(b.dataset.rm));
     });
   }
 
   function openCompareModal() {
-    const items = state.compare.map(id => computed.find(x => x.id === id)).filter(Boolean);
+    const items = state.compare.map((id) => computed.find((x) => x.id === id)).filter(Boolean);
     if (!items.length) return;
     const rows = [
-      ...(HAS_MULTI_STORES ? [{ lbl: "Магазин", get: () => 0, fmt: d => `${storeBadge(d)} <strong style="font-weight:500;">${esc(storeLabel(d))}</strong>`, best: null }] : []),
-      { lbl: "Цена", get: d => d.p, fmt: d => `<span class="num" style="font-weight:600;">${fmtPrice(d.p)} ₸</span>`, best: "min" },
-      { lbl: "Индекс (текущий пресет)", get: d => d.idx, fmt: d => `<span class="num" style="font-weight:600;">${d.idx.toFixed(1)}</span> / 100`, best: "max" },
-      { lbl: "Доверие / Отзывы", get: d => Number(d.tr) || 0, fmt: d => `<span class="num">${fmtTrust(d.tr)}/100</span> (${(Number(d.rev) || 0) > 0 ? (Number(d.rat) || 0).toFixed(1) + ", " + fmtInt(Number(d.rev) || 0) + " отз." : "0 отз."})`, best: "max" },
+      ...(HAS_MULTI_STORES ? [{ lbl: "Магазин", get: () => 0, fmt: (d) => `${storeBadge(d)} <strong style="font-weight:500;">${esc(storeLabel(d))}</strong>`, best: null }] : []),
+      {
+        lbl: "Цена",
+        get: (d) => d.p,
+        fmt: (d) => `<span class="num" style="font-weight:600;">${fmtPrice(d.p)}\u00a0₸</span> ${discountInlineHtml(d)}`,
+        best: "min",
+      },
+      { lbl: "Индекс (текущий пресет)", get: (d) => d.idx, fmt: (d) => `<span class="num" style="font-weight:600;">${d.idx.toFixed(1)}</span> / 100`, best: "max" },
+      { lbl: "Доверие / Отзывы", get: (d) => Number(d.tr) || 0, fmt: (d) => `<span class="num">${fmtTrust(d.tr)}/100</span> (${(Number(d.rev) || 0) > 0 ? (Number(d.rat) || 0).toFixed(1) + ", " + fmtInt(Number(d.rev) || 0) + " отз." : "0 отз."})`, best: "max" },
       {
         lbl: "Достоверность спек",
-        get: d => d.cfp || 90,
-        fmt: d => {
+        get: (d) => d.cfp || 90,
+        fmt: (d) => {
           const cm = confMeta(d);
           return `<span class="sdot" style="background:${cm.dot};margin-right:6px;"></span>${esc(cm.label)}${d.cfn ? `<div style="font-size:12px;color:var(--muted);margin-top:2px;">${esc(cleanText(d.cfn))}</div>` : ""}`;
         },
         best: "max",
       },
-      { lbl: "Сегмент / Группа", get: () => 0, fmt: d => `${esc(cleanText(d.seg))} · ${esc(cleanText(d.grp))}`, best: null },
-      { lbl: cleanText(cols[0]), get: () => 0, fmt: d => esc(cleanText(d.c1) || "—"), best: null },
-      { lbl: cleanText(cols[1]), get: () => 0, fmt: d => esc(cleanText(d.c2) || "—"), best: null },
-      { lbl: cleanText(cols[2]), get: () => 0, fmt: d => esc(cleanText(d.c3) || "—"), best: null },
-      { lbl: cleanText(cols[3]), get: () => 0, fmt: d => esc(cleanText(d.c4) || "—"), best: null },
-      ...(items.some(d => d.psu) ? [{
+      { lbl: "Сегмент / Группа", get: () => 0, fmt: (d) => `${esc(cleanText(d.seg))} · ${esc(cleanText(d.grp))}`, best: null },
+      { lbl: cleanText(cols[0]), get: () => 0, fmt: (d) => esc(cleanText(d.c1) || "—"), best: null },
+      { lbl: cleanText(cols[1]), get: () => 0, fmt: (d) => esc(cleanText(d.c2) || "—"), best: null },
+      { lbl: cleanText(cols[2]), get: () => 0, fmt: (d) => esc(cleanText(d.c3) || "—"), best: null },
+      { lbl: cleanText(cols[3]), get: () => 0, fmt: (d) => esc(cleanText(d.c4) || "—"), best: null },
+      ...(items.some((d) => d.psu) ? [{
         lbl: "Блок питания",
-        get: d => d.psu === "встроенный" ? 2 : (d.psu === "не указано" ? 1 : 0),
-        fmt: d => (d.psu === "встроенный" ? "<strong>Встроенный</strong>" : (d.psu === "внешний" ? "Внешний" : "Не указано")) +
+        get: (d) => d.psu === "встроенный" ? 2 : (d.psu === "не указано" ? 1 : 0),
+        fmt: (d) => (d.psu === "встроенный" ? "<strong>Встроенный</strong>" : (d.psu === "внешний" ? "Внешний" : "Не указано")) +
           (d.psus && d.psu !== "не указано" ? `<div style="font-size:12px;color:var(--muted);">${esc(cleanText(d.psus))}</div>` : ""),
         best: "max",
       }] : []),
       ...scoreLabels.map((sl, i) => ({
         lbl: `Балл: ${cleanText(sl)}`,
-        get: d => (d.s && d.s[i]) || 0,
-        fmt: d => `<span class="num" style="font-weight:500;">${(Number(d.s && d.s[i]) || 0).toFixed(0)}</span> / 100`,
+        get: (d) => (d.s && d.s[i]) || 0,
+        fmt: (d) => `<span class="num" style="font-weight:500;">${(Number(d.s && d.s[i]) || 0).toFixed(0)}</span> / 100`,
         best: "max",
       })),
     ];
 
-    const head = items.map(d => {
-      const sm = storeMeta(d.st);
-      const btnStyle = (HAS_MULTI_STORES && d.st && sm.short !== "Kaspi") ? `background:${sm.bg};color:#fff;` : "";
-      return `<th><div style="font-size:12.5px;font-weight:600;color:var(--text);margin-bottom:8px;">${esc(d.n)}</div><a class="btn-primary" href="${esc(safeUrl(d.u))}" target="_blank" rel="noopener" style="height:28px;${btnStyle}">${esc(sm.short)} ↗</a></th>`;
+    const head = items.map((d) => {
+      const sm = getStoreMeta(d.st);
+      const cls = sm.short === "DNS" ? "btn-primary store-dns" : (sm.short === "Kaspi" ? "btn-primary store-kaspi" : "btn-primary");
+      return `<th><div style="font-size:12.5px;font-weight:600;color:var(--text);margin-bottom:8px;">${esc(d.n)}</div><a class="${cls}" href="${esc(safeUrl(d.u))}" target="_blank" rel="noopener" style="height:28px;">${esc(sm.short)} ↗</a></th>`;
     }).join("");
-    const body = rows.map(r => {
+    const body = rows.map((r) => {
       let bv = null;
       if (r.best === "max") bv = Math.max(...items.map(r.get));
       if (r.best === "min") bv = Math.min(...items.map(r.get));
-      const allEq = bv !== null && items.every(d => r.get(d) === bv);
+      const allEq = bv !== null && items.every((d) => r.get(d) === bv);
       return `<tr><th style="width:196px;text-align:left;">${esc(r.lbl)}</th>` +
-        items.map(d => `<td class="${r.best && items.length > 1 && !allEq && r.get(d) === bv ? "win" : ""}">${r.fmt(d)}</td>`).join("") + `</tr>`;
+        items.map((d) => `<td class="${r.best && items.length > 1 && !allEq && r.get(d) === bv ? "win" : ""}">${r.fmt(d)}</td>`).join("") + `</tr>`;
     }).join("");
     $("compareBody").innerHTML = `<div class="compare-table-wrap"><table class="cmp-table"><thead><tr><th>Параметр</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
     $("compareModal").classList.add("open");
@@ -1672,9 +2437,9 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       </div>` +
       ((cs.high || cs.med || cs.low) ? `<div style="font-size:12px;background:var(--card-soft);border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:center;">
         <strong style="font-weight:600;">Достоверность характеристик (чистые модели):</strong>
-        <span style="display:inline-flex;align-items:center;gap:6px;"><span class="sdot" style="background:var(--green);"></span>Высокая: <strong class="num">${cs.high || 0}</strong></span>
-        <span style="display:inline-flex;align-items:center;gap:6px;"><span class="sdot" style="background:var(--gold);"></span>Средняя: <strong class="num">${cs.med || 0}</strong></span>
-        <span style="display:inline-flex;align-items:center;gap:6px;"><span class="sdot" style="background:var(--pareto);"></span>Оценка: <strong class="num">${cs.low || 0}</strong></span>
+        <span style="display:inline-flex;align-items:center;gap:6px;"><span class="sdot" style="background:var(--green);"></span>Высокая: <strong class="num">${esc(fmtNum(cs.high))}</strong></span>
+        <span style="display:inline-flex;align-items:center;gap:6px;"><span class="sdot" style="background:var(--gold);"></span>Средняя: <strong class="num">${esc(fmtNum(cs.med))}</strong></span>
+        <span style="display:inline-flex;align-items:center;gap:6px;"><span class="sdot" style="background:var(--pareto);"></span>Оценка: <strong class="num">${esc(fmtNum(cs.low))}</strong></span>
         ${AUDIT.data_updated_at ? `<span style="margin-left:auto;color:var(--muted);">Актуальность цен: <strong class="num" style="color:var(--text);">${esc(AUDIT.data_updated_at)}</strong></span>` : ""}
       </div>` : "");
 
@@ -1686,28 +2451,28 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     ];
     let detailGrid = "";
     const bb = bd.by_bucket || {};
-    const hasBuckets = Object.values(bb).some(obj => obj && Object.keys(obj).length);
+    const hasBuckets = Object.values(bb).some((obj) => obj && Object.keys(obj).length);
     if (hasBuckets) {
       for (const [bk, title, cls] of bucketDefs) {
         const entries = Object.entries(bb[bk] || {});
         if (!entries.length) continue;
-        detailGrid += `<div class="audit-sec-title">${title}</div><div class="audit-grid">` +
-          entries.map(([k, v]) => `<div class="audit-stat ${cls}"><div class="av">${v}</div><div class="al">${esc(cleanText(auditLabels[k] || flagText[k] || k))}</div></div>`).join("") +
+        detailGrid += `<div class="audit-sec-title">${esc(title)}</div><div class="audit-grid">` +
+          entries.map(([k, v]) => `<div class="audit-stat ${cls}"><div class="av">${esc(fmtNum(v))}</div><div class="al">${esc(cleanText(auditLabels[k] || flagText[k] || k))}</div></div>`).join("") +
           `</div>`;
       }
     } else {
       detailGrid = `<div class="audit-grid">` + Object.entries(c).map(([k, v]) =>
-        `<div class="audit-stat"><div class="av">${v}</div><div class="al">${esc(cleanText(auditLabels[k] || flagText[k] || k))}</div></div>`
+        `<div class="audit-stat"><div class="av">${esc(fmtNum(v))}</div><div class="al">${esc(cleanText(auditLabels[k] || flagText[k] || k))}</div></div>`
       ).join("") + `</div>`;
     }
 
     const exHtml = Object.entries(AUDIT.examples || {}).filter(([, arr]) => arr && arr.length).map(([k, arr]) => `
       <div style="margin-bottom:12px;">
-        <div style="font-weight:600;font-size:12.5px;margin-bottom:8px;">${esc(cleanText(flagText[k] || auditLabels[k] || k))} <span class="num" style="color:var(--muted);">(${c[k] || arr.length})</span></div>
+        <div style="font-weight:600;font-size:12.5px;margin-bottom:8px;">${esc(cleanText(flagText[k] || auditLabels[k] || k))} <span class="num" style="color:var(--muted);">(${esc(fmtNum(c[k] || arr.length))})</span></div>
         <div style="display:flex;flex-direction:column;gap:4px;">
-          ${arr.slice(0, 6).map(e => `<div class="audit-ex-row">
+          ${arr.slice(0, 6).map((e) => `<div class="audit-ex-row">
             <span><strong style="font-weight:500;">${esc(e.name)}</strong> — <span style="color:var(--muted);">${esc(cleanText(e.detail))}</span></span>
-            <span class="num" style="font-weight:500;">${fmtPrice(e.price)} ₸</span>
+            <span class="num" style="font-weight:500;">${esc(fmtPrice(e.price))}\u00a0₸</span>
           </div>`).join("")}
         </div>
       </div>`).join("");
@@ -1718,19 +2483,25 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
 
   function exportCsv() {
     const list = getSortedList();
-    const hasPsu = list.some(d => d.psu);
+    const hasPsu = list.some((d) => d.psu);
+    const hasOp = list.some((d) => discountPct(d) > 0);
     const header = [
       ...(HAS_MULTI_STORES ? ["Магазин"] : []),
-      "Модель", "Бренд", "Сегмент", "Группа", "Цена", "Индекс", "Парето", "Доверие", "Отзывы", "Рейтинг",
+      "Модель", "Бренд", "Сегмент", "Группа", "Цена",
+      ...(hasOp ? ["Старая_цена", "Скидка_%"] : []),
+      "Индекс", "Парето", "Доверие", "Отзывы", "Рейтинг",
       ...cols,
       ...(hasPsu ? ["Блок_питания", "Источник_БП"] : []),
       "Ссылка",
     ];
     const lines = [header.map(csvCell).join(",")];
     for (const d of list) {
+      const pct = discountPct(d);
       const row = [
         ...(HAS_MULTI_STORES ? [storeLabel(d)] : []),
-        d.n, d.b, d.seg, d.grp, d.p, d.idx, d.pareto, d.tr, d.rev, d.rat,
+        d.n, d.b, d.seg, d.grp, d.p,
+        ...(hasOp ? [pct ? d.op : "", pct ? pct : ""] : []),
+        d.idx, d.pareto, d.tr, d.rev, d.rat,
         d.c1 || "", d.c2 || "", d.c3 || "", d.c4 || "",
         ...(hasPsu ? [d.psu || "", d.psus || ""] : []),
         safeUrl(d.u),
@@ -1741,7 +2512,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = blobUrl;
-    a.download = `kaspi_${activeSlug}_${state.preset}.csv`;
+    a.download = `kts_${activeSlug}_${state.preset}.csv`;
     a.click();
     const timer = setTimeout(() => {
       pendingBlobs.delete(timer);
@@ -1754,23 +2525,23 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   buildStaticUI();
   bindChartEvents();
 
-  $("btnLogScale").addEventListener("click", e => {
+  $("btnLogScale").addEventListener("click", (e) => {
     state.logScale = !state.logScale;
     e.currentTarget.classList.toggle("accent-active", state.logScale);
     renderChart();
   });
-  $("btnShowLabels").addEventListener("click", e => {
+  $("btnShowLabels").addEventListener("click", (e) => {
     state.showLabels = !state.showLabels;
     e.currentTarget.classList.toggle("accent-active", state.showLabels);
     renderChart();
   });
-  $("btnOnlyPareto").addEventListener("click", e => {
+  $("btnOnlyPareto").addEventListener("click", (e) => {
+    // onlyPareto is a chart-canvas-only view option: it never filters the catalog/table.
     state.onlyPareto = !state.onlyPareto;
     e.currentTarget.classList.toggle("red-active", state.onlyPareto);
     renderChart();
-    renderTable();
   });
-  $("fSort").addEventListener("change", e => {
+  $("fSort").addEventListener("change", (e) => {
     state.sortBy = e.target.value;
     state.page = 1;
     renderTable();
@@ -1789,9 +2560,9 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   $("drawerBackdrop").addEventListener("click", closeInspector);
   $("btnOpenCompare").addEventListener("click", openCompareModal);
   $("btnCloseCompare").addEventListener("click", closeLocalModals);
-  $("compareModal").addEventListener("click", e => { if (e.target.id === "compareModal") closeLocalModals(); });
+  $("compareModal").addEventListener("click", (e) => { if (e.target.id === "compareModal") closeLocalModals(); });
   $("btnCloseAudit").addEventListener("click", closeLocalModals);
-  $("auditModal").addEventListener("click", e => { if (e.target.id === "auditModal") closeLocalModals(); });
+  $("auditModal").addEventListener("click", (e) => { if (e.target.id === "auditModal") closeLocalModals(); });
   $("btnClearCompare").addEventListener("click", () => {
     state.compare = [];
     saveLS(LS_CMP, []);
@@ -1801,12 +2572,33 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
   });
   $("btnExportCsv").addEventListener("click", exportCsv);
 
-  // Global listeners (tracked & removed in cleanup)
-  onGlobal(document, "keydown", e => {
+  // Strict single-layer Escape order: #cmdPaletteModal -> #filterSheet -> #methodologyModal -> #compareModal/#auditModal -> #inspectorDrawer
+  // Each handler acts ONLY if it owns the topmost open layer, then stops propagation so exactly one layer closes per keypress.
+  onGlobal(document, "keydown", (e) => {
     if (e.key !== "Escape") return;
     if (document.getElementById("cmdPaletteModal")?.classList.contains("open")) return;
-    closeInspector();
-    closeModals();
+    if ($("filterSheet")?.classList.contains("open")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeFilterSheet();
+      return;
+    }
+    if (document.getElementById("methodologyModal")?.classList.contains("open")) return;
+    if ($("compareModal")?.classList.contains("open") || $("auditModal")?.classList.contains("open")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeLocalModals();
+      return;
+    }
+    if ($("inspectorDrawer")?.classList.contains("open")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeInspector();
+    }
+  });
+  // Allows shared modules (methodology modal) to close the inspector through the real close path
+  onGlobal(document, "kts:close-inspector", () => {
+    if (!disposed) closeInspector();
   });
   onGlobal(window, "resize", () => {
     if (disposed || rafId !== null) return;
@@ -1825,11 +2617,17 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
     getState: () => state,
     getFiltered: () => filtered,
     getRawData: () => RAW_DATA,
+    getStoreParetos: () => storeParetos,
     hasMultiStores: () => HAS_MULTI_STORES,
     openInspector,
     applyFiltersAndRender,
     recomputeScores,
     closeAllOverlays,
+    setMobileView,
+    setDesktopView,
+    openFilterSheet,
+    closeFilterSheet,
+    setBudgetSlider: setDecisionBudget,
     safeUrl,
     csvCell,
   };
@@ -1859,6 +2657,7 @@ export function mountCategory(root, { slug, payload, methodology, navigate }) {
       try { unsub(); } catch {}
     }
     globalUnsubs.length = 0;
+    closeFilterSheet();
     if (document.getElementById("methodologyModal")?.classList.contains("open")) {
       closeMethodologyModal();
     }

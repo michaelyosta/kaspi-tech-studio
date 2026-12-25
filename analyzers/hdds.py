@@ -137,7 +137,10 @@ def _cap_bucket(cap_tb: float) -> str:
 
 
 def analyze_hdds():
-    raw = load_raw("hdds")
+    kaspi_raw = load_raw("hdds")
+    dns_raw = load_raw("dns_hdds")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     records = []
@@ -152,20 +155,24 @@ def analyze_hdds():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
+        subcat = str(r.get("subcat") or "")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "").strip() or "Без бренда"
         t_low = title.lower()
         b_low = brand.lower()
 
-        ff_raw = gspec(r, "hard drives*form factor", "Форм-фактор")
-        cap_raw = gspec(r, "hard drives*capacity", "Емкость")
-        iface_raw = gspec(r, "hard drives*interfaces", "Интерфейсы")
-        rpm_raw = gspec(r, "hard drives*spindle speed", "Скорость вращения")
-        read_raw = gspec(r, "hard drives*speed reading", "Скорость чтения")
+        ff_raw = gspec(r, "hard drives*form factor", "Форм-фактор") or (subcat if subcat in ('3.5"', '2.5"') else "")
+        cap_raw = gspec(r, "hard drives*capacity", "Объем HDD", "Объем накопителя", "Объем", "Емкость")
+        iface_raw = gspec(r, "hard drives*interfaces", "Интерфейс", "Интерфейсы")
+        rpm_raw = gspec(r, "hard drives*spindle speed", "Скорость вращения шпинделя", "Скорость вращения")
+        read_raw = gspec(r, "hard drives*speed reading", "Максимальная скорость передачи данных", "Скорость чтения")
         write_raw = gspec(r, "hard drives*recording speed", "Скорость записи")
-        noise_raw = gspec(r, "hard drives*noise level", "Уровень шума")
+        noise_raw = gspec(r, "hard drives*noise level", "Уровень шума во время работы", "Уровень шума")
         mtbf_raw = gspec(r, "hard drives*mtbf", "Время наработки на отказ")
-        add_raw = gspec(r, "hard drives*additional information", "Дополнительная информация")
+        add_raw = gspec(r, "hard drives*additional information", "Дополнительная информация", "Особенности")
+        rec_spec_raw = gspec(r, "Технология записи")
+        he_spec_raw = gspec(r, "С гелиевым наполнением").lower()
 
         ff_low = ff_raw.lower()
         if_low = iface_raw.lower()
@@ -205,17 +212,17 @@ def analyze_hdds():
         is_sas_iface = any(k in if_low for k in ("sas", "scsi", "fibre"))
         is_server_rpm = bool(rpm_spec and rpm_spec >= 10000)
         is_server_oem = b_low in HDD_SERVER_OEM_BRANDS
-        is_server_sas = is_sas_iface or sas_by_model or is_server_rpm or is_server_oem
+        is_server_sas = is_sas_iface or sas_by_model or is_server_rpm or is_server_oem or (subcat == "Серверный" and "sas" in if_low)
 
         if sas_by_model and "sata" in if_low and not is_sas_iface:
             flags.append("sas_mislabeled_fixed")
-            rec_aud("sas_mislabeled_fixed", title, price, f"Kaspi указал {iface_raw}, но по парт-номеру это серверный SAS (несовместим с SATA ПК!)")
+            rec_aud("sas_mislabeled_fixed", title, price, f"Карточка указала {iface_raw}, но по парт-номеру это серверный SAS (несовместим с SATA ПК!)")
 
-        # Determine form factor (rescue from model code if spec fetch failed)
+        # Determine form factor (rescue from subcat/model code if spec fetch failed)
         is_25_model = bool(re.search(r"st\d+lm|wd\d+(?:lp|jp|sp)|mq0[14]|hdwl|hts[57]|ds10hkvs-vx2", t_low))
-        if ff_low == "2.5" or (not ff_low and is_25_model):
+        if ff_low in ("2.5", '2.5"') or "sff" in ff_low or "2.5" in ff_low or subcat == '2.5"' or (not ff_low and is_25_model):
             ff_num = "2.5\""
-        elif ff_low == "3.5" or not ff_low:
+        elif ff_low in ("3.5", '3.5"') or "lff" in ff_low or "3.5" in ff_low or subcat == '3.5"' or not ff_low:
             ff_num = "3.5\""
         else:
             ff_num = ff_raw
@@ -253,16 +260,18 @@ def analyze_hdds():
             audit_c["cmr_model_db_rescued"] += 1
         else:
             series_lbl = ""
+            rs_up = rec_spec_raw.upper()
+            explicit_rt = "SMR" if "SMR" in rs_up else ("CMR" if ("CMR" in rs_up or "PMR" in rs_up) else "Не указано")
             if is_external:
-                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Внешний USB", "Не указано", 5400, 55, 99, 50
-            elif is_server_sas:
-                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Enterprise", "CMR", int(rpm_spec or 10000), 550, 12, 92
+                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Внешний USB", explicit_rt, 5400, 55, 99, 50
+            elif is_server_sas or subcat == "Серверный":
+                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Enterprise", (explicit_rt if explicit_rt != "Не указано" else "CMR"), int(rpm_spec or (10000 if is_server_sas else 7200)), 550, 12, 92
             elif b_low in HDD_OEM_CCTV_BRANDS:
-                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Видеонаблюдение", "CMR", (7200 if cap_tb >= 8.0 else 5400), 180, 10, 74
+                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Видеонаблюдение", (explicit_rt if explicit_rt != "Не указано" else "CMR"), (7200 if cap_tb >= 8.0 else 5400), 180, 10, 74
             elif ff_num == "2.5\"":
-                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Ноутбук 2.5\"", "Не указано", 5400, 55, 99, 46
+                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Ноутбук 2.5\"", explicit_rt, 5400, 55, 99, 46
             else:
-                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Десктоп", "Не указано", 5400, 55, 99, 50
+                drive_cls, rec_tech, db_rpm, workload, he_min_tb, cls_sc = "Десктоп", explicit_rt, 5400, 55, 99, 50
             if rec_tech == "Не указано" and not is_external and not is_refurb_brand:
                 flags.append("cmr_estimated")
 
@@ -290,7 +299,7 @@ def analyze_hdds():
             else:
                 audit_c["smr_drives_marked"] += 1
 
-        is_helium = (cap_tb >= he_min_tb) and rec_tech == "CMR" and ff_num == "3.5\""
+        is_helium = (he_spec_raw in ("да", "есть", "true")) or ((cap_tb >= he_min_tb) and rec_tech == "CMR" and ff_num == "3.5\"")
         is_cmr = rec_tech == "CMR"
         is_247 = drive_cls in ("Enterprise", "NAS Pro", "NAS", "Видеонаблюдение Pro", "Видеонаблюдение")
 
@@ -359,7 +368,8 @@ def analyze_hdds():
             seg, grp, is_main = "Десктоп 3.5\" (ПК / Архив)", ("Десктоп CMR" if is_cmr else "Десктоп SMR"), True
 
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, HDD_TIER1_BRANDS | HDD_OEM_CCTV_BRANDS)
         is_susp = is_refurb_brand or (rat > 0 and rat < 3.6)
 
@@ -367,7 +377,7 @@ def analyze_hdds():
         if is_cmr:
             hl_parts.append("CMR")
         elif rec_tech == "SMR":
-            hl_parts.append("⚠️ SMR")
+            hl_parts.append("SMR")
         if is_helium:
             hl_parts.append("Helium")
         if rpm >= 7200 and not is_server_sas:
@@ -386,11 +396,15 @@ def analyze_hdds():
         ]
         if add_raw:
             sp.append(["Дополнительно", add_raw[:220]])
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        mkey = make_mkey(brand, title, f"{int(round(cap_tb * 10))}|{ff_clean}")
+        base_mk = make_mkey(brand, title, f"{int(round(cap_tb * 10))}|{ff_clean}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -398,50 +412,54 @@ def analyze_hdds():
             "b1": is_cmr, "b2": is_247,
             "m1": round(cap_tb, 2), "m2": rpm,
             "c1": f"{cap_disp} · {price_per_tb:,} ₸/ТБ".replace(",", " "),
-            "c2": f"{'⚠️ ' if rec_tech == 'SMR' else ''}{rec_tech} · {rpm} RPM",
+            "c2": f"{rec_tech} · {rpm} RPM",
             "c3": f"{drive_cls} · {workload} ТБ/г" + (" · He" if is_helium else ""),
             "c4": f"{ff_clean}" + (f" · {series_lbl}" if series_lbl else ""),
             "sp": sp,
             "s": [s1_cap, s2_cmr, s3_cls, s4_spd, s5_he, s6_247, s7_quiet, s8_brand],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "hdds", "title": "Жёсткие диски (HDD) Kaspi", "icon": "💿",
-        "all_main_label": "💿 Все внутренние SATA HDD",
-        "search_placeholder": "Поиск: Exos, IronWolf, WD Red Plus, WD Purple, Ultrastar, Toshiba MG, 8 ТБ, CMR...",
+        "slug": "hdds", "title": "Жёсткие диски (HDD) (Kaspi + DNS)" if dns_loaded else "Жёсткие диски (HDD) Kaspi", "icon": "hdds",
+        "all_main_label": "Все внутренние SATA HDD",
+        "search_placeholder": "Поиск: Exos, IronWolf, WD Red Plus, WD Purple, Ultrastar, Toshiba MG, 8 ТБ, CMR, DNS...",
         "score_labels": [
             "Объём (ТБ)", "Технология записи (CMR vs SMR)", "Класс и ресурс (ТБ/год)",
             "Обороты и скорость (RPM)", "Гелий (He) и плотность", "Режим 24/7 и антивибрация RV",
             "Тишина и энергоэффективность", "Бренд и гарантия"
         ],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный", "w": [22, 22, 18, 12, 8, 8, 4, 6]},
-            {"id": "archive",  "label": "📦 Архив (≥4 ТБ CMR)", "w": [38, 22, 14, 6, 10, 4, 2, 4],
+            {"id": "balanced", "label": "Универсальный", "w": [22, 22, 18, 12, 8, 8, 4, 6]},
+            {"id": "archive",  "label": "Архив (≥4 ТБ CMR)", "w": [38, 22, 14, 6, 10, 4, 2, 4],
              "constraints": {"min_m1": 4, "b1": True},
              "constraint_note": "Только диски от 4 ТБ с классической записью CMR (без SMR)"},
-            {"id": "nas",      "label": "🏠 NAS / RAID 24/7 (CMR)", "w": [14, 26, 22, 10, 8, 12, 2, 6],
+            {"id": "nas",      "label": "NAS / RAID 24/7 (CMR)", "w": [14, 26, 22, 10, 8, 12, 2, 6],
              "constraints": {"b1": True, "f2": "3.5\" SATA", "seg_in": ["Enterprise / Серверные SATA", "NAS / RAID (24/7)"]},
              "constraint_note": "Только 3.5\" SATA диски классов NAS / Enterprise с записью CMR (без WD Red EFAX SMR)"},
-            {"id": "surv",     "label": "📹 Видеонаблюдение 24/7", "w": [16, 20, 24, 6, 8, 16, 4, 6],
+            {"id": "surv",     "label": "Видеонаблюдение 24/7", "w": [16, 20, 24, 6, 8, 16, 4, 6],
              "constraints": {"f2": "3.5\" SATA", "seg_in": ["Видеонаблюдение (24/7)", "Enterprise / Серверные SATA"]},
              "constraint_note": "Только 3.5\" SATA диски 24/7 для видеонаблюдения (Purple / SkyHawk / Enterprise)"},
-            {"id": "perf",     "label": "⚡ Быстрый 7200 RPM (CMR)", "w": [18, 26, 16, 24, 6, 4, 0, 6],
+            {"id": "perf",     "label": "Быстрый 7200 RPM (CMR)", "w": [18, 26, 16, 24, 6, 4, 0, 6],
              "constraints": {"b1": True, "min_m2": 7200, "f2": "3.5\" SATA"},
              "constraint_note": "Только 3.5\" SATA диски 7200 об/мин с записью CMR"},
-            {"id": "laptop",   "label": "💻 Ноутбук / 2.5\"", "w": [28, 24, 14, 12, 4, 4, 6, 8],
+            {"id": "laptop",   "label": "Ноутбук / 2.5\"", "w": [28, 24, 14, 12, 4, 4, 6, 8],
              "constraints": {"f2": "2.5\" SATA"},
              "constraint_note": "Только компактные 2.5\" SATA диски"},
         ],
         "segments": [
-            {"id": "Enterprise / Серверные SATA",            "label": "🏢 Enterprise SATA"},
-            {"id": "NAS / RAID (24/7)",                      "label": "🏠 NAS / RAID"},
-            {"id": "Видеонаблюдение (24/7)",                 "label": "📹 Видеонаблюдение"},
-            {"id": "Десктоп 3.5\" (ПК / Архив)",             "label": "🖥️ Десктоп 3.5\""},
-            {"id": "Ноутбук / Компакт 2.5\"",                "label": "💻 2.5\" SATA"},
-            {"id": "Внешние USB HDD",                        "label": "🔌 Внешние USB"},
-            {"id": "Серверные SAS / SCSI / 10K–15K",         "label": "🗄️ Сервер SAS"},
-            {"id": "Рефарб / OEM без гарантии (Риск Б/У)",   "label": "⚠️ Риск Б/У / Рефарб"},
+            {"id": "Enterprise / Серверные SATA",            "label": "Enterprise SATA"},
+            {"id": "NAS / RAID (24/7)",                      "label": "NAS / RAID"},
+            {"id": "Видеонаблюдение (24/7)",                 "label": "Видеонаблюдение"},
+            {"id": "Десктоп 3.5\" (ПК / Архив)",             "label": "Десктоп 3.5\""},
+            {"id": "Ноутбук / Компакт 2.5\"",                "label": "2.5\" SATA"},
+            {"id": "Внешние USB HDD",                        "label": "Внешние USB"},
+            {"id": "Серверные SAS / SCSI / 10K–15K",         "label": "Сервер SAS"},
+            {"id": "Рефарб / OEM без гарантии (Риск Б/У)",   "label": "Риск Б/У / Рефарб"},
         ],
         "budget_chips": [
             {"val": 60000, "label": "до 60k"}, {"val": 130000, "label": "до 130k"},
@@ -454,14 +472,14 @@ def analyze_hdds():
             {"id": "tr",  "label": "Индекс доверия"},
         ],
         "f1_label": "Объём", "f2_label": "Форм-фактор",
-        "f3_label": "🧲 Запись CMR/SMR",
+        "f3_label": "Запись CMR/SMR",
         "f3_options": [
             ["ALL", "Любая"],
-            ["CMR", "🛡️ Только CMR"],
-            ["SMR", "⚠️ SMR (черепичная)"],
+            ["CMR", "Только CMR"],
+            ["SMR", "SMR (черепичная)"],
             ["Не указано", "Не указано"],
         ],
-        "b1_label": "🛡️ Только CMR (без SMR)", "b2_label": "🏢 Класс 24/7 (NAS / CCTV / Ent)",
+        "b1_label": "Только CMR (без SMR)", "b2_label": "Класс 24/7 (NAS / CCTV / Ent)",
         "grp_label": "Класс", "diamond_group": "Enterprise",
         "cols": ["Объём / ₸ за ТБ", "Запись / RPM", "Класс / Ресурс", "Форм-фактор / Серия"],
         "color_map": {
@@ -470,15 +488,15 @@ def analyze_hdds():
             "Внешний USB": "#6366f1", "Сервер SAS": "#ec4899", "Риск Б/У": "#ef4444",
         },
         "flag_text": {
-            "smr_warning": "⚠️ Черепичная запись SMR — сильные просадки скорости при длительной записи и в RAID",
-            "smr_nas_trap": "🚫 WD Red серии EFAX использует SMR! Не подходит для NAS/ZFS/RAID (выбирайте Red Plus EFPX/EFZZ)",
-            "sas_mislabeled_fixed": "🚫 Карточка Kaspi ошибочно указала SATA, но по парт-номеру это серверный SAS (не подключится к обычной материнской плате)",
-            "cap_typo_fixed": "🔧 Опечатка объёма на Kaspi исправлена по точному парт-номеру производителя",
-            "refurb_oem_risk": "⚠️ Неофициальный OEM / бренд-перемаркировка (ALIHDD / Blackview / без бренда) — высокий риск б/у или рефарба",
-            "rpm_rescued": "ℹ️ Обороты (RPM) не указаны на Kaspi — восстановлены из даташита линейки",
-            "rpm_fixed": "🔧 Опечатка оборотов на Kaspi (7200 об/мин) исправлена по даташиту модели",
-            "cmr_estimated": "ℹ️ Технология записи CMR/SMR не подтверждена по парт-номеру",
-            "specs_from_title_rescued": "ℹ️ Неполные характеристики Kaspi восстановлены из названия и парт-номера",
+            "smr_warning": "Черепичная запись SMR — сильные просадки скорости при длительной записи и в RAID",
+            "smr_nas_trap": "WD Red серии EFAX использует SMR! Не подходит для NAS/ZFS/RAID (выбирайте Red Plus EFPX/EFZZ)",
+            "sas_mislabeled_fixed": "Карточка ошибочно указала SATA, но по парт-номеру это серверный SAS (не подключится к обычной материнской плате)",
+            "cap_typo_fixed": "Опечатка объёма исправлена по точному парт-номеру производителя",
+            "refurb_oem_risk": "Неофициальный OEM / бренд-перемаркировка (ALIHDD / Blackview / без бренда) — высокий риск б/у или рефарба",
+            "rpm_rescued": "Обороты (RPM) не указаны на карточке — восстановлены из даташита линейки",
+            "rpm_fixed": "Опечатка оборотов (7200 об/мин) исправлена по даташиту модели",
+            "cmr_estimated": "Технология записи CMR/SMR не подтверждена по парт-номеру",
+            "specs_from_title_rescued": "Неполные характеристики восстановлены из названия и парт-номера",
         },
         "audit_labels": {
             "spam_non_hdd_filtered": "Спам-карточек (LUCC) и ошибочных SSD/IDE удалено",
@@ -501,9 +519,10 @@ def analyze_hdds():
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     cmr_cnt = sum(1 for r in records if r["main"] and r["b1"] and not r["susp"] and not r["dup"])
     smr_cnt = sum(1 for r in records if r["main"] and r["f3"] == "SMR" and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"База CMR/SMR по парт-номерам · {cmr_cnt} CMR · {smr_cnt} SMR · отсеяны LUCC-спам, SAS и рефарбы",
+        "summary_note": f"{store_note}База CMR/SMR по парт-номерам · {cmr_cnt} CMR · {smr_cnt} SMR · отсеяны LUCC-спам, SAS и рефарбы",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("hdds", cfg, records, audit)

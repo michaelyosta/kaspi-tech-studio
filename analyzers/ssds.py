@@ -82,7 +82,10 @@ SSD_TIER1_BRANDS = {"samsung", "western digital", "wd", "crucial", "kingston", "
 
 
 def analyze_ssds():
-    raw = load_raw("ssds")
+    kaspi_raw = load_raw("ssds")
+    dns_raw = load_raw("dns_ssds")
+    raw = kaspi_raw + dns_raw
+    dns_loaded = len(dns_raw)
     audit_c = Counter()
     audit_ex: dict[str, list] = {}
     records = []
@@ -97,20 +100,25 @@ def analyze_ssds():
         price = int(r.get("price") or 0)
         if price <= 0:
             continue
+        store = str(r.get("store") or "Kaspi.kz")
+        subcat = str(r.get("subcat") or "")
         title = str(r.get("title") or "")
         brand = str(r.get("brand") or "").strip() or "Без бренда"
         t_low = title.lower()
         b_low = brand.lower()
         flags = []
 
-        ff_raw = gspec(r, "hard drives*form factor", "Форм-фактор")
-        cap_raw = gspec(r, "hard drives*capacity", "Емкость")
-        iface_raw = gspec(r, "hard drives*interfaces", "Интерфейсы")
-        flash_raw = gspec(r, "hard drives*flash memory type", "Тип флэш-памяти")
-        read_raw = gspec(r, "hard drives*speed reading", "hard drives*average access speed #reading#", "Скорость чтения")
-        write_raw = gspec(r, "hard drives*recording speed", "hard drives*average access speed #recording#", "Скорость записи")
-        add_raw = gspec(r, "hard drives*additional information", "Дополнительная информация")
+        ff_raw = gspec(r, "hard drives*form factor", "Форм-фактор") or subcat
+        cap_raw = gspec(r, "hard drives*capacity", "Объем накопителя", "Емкость")
+        iface_raw = gspec(r, "hard drives*interfaces", "Интерфейс", "Интерфейсы", "Физический интерфейс")
+        flash_raw = gspec(r, "hard drives*flash memory type", "Тип чипов памяти", "Структура памяти", "Тип флэш-памяти")
+        read_raw = gspec(r, "hard drives*speed reading", "hard drives*average access speed #reading#", "Максимальная скорость последовательного чтения", "Скорость последовательного чтения", "Скорость чтения")
+        write_raw = gspec(r, "hard drives*recording speed", "hard drives*average access speed #recording#", "Максимальная скорость последовательной записи", "Скорость последовательной записи", "Скорость записи")
+        add_raw = gspec(r, "hard drives*additional information", "Особенности, дополнительно", "Дополнительная информация", "Особенности")
         mtbf_raw = gspec(r, "hard drives*mtbf", "Время наработки на отказ")
+        tbw_spec_raw = gspec(r, "Максимальный ресурс записи (TBW)", "TBW")
+        dram_spec_raw = gspec(r, "DRAM буфер").lower()
+        rad_spec_raw = gspec(r, "Радиатор в комплекте", "Радиатор охлаждения", "Наличие радиатора").lower()
         full = f"{title} | {ff_raw} | {iface_raw} | {flash_raw} | {add_raw}".lower()
 
         # Parse capacity in GB
@@ -153,7 +161,7 @@ def analyze_ssds():
         is_external = any(k in full for k in ("внешн", "portable", "usb 3", "usb-c", "type-c", "t7 shield", "t7 touch", "t9 ", "extreme portable", "xs1000", "xs2000")) and ("m.2" not in ff_raw.lower()) and not (ff_raw == "2.5" and "sata" in iface_raw.lower() and "usb" not in iface_raw.lower())
 
         # Determine true NVMe Gen (fix Kaspi fake PCIe 5.0 when read < 9000 MB/s like 990 EVO or ADATA S60!)
-        is_m2 = "m.2" in ff_raw.lower() or "nvme" in full or "2280" in t_low or "2230" in t_low
+        is_m2 = (subcat.upper() == "M.2") or "m.2" in ff_raw.lower() or "nvme" in full or "2280" in t_low or "2230" in t_low
         if is_external:
             iface_clean = "USB / Внешний"
         elif is_enterprise:
@@ -200,25 +208,30 @@ def analyze_ssds():
                 nand_cls, has_dram, ctrl_sc, tbw_per_tb = "TLC (HMB)", False, (70 if b_low in SSD_TIER1_BRANDS else 50), 500
             elif "tlc" in fl_low or "v-nand" in fl_low:
                 # High-speed Tier-1 PCIe 4/5 >= 7000 MB/s often has DRAM or top HMB
-                if iface_clean == "PCIe 5.0" and (r_spd or 0) >= 10000:
+                if dram_spec_raw in ("есть", "да", "true"):
+                    nand_cls, has_dram, ctrl_sc, tbw_per_tb = "TLC + DRAM", True, 90, 650
+                elif iface_clean == "PCIe 5.0" and (r_spd or 0) >= 10000:
                     nand_cls, has_dram, ctrl_sc, tbw_per_tb = "TLC + DRAM", True, 90, 650
                 else:
                     nand_cls, has_dram, ctrl_sc, tbw_per_tb = "TLC (HMB)", False, (72 if b_low in SSD_TIER1_BRANDS else 52), 500
             else:
-                if b_low in SSD_TIER1_BRANDS and iface_clean in ("PCIe 5.0", "PCIe 4.0") and (r_spd or 0) >= 6500:
+                if dram_spec_raw in ("есть", "да", "true") and "qlc" not in fl_low:
+                    nand_cls, has_dram, ctrl_sc, tbw_per_tb = "TLC + DRAM", True, 86, 600
+                elif b_low in SSD_TIER1_BRANDS and iface_clean in ("PCIe 5.0", "PCIe 4.0") and (r_spd or 0) >= 6500:
                     nand_cls, has_dram, ctrl_sc, tbw_per_tb = "TLC (HMB)", False, 76, 550
                 else:
                     nand_cls, has_dram, ctrl_sc, tbw_per_tb = "Не указано", False, (58 if b_low in SSD_TIER1_BRANDS else 34), 320
 
-        # Parse explicit TBW if mentioned in additional info
+        # Parse explicit TBW if mentioned in dedicated spec or additional info
+        m_tbw_spec = parse_num(tbw_spec_raw)
         m_tbw = re.search(r"(?:tbw|ресурс)[^\d]{0,12}(\d{2,5})", add_raw.lower())
-        tbw_val = int(m_tbw.group(1)) if m_tbw else int(round(tbw_per_tb * (cap_gb / 1000.0)))
+        tbw_val = int(round(m_tbw_spec)) if (m_tbw_spec and m_tbw_spec >= 20) else (int(m_tbw.group(1)) if m_tbw else int(round(tbw_per_tb * (cap_gb / 1000.0))))
         eff_tbw_per_tb = tbw_val / max(0.25, cap_gb / 1000.0)
 
         # Estimate default speeds if missing
         r_v = r_spd or (12000.0 if iface_clean == "PCIe 5.0" else (5000.0 if iface_clean == "PCIe 4.0" else (2500.0 if iface_clean == "PCIe 3.0" else (1000.0 if is_external else 520.0))))
         w_v = w_spd or (r_v * 0.85)
-        has_heatsink = any(k in full for k in ("heatsink", "радиатор", "with heat", "охлажден", "ps5", "lpx")) or bool(re.search(r"mz-v\w+cw\b", t_low))
+        has_heatsink = (rad_spec_raw in ("есть", "да", "true")) or any(k in full for k in ("heatsink", "радиатор", "with heat", "охлажден", "ps5", "lpx")) or bool(re.search(r"mz-v\w+cw\b", t_low))
 
         # 8 orthogonal sub-scores (0..100) — PURE quality, NO price!
         # 1. Capacity (log scale 120GB -> 4TB+)
@@ -265,7 +278,8 @@ def analyze_ssds():
             rec_aud("scam_ssd_detected", title, price, f"Подозрительно дешёвый ноунейм SSD {cap_disp} за {price:,} ₸")
 
         rat = float(r.get("rating") or 0.0)
-        rev = int(r.get("reviews_count") or 0)
+        rc_raw = r.get("reviews_count")
+        rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, SSD_TIER1_BRANDS)
         is_susp = is_scam or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
@@ -279,7 +293,7 @@ def analyze_ssds():
         if has_heatsink:
             hl_parts.append("Радиатор")
 
-        tbw_disp = f"{tbw_val} TBW ({int(eff_tbw_per_tb)} TBW/ТБ)" if (m_tbw or db_hit) else f"~{tbw_val} TBW ({int(eff_tbw_per_tb)} TBW/ТБ)"
+        tbw_disp = f"{tbw_val} TBW ({int(eff_tbw_per_tb)} TBW/ТБ)" if (m_tbw_spec or m_tbw or db_hit) else f"~{tbw_val} TBW ({int(eff_tbw_per_tb)} TBW/ТБ)"
         sp = [
             ["Объём / Форм-фактор", f"{cap_disp} · {ff_raw or '—'}"],
             ["Интерфейс", iface_clean + (f" ({iface_raw})" if iface_raw and iface_clean.lower() not in iface_raw.lower() else "")],
@@ -290,11 +304,15 @@ def analyze_ssds():
         ]
         if add_raw:
             sp.append(["Дополнительно", add_raw[:220]])
+        if r.get("avail"):
+            sp.append(["Наличие (DNS)", str(r["avail"])])
 
-        mkey = make_mkey(brand, title, f"{cap_bucket}|{iface_clean}|{'hs' if has_heatsink else 'no'}")
+        base_mk = make_mkey(brand, title, f"{cap_bucket}|{iface_clean}|{'hs' if has_heatsink else 'no'}")
+        mkey = f"{store}|{base_mk}" if base_mk else None
 
-        records.append({
+        rec = {
             "id": str(r["id"]), "n": title, "b": brand, "u": r["url"], "p": price,
+            "st": store,
             "main": is_main, "seg": seg, "grp": grp, "tr": tr, "susp": is_susp,
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
@@ -306,33 +324,37 @@ def analyze_ssds():
             "sp": sp,
             "s": [score_cap, score_spd, score_nand, score_tbw, score_iface, score_ctrl, score_cool, score_brand],
             "_mkey": mkey,
-        })
+        }
+        old_p = r.get("old_price")
+        if isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(old_p) > price:
+            rec["op"] = int(old_p)
+        records.append(rec)
 
     cfg = {
-        "slug": "ssds", "title": "SSD-накопители Kaspi", "icon": "💾",
-        "all_main_label": "💾 Все потребительские SSD",
-        "search_placeholder": "Поиск: Samsung 990 Pro, KC3000, SN850X, NM790, Crucial T500, 2 ТБ, Gen5...",
+        "slug": "ssds", "title": "SSD-накопители (Kaspi + DNS)" if dns_loaded else "SSD-накопители Kaspi", "icon": "ssds",
+        "all_main_label": "Все потребительские SSD",
+        "search_placeholder": "Поиск: Samsung 990 Pro, KC3000, SN850X, NM790, Crucial T500, 2 ТБ, Gen5, DNS...",
         "score_labels": [
             "Объём (ГБ / ТБ)", "Скорость (МБ/с)", "Память и DRAM-буфер",
             "Ресурс (TBW/ТБ)", "Интерфейс (PCIe 5/4/SATA)", "Контроллер (IOPS/SLC)",
             "Радиатор / Форм-фактор", "Бренд и надёжность"
         ],
         "presets": [
-            {"id": "balanced", "label": "⚖️ Универсальный",      "w": [20, 18, 20, 12, 10, 10, 4, 6]},
-            {"id": "pro",      "label": "🛡️ Надёжность (TLC+DRAM)", "w": [14, 14, 30, 18,  6, 10, 2, 6],
+            {"id": "balanced", "label": "Универсальный",      "w": [20, 18, 20, 12, 10, 10, 4, 6]},
+            {"id": "pro",      "label": "Надёжность (TLC+DRAM)", "w": [14, 14, 30, 18,  6, 10, 2, 6],
              "constraints": {"b1": True}, "constraint_note": "Только накопители с DRAM-буфером"},
-            {"id": "gaming",   "label": "🎮 Игры / PS5 / Скорость","w": [22, 26, 14,  8, 14,  8, 6, 2]},
-            {"id": "capacity", "label": "📦 Макс. объём (2–4 ТБ)", "w": [40, 14, 14, 12,  8,  6, 2, 4],
+            {"id": "gaming",   "label": "Игры / PS5 / Скорость","w": [22, 26, 14,  8, 14,  8, 6, 2]},
+            {"id": "capacity", "label": "Макс. объём (2–4 ТБ)", "w": [40, 14, 14, 12,  8,  6, 2, 4],
              "constraints": {"min_m2": 1900}, "constraint_note": "Только накопители объёмом от 2 ТБ и выше"},
-            {"id": "upgrade",  "label": "💿 Апгрейд / ОС",         "w": [16, 12, 24, 16,  6, 12, 4, 10]},
+            {"id": "upgrade",  "label": "Апгрейд / ОС",         "w": [16, 12, 24, 16,  6, 12, 4, 10]},
         ],
         "segments": [
-            {"id": "M.2 PCIe 5.0 (Флагманы)",              "label": "🚀 PCIe 5.0"},
-            {"id": "M.2 PCIe 4.0 (Игры / ОС)",             "label": "⚡ PCIe 4.0"},
-            {"id": "M.2 PCIe 3.0",                         "label": "💨 PCIe 3.0"},
-            {"id": "2.5\" SATA (Апгрейд)",                 "label": "💿 2.5\" SATA"},
-            {"id": "Внешние / Портативные USB",            "label": "🔌 Внешние USB"},
-            {"id": "Серверные / Архив (U.2 / SAS / mSATA)","label": "🏢 Сервер / Архив"},
+            {"id": "M.2 PCIe 5.0 (Флагманы)",              "label": "PCIe 5.0"},
+            {"id": "M.2 PCIe 4.0 (Игры / ОС)",             "label": "PCIe 4.0"},
+            {"id": "M.2 PCIe 3.0",                         "label": "PCIe 3.0"},
+            {"id": "2.5\" SATA (Апгрейд)",                 "label": "2.5\" SATA"},
+            {"id": "Внешние / Портативные USB",            "label": "Внешние USB"},
+            {"id": "Серверные / Архив (U.2 / SAS / mSATA)","label": "Сервер / Архив"},
         ],
         "budget_chips": [
             {"val": 40000, "label": "до 40k"}, {"val": 80000, "label": "до 80k"},
@@ -345,15 +367,15 @@ def analyze_ssds():
             {"id": "tr",  "label": "Индекс доверия"},
         ],
         "f1_label": "Объём", "f2_label": "Интерфейс",
-        "f3_label": "🧬 Память",
+        "f3_label": "Память",
         "f3_options": [
             ["ALL", "Любая"],
-            ["TLC + DRAM", "🏆 TLC + DRAM"],
+            ["TLC + DRAM", "TLC + DRAM"],
             ["TLC (HMB)", "TLC (HMB / без DRAM)"],
-            ["QLC", "⚠️ QLC"],
+            ["QLC", "QLC"],
             ["Не указано", "Не указано"],
         ],
-        "b1_label": "🏆 С DRAM-буфером", "b2_label": "❄️ С радиатором",
+        "b1_label": "С DRAM-буфером", "b2_label": "С радиатором",
         "grp_label": "Тип", "diamond_group": "NVMe PCIe 5.0",
         "cols": ["Объём", "Скорость", "Память / DRAM", "Интерфейс / TBW"],
         "color_map": {
@@ -361,9 +383,9 @@ def analyze_ssds():
             "SATA": "#94a3b8", "Внешний USB": "#7c3aed", "Сервер / Архив": "#ec4899",
         },
         "flag_text": {
-            "qlc_warning": "⚠️ QLC-память или лотерея контроллеров — низкий ресурс и просадки скорости при заполнении",
-            "gen5_speed_fixed": "🔧 Заявлен PCIe 5.0 при скорости PCIe 4.0 (<8500 МБ/с) — приведён к реальному классу",
-            "scam_ssd_detected": "🚫 Подозрительно дешёвый ноунейм SSD большого объёма (риск фейк-ёмкости)",
+            "qlc_warning": "QLC-память или лотерея контроллеров — низкий ресурс и просадки скорости при заполнении",
+            "gen5_speed_fixed": "Заявлен PCIe 5.0 при скорости PCIe 4.0 (<8500 МБ/с) — приведён к реальному классу",
+            "scam_ssd_detected": "Подозрительно дешёвый ноунейм SSD большого объёма (риск фейк-ёмкости)",
         },
         "audit_labels": {
             "nand_dram_rescued": "TLC/DRAM/QLC распознано из базы моделей",
@@ -377,9 +399,10 @@ def analyze_ssds():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     dram_cnt = sum(1 for r in records if r["main"] and r["b1"] and not r["susp"] and not r["dup"])
+    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
-        "summary_note": f"База TLC/DRAM/QLC · {dram_cnt} моделей с DRAM-буфером · отсеяны U.2/SAS",
+        "summary_note": f"{store_note}База TLC/DRAM/QLC · {dram_cnt} моделей с DRAM-буфером · отсеяны U.2/SAS",
         "counts": dict(audit_c), "examples": audit_ex,
     }
     save_category_outputs("ssds", cfg, records, audit)

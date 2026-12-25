@@ -54,16 +54,40 @@ VERIFIED_PSU_RULES: list[tuple[str | None, re.Pattern, str]] = [
 ]
 
 
+def _mspec(r: dict, *keys: str) -> str:
+    """Read first non-empty value from top-level monitor dict or DNS specs_by_name / specs."""
+    by_name = r.get("specs_by_name") or {}
+    by_code = r.get("specs") or {}
+    for k in keys:
+        v = r.get(k)
+        if v not in (None, ""):
+            return str(v).strip()
+        if k in by_name and by_name[k] not in (None, ""):
+            return str(by_name[k]).strip()
+        if k in by_code and by_code[k] not in (None, ""):
+            return str(by_code[k]).strip()
+    return ""
+
+
+def _is_yes(val: str | None) -> bool:
+    if not val:
+        return False
+    vl = str(val).strip().lower()
+    return vl in ("true", "есть", "да", "1")
+
+
 def detect_psu_info(r: dict, cache_rec: dict | None, device_class: str) -> tuple[str, str, str, float | None]:
     """
     Determine monitor power supply type honestly with explicit source attribution.
     Returns: (psu_type, psu_source, power_consumption_str, weight_kg)
     """
     c = cache_rec or {}
-    psu_raw = str(c.get("psu_raw") or "").strip()
-    pwr_raw = str(c.get("power_consumption_raw") or "").strip()
-    wt_raw = str(c.get("weight_raw") or "").strip()
-    iface = str(c.get("interfaces_raw") or r.get("interfaces_raw") or "").strip()
+    store = str(r.get("store") or "Kaspi.kz")
+    store_src = "DNS-Shop.kz" if store == "DNS-Shop.kz" else "Kaspi"
+    psu_raw = str(c.get("psu_raw") or _mspec(r, "Расположение блока питания", "psu_raw") or "").strip()
+    pwr_raw = str(c.get("power_consumption_raw") or _mspec(r, "Потребляемая мощность при работе") or "").strip()
+    wt_raw = str(c.get("weight_raw") or _mspec(r, "Вес монитора с подставкой", "Вес монитора без подставки") or "").strip()
+    iface = str(c.get("interfaces_raw") or _mspec(r, "Тип, версия и количество видеоразъемов", "interfaces_raw") or "").strip()
     add = str(c.get("additionally_raw") or r.get("additionally_raw") or "").strip()
     desc = str(c.get("description") or "").strip()
     specs = c.get("specs") or {}
@@ -71,12 +95,12 @@ def detect_psu_info(r: dict, cache_rec: dict | None, device_class: str) -> tuple
     if wt_kg is not None and (wt_kg < 0.3 or wt_kg > 50):
         wt_kg = None
 
-    # 1. Direct Kaspi specification field (`monitors*power supply unit`)
+    # 1. Direct Kaspi/DNS factory specification field
     pr_low = psu_raw.lower()
     if "встроен" in pr_low:
-        return "встроенный", "Kaspi", pwr_raw, wt_kg
+        return "встроенный", store_src, pwr_raw, wt_kg
     if "внешн" in pr_low:
-        return "внешний", "Kaspi", pwr_raw, wt_kg
+        return "внешний", store_src, pwr_raw, wt_kg
 
     # 2. Direct clues in other Kaspi fields (interfaces, power, additionally, description)
     specs_blob = " | ".join(f"{k}: {v}" for k, v in specs.items())
@@ -245,7 +269,16 @@ def classify_device(r: dict, diag: float | None, w: int | None, h: int | None) -
     return "desktop"
 
 
-def extract_ports_info(inputs: str | None, interfaces: str | None, additionally: str | None, title: str | None, force_usbc: bool = False, forced_pd: int | None = None):
+def extract_ports_info(
+    inputs: str | None,
+    interfaces: str | None,
+    additionally: str | None,
+    title: str | None,
+    force_usbc: bool = False,
+    forced_pd: int | None = None,
+    force_usbhub: bool = False,
+    kvm_extra: str | None = None,
+):
     combined = " ".join(filter(None, [inputs, interfaces])).lower()
     full_txt = " ".join(filter(None, [title, inputs, interfaces, additionally])).lower()
     tags = []
@@ -254,9 +287,10 @@ def extract_ports_info(inputs: str | None, interfaces: str | None, additionally:
     has_hdmi = "hdmi" in combined or "hdmi" in full_txt
     has_dp = "displayport" in combined or bool(re.search(r"\bdp\b", combined)) or "display port" in full_txt
     has_usbc = force_usbc or any(k in full_txt for k in ("type-c", "type c", "usb-c", "usb c", "thunderbolt"))
-    has_usbhub = bool(re.search(r"usb\s*[23]|usb[\s\-]?хаб|usb[\s\-]?hub|downstream", full_txt)) or ("usb" in combined and not has_usbc)
+    has_usbhub = force_usbhub or bool(re.search(r"usb\s*[23]|usb[\s\-]?хаб|usb[\s\-]?hub|downstream", full_txt)) or ("usb" in combined and not has_usbc)
     has_audio = any(k in combined for k in ("аудио", "jack", "3.5", "наушник", "audio"))
-    has_kvm = bool(re.search(r"\bkvm\b", full_txt))
+    # DNS keeps KVM inside specs_by_name["Дополнительно"] (additionally_raw is empty there) -> scan both
+    has_kvm = bool(re.search(r"\bkvm\b", full_txt) or re.search(r"\bkvm\b", str(kvm_extra or "").lower()))
 
     pd_watts = forced_pd
     if pd_watts is None:
@@ -308,16 +342,24 @@ def extract_ports_info(inputs: str | None, interfaces: str | None, additionally:
     return {
         "ports": summary,
         "has_usbc": has_usbc,
+        "has_usbhub": has_usbhub,
         "has_kvm": has_kvm,
         "pd_watts": pd_watts,
         "score_ports": min(score, 100.0),
     }
 
 
-def score_stand(height_adj: str | None, pivot_90: str | None, wall_mount: str | None) -> tuple[str, float, bool, bool, bool]:
-    h = str(height_adj).lower() == "true" if height_adj else False
-    p = str(pivot_90).lower() == "true" if pivot_90 else False
-    has_vesa = bool(wall_mount and str(wall_mount).lower() not in ("false", "нет", "none", "nan"))
+def score_stand(
+    height_adj: str | None,
+    pivot_90: str | None,
+    wall_mount: str | None,
+    swivel: str | None = None,
+) -> tuple[str, float, bool, bool, bool, bool]:
+    h = _is_yes(height_adj)
+    p = _is_yes(pivot_90)
+    sw = _is_yes(swivel)
+    wm = str(wall_mount or "").strip()
+    has_vesa = bool(wm and wm.lower() not in ("false", "нет", "none", "nan", "—", "-"))
     parts = []
     score = 15.0
     if h:
@@ -326,11 +368,14 @@ def score_stand(height_adj: str | None, pivot_90: str | None, wall_mount: str | 
     if p:
         score += 25.0
         parts.append("Поворот 90°")
+    if sw:
+        score += 8.0
+        parts.append("Поворотная")
     if not parts:
         parts.append("Только наклон")
     if has_vesa:
         score += 15.0
-    return ", ".join(parts), min(score, 100.0), h, p, has_vesa
+    return ", ".join(parts), min(score, 100.0), h, p, has_vesa, sw
 
 
 def normalize_model_key(
@@ -438,6 +483,11 @@ def main():
             for line in f:
                 if line.strip():
                     rec = json.loads(line)
+                    if rec.get("in_stock") is False or int(rec.get("price") or 0) <= 0:
+                        continue
+                    av_low = str(rec.get("avail") or "").lower()
+                    if "аналог" in av_low or "уведом" in av_low or "/product/analog/" in str(rec.get("url") or "").lower():
+                        continue
                     pid = str(rec.get("id"))
                     if pid in seen:
                         continue
@@ -510,7 +560,7 @@ def main():
         flags = []
 
         # 1. Diagonal + cm-as-inch fix
-        diag = parse_float(r.get("diagonal_raw"))
+        diag = parse_float(_mspec(r, "diagonal_raw", "Диагональ экрана (дюйм)", "Диагональ"))
         if diag is not None and (diag < 7 or diag > 85):
             diag = None
         if diag is not None and 50 <= diag <= 70 and re.search(r"2293|22\b|24\b", title.lower()):
@@ -520,8 +570,8 @@ def main():
             record_audit("diag_cm_fixed", title, price, f'{old_d}" → {diag}" (в карточке указаны сантиметры)')
 
         # 2. Resolution + typo / aspect-ratio sanity check
-        w, h = parse_resolution(r.get("resolution_raw"))
-        ar_raw = str(r.get("aspect_ratio_raw") or "")
+        w, h = parse_resolution(_mspec(r, "resolution_raw", "Максимальное разрешение", "Разрешение экрана"))
+        ar_raw = _mspec(r, "aspect_ratio_raw", "Соотношение сторон")
         if (w, h) == (1980, 860) and "16:9" in ar_raw:
             w, h = 1920, 1080
             flags.append("res_typo_fixed")
@@ -545,15 +595,21 @@ def main():
         elif device_class == "commercial":
             audit_counts["commercial_separated"] += 1
 
-        # 4. Raw refresh rate (allow up to 800Hz for 720Hz Dual-Mode!)
-        hz_raw = parse_float(r.get("refresh_rate_raw"))
+        # 4. Raw refresh rate (prefer native max-res refresh rate from DNS when available; allow up to 800Hz for 720Hz Dual-Mode!)
+        hz_raw = parse_float(_mspec(r, "Частота при максимальном разрешении", "refresh_rate_raw", "Частота обновления экрана", "Максимальная частота обновления экрана"))
         if hz_raw is not None and (hz_raw < 30 or hz_raw > 800):
             hz_raw = None
 
         # 5. Matrix type + Fake OLED catch + Mini-LED rescue
-        mat_raw = str(r.get("matrix_type_raw") or "")
+        mat_raw = _mspec(r, "Тип матрицы (подробно)", "matrix_type_raw", "Тип матрицы")
         mat_upper = mat_raw.upper()
         full_text = f"{title} | {mat_raw} | {add_raw}"
+        # Explicit factory Mini-LED claim (DNS: backlight type / matrix / additionally) is NOT a heuristic rescue
+        factory_miniled = bool(re.search(
+            r"mini[\s\-]?led",
+            " | ".join([_mspec(r, "Тип подсветки экрана"), mat_raw, _mspec(r, "Тип матрицы"), _mspec(r, "Дополнительно")]),
+            re.IGNORECASE,
+        ))
 
         matrix_type = "Не указано"
         matrix_sub = ""
@@ -598,14 +654,15 @@ def main():
                 matrix_sub = matrix_type
 
             # Rescue hidden Mini-LED models that Kaspi labeled as plain IPS / VA
-            if device_class == "desktop" and MINILED_REGEX.search(full_text):
+            if device_class == "desktop" and (factory_miniled or MINILED_REGEX.search(full_text)):
                 # Guard against false positive XTREON XT2769VD (no mini-led) or AOC U27U3CV
-                if "xt2769vd" not in title.lower():
+                if factory_miniled or "xt2769vd" not in title.lower():
                     base_mat = matrix_type if matrix_type in ("IPS", "VA") else "IPS"
                     matrix_type = "Mini-LED"
                     matrix_sub = f"Mini-LED {base_mat}"
-                    flags.append("miniled_rescued")
-                    record_audit("miniled_rescued", title, price, f"Был «{mat_raw or 'пусто'}» → Mini-LED ({base_mat})")
+                    if not factory_miniled:
+                        flags.append("miniled_rescued")
+                        record_audit("miniled_rescued", title, price, f"Был «{mat_raw or 'пусто'}» → Mini-LED ({base_mat})")
 
         # 6. Dual-Mode detection & native Hz extraction
         native_hz = hz_raw
@@ -642,7 +699,7 @@ def main():
                 record_audit(spec_fix["flag"], title, price, f"Частота {old_hz} → {native_hz} Гц (по спецификации)")
 
         # 7. Brightness sanitization + OLED SDR/HDR separation
-        bright_raw = parse_float(r.get("brightness_raw"))
+        bright_raw = parse_float(_mspec(r, "brightness_raw", "Яркость"))
         if bright_raw is not None and (bright_raw < 80 or bright_raw > 2500):
             bright_raw = None
         bright_clean = bright_raw
@@ -661,7 +718,7 @@ def main():
             brightness_mode = "HDR-пик"
 
         # 8. Contrast sanitization
-        contrast_raw = parse_contrast(r.get("contrast_raw"))
+        contrast_raw = parse_contrast(_mspec(r, "contrast_raw", "Контрастность"))
         contrast_clean = contrast_raw
         if matrix_type == "OLED":
             if contrast_clean is None or contrast_clean < 50_000:
@@ -673,33 +730,47 @@ def main():
             record_audit("dynamic_contrast_fixed", title, price, f"Динамич. контраст {int(old_cr):,}:1 → статика {int(contrast_clean)}:1".replace(",", " "))
 
         # 9. Response time
-        resp = parse_float(r.get("response_time_raw"))
+        resp = parse_float(_mspec(r, "response_time_raw", "Время отклика пикселя (GtG)", "Время отклика пикселя", "Время отклика пикселя (MPRT)"))
         if resp is not None and (resp <= 0 or resp > 50):
             resp = None
 
-        # 10. Ports & Stand (include versioned interfaces from PSU cache if available)
+        # 10. Ports & Stand (include DNS factory specs: exact video connector versions, USB-C PD wattage, USB hub, ergonomics, VESA!)
+        dns_video_ifaces = _mspec(r, "Тип, версия и количество видеоразъемов", "Видеоразъемы")
         cache_ifaces = " ".join(filter(None, [
+            dns_video_ifaces,
             r.get("interfaces_raw"),
             (cache_rec or {}).get("interfaces_raw"),
             ((cache_rec or {}).get("specs") or {}).get("monitors*inputs"),
         ]))
+        dns_pd_flag = _is_yes(_mspec(r, "Поддержка USB Power Delivery"))
+        dns_pd_w_num = parse_float(_mspec(r, "Мощность зарядки USB Power Delivery"))
+        dns_pd_w = int(round(dns_pd_w_num)) if (dns_pd_w_num and 15 <= dns_pd_w_num <= 240) else None
+        dns_usbhub_flag = _is_yes(_mspec(r, "USB-концентратор"))
+        forced_pd_val = (spec_fix.get("pd_watts") if (spec_fix and spec_fix.get("pd_watts")) else dns_pd_w)
         ports_info = extract_ports_info(
-            r.get("inputs_raw"),
+            _mspec(r, "inputs_raw", "Видеоразъемы"),
             cache_ifaces,
             r.get("additionally_raw") or (cache_rec or {}).get("additionally_raw"),
             title,
-            force_usbc=bool(spec_fix and spec_fix.get("add_usbc")),
-            forced_pd=spec_fix.get("pd_watts") if spec_fix else None,
+            force_usbc=bool((spec_fix and spec_fix.get("add_usbc")) or dns_pd_flag or dns_pd_w),
+            forced_pd=forced_pd_val,
+            force_usbhub=dns_usbhub_flag,
+            kvm_extra=_mspec(r, "Дополнительно"),
         )
-        stand_str, stand_score, has_height, has_pivot, has_vesa = score_stand(
-            r.get("height_adj_raw"), r.get("pivot_90_raw"), r.get("wall_mount_raw")
+        vesa_raw = _mspec(r, "Размер VESA", "wall_mount_raw")
+        vesa_size = vesa_raw if (vesa_raw and vesa_raw.lower() not in ("false", "нет", "none", "nan", "—", "-")) else ""
+        stand_str, stand_score, has_height, has_pivot, has_vesa, has_swivel = score_stand(
+            _mspec(r, "Регулировка по высоте", "height_adj_raw"),
+            _mspec(r, "Поворот на 90° (портретный режим)", "pivot_90_raw"),
+            vesa_raw,
+            _mspec(r, "Поворотная подставка"),
         )
         psu_type, psu_source, power_consumption, weight_kg = detect_psu_info(r, cache_rec, device_class)
         if psu_type == "встроенный":
             audit_counts["psu_internal_found"] += 1
         elif psu_type == "внешний":
             audit_counts["psu_external_found"] += 1
-        if psu_source.startswith("Kaspi"):
+        if psu_source.startswith("Kaspi") or psu_source == "DNS-Shop.kz":
             audit_counts["psu_explicit_kaspi"] += 1
         elif psu_type in ("встроенный", "внешний"):
             audit_counts["psu_inferred_spec"] += 1
@@ -839,6 +910,8 @@ def main():
 
         # 11g. Trust / Confidence Score (separate from Hardware Index)
         rev_cnt = r.get("reviews_count")
+        if rev_cnt is None:
+            rev_cnt = r.get("reviews")
         rev_n = int(rev_cnt) if (rev_cnt is not None and not (isinstance(rev_cnt, float) and math.isnan(rev_cnt))) else 0
         rat_v = float(r.get("rating") or 0.0)
         # Bayesian smoothed rating (prior 4.3 with weight 5)
@@ -883,6 +956,8 @@ def main():
             2,
         )
 
+        old_p = r.get("old_price")
+        op_val = int(round(float(old_p))) if (isinstance(old_p, (int, float)) and not isinstance(old_p, bool) and int(round(float(old_p))) > int(price)) else np.nan
         row_dict = {
             "id": pid,
             "store": str(r.get("store") or "Kaspi.kz"),
@@ -890,6 +965,7 @@ def main():
             "brand": brand,
             "url": r.get("url"),
             "price": int(price),
+            "old_price": op_val,
             "device_class": device_class,
             "monitor_index": monitor_index,
             "trust_score": trust_score,
@@ -901,7 +977,7 @@ def main():
             "pixels": pixels,
             "ppi": round(ppi, 1) if ppi else None,
             "is_ultrawide": is_uw,
-            "curved": str(r.get("curved_raw") or "").lower() == "true",
+            "curved": _is_yes(_mspec(r, "curved_raw", "Изогнутый экран")),
             "matrix_type": matrix_type,
             "matrix_sub": matrix_sub,
             "matrix_raw": mat_raw,
@@ -918,17 +994,20 @@ def main():
             "response_time_ms": resp,
             "ports": ports_info["ports"],
             "has_usbc": ports_info["has_usbc"],
+            "has_usb_hub": ports_info["has_usbhub"],
             "has_kvm": ports_info["has_kvm"],
             "pd_watts": ports_info["pd_watts"],
             "stand_adjustment": stand_str,
             "height_adj": has_height,
             "pivot_90": has_pivot,
+            "swivel": has_swivel,
             "has_vesa": has_vesa,
+            "vesa_size": vesa_size,
             "psu_type": psu_type,
             "psu_source": psu_source,
             "power_consumption": power_consumption,
             "weight_kg": weight_kg,
-            "sync_tech": r.get("sync_tech_raw") or "",
+            "sync_tech": _mspec(r, "sync_tech_raw", "Технология динамического обновления экрана"),
             "additionally": add_raw,
             "rating": rat_v,
             "reviews_count": rev_n,
@@ -988,13 +1067,13 @@ def main():
 
     # Save CSV, Pareto CSV, Excel, Audit JSON
     export_cols = [
-        "id", "store", "name", "brand", "url", "price", "device_class", "segment",
+        "id", "store", "name", "brand", "url", "price", "old_price", "device_class", "segment",
         "monitor_index", "trust_score", "is_pareto", "is_segment_pareto",
         "is_suspicious", "is_duplicate", "cheaper_twin_price", "data_flags",
         "diagonal_inch", "resolution", "ppi", "is_ultrawide", "curved",
         "matrix_type", "matrix_sub", "refresh_rate_hz", "is_dual_mode", "dual_mode_hz", "dual_mode_label",
         "brightness_cdm2", "brightness_mode", "contrast_ratio", "response_time_ms",
-        "ports", "has_usbc", "has_kvm", "pd_watts", "stand_adjustment", "height_adj", "pivot_90", "has_vesa",
+        "ports", "has_usbc", "has_usb_hub", "has_kvm", "pd_watts", "stand_adjustment", "height_adj", "pivot_90", "swivel", "has_vesa", "vesa_size",
         "psu_type", "psu_source", "power_consumption", "weight_kg",
         "rating", "reviews_count",
         "score_clarity", "score_panel", "score_refresh", "score_brightness",
