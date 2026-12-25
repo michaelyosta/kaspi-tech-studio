@@ -358,13 +358,17 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
   <div class="drawer-backdrop" id="drawerBackdrop"></div>
   <aside class="drawer" id="inspectorDrawer">
     <div class="drawer-head">
-      <div style="min-width:0;">
+      <div style="min-width:0;flex:1;">
         <div id="insBadges" style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;"></div>
         <h2 id="insTitle"></h2>
         <div id="insSub" style="font-size:12px;color:var(--muted);margin-top:4px;"></div>
       </div>
-      <button type="button" class="close-x" id="btnCloseDrawer" aria-label="Закрыть">${uiSvg("x", 14)}</button>
+      <div class="drawer-win-controls">
+        <button type="button" class="close-x report-flag-btn" id="btnReportError" aria-label="Сообщить об ошибке" title="Сообщить об ошибке" aria-expanded="false" aria-controls="reportPopover">${uiSvg("flag", 14)}</button>
+        <button type="button" class="close-x" id="btnCloseDrawer" aria-label="Закрыть">${uiSvg("x", 14)}</button>
+      </div>
     </div>
+    <div class="report-popover" id="reportPopover" hidden></div>
     <div class="drawer-body" id="insBody"></div>
   </aside>
 
@@ -576,7 +580,167 @@ export function mountCategory(root, { slug, payload, methodology }) {
     syncModalBodyClass();
   }
 
+  let reportAutoCloseTimer = null;
+  let reportCurrentItem = null;
+  let reportSelectedReason = "wrong_spec";
+
+  function closeReportPopover() {
+    if (reportAutoCloseTimer !== null) {
+      clearTimeout(reportAutoCloseTimer);
+      reportAutoCloseTimer = null;
+    }
+    const pop = $("reportPopover");
+    const btn = $("btnReportError");
+    if (pop) {
+      pop.hidden = true;
+      pop.classList.remove("open");
+      pop.innerHTML = "";
+    }
+    if (btn) {
+      btn.setAttribute("aria-expanded", "false");
+      btn.classList.remove("active");
+    }
+  }
+
+  function openReportPopover() {
+    const pop = $("reportPopover");
+    const btn = $("btnReportError");
+    const d = reportCurrentItem;
+    if (!pop || !d) return;
+    if (reportAutoCloseTimer !== null) {
+      clearTimeout(reportAutoCloseTimer);
+      reportAutoCloseTimer = null;
+    }
+    const specEntries = (d.sp || []).map(([k, v]) => [cleanText(k), cleanText(v)]).filter(([k]) => k);
+    const reasonDefs = [
+      ["price_outdated", "Цена устарела"],
+      ["wrong_spec", "Неверная характеристика"],
+      ["duplicate", "Дубль / другая модель"],
+      ["scam_spam", "Спам / фейк"],
+      ["other", "Другое"],
+    ];
+    reportSelectedReason = "price_outdated";
+    const chipsHtml = reasonDefs
+      .map(([code, label]) => `<button type="button" class="report-chip${code === reportSelectedReason ? " active" : ""}" data-report-reason="${esc(code)}">${esc(label)}</button>`)
+      .join("");
+    const fieldOpts = specEntries
+      .map(([k], idx) => `<option value="${idx}">${esc(k)}</option>`)
+      .join("") + `<option value="__other__">Другое поле</option>`;
+
+    pop.innerHTML = `
+      <div class="report-chips" role="radiogroup" aria-label="Причина">${chipsHtml}</div>
+      <div class="report-spec-row" id="reportSpecRow" hidden>
+        <select id="reportFieldSelect" class="report-input" aria-label="Поле">${fieldOpts}</select>
+        <input type="text" id="reportSuggested" class="report-input" maxlength="240" placeholder="Правильное значение (необязательно)" />
+      </div>
+      <input type="text" id="reportNote" class="report-input" maxlength="500" placeholder="Короткий комментарий (необязательно)" />
+      <input type="text" id="reportWebsite" tabindex="-1" autocomplete="off" aria-hidden="true" style="display:none" />
+      <div class="report-actions">
+        <span class="report-status" id="reportStatus" role="status" aria-live="polite"></span>
+        <div class="report-btns">
+          <button type="button" class="btn-sm" id="btnReportCancel">Отмена</button>
+          <button type="button" class="btn-primary btn-sm" id="btnReportSubmit">Отправить</button>
+        </div>
+      </div>`;
+
+    const specRow = $("reportSpecRow");
+    pop.querySelectorAll("[data-report-reason]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        reportSelectedReason = chip.dataset.reportReason || "other";
+        pop.querySelectorAll("[data-report-reason]").forEach((el) => {
+          el.classList.toggle("active", el === chip);
+        });
+        if (specRow) specRow.hidden = reportSelectedReason !== "wrong_spec";
+      });
+    });
+
+    $("btnReportCancel")?.addEventListener("click", closeReportPopover);
+    $("btnReportSubmit")?.addEventListener("click", async () => {
+      const submitBtn = $("btnReportSubmit");
+      const statusEl = $("reportStatus");
+      if (!submitBtn || !reportCurrentItem) return;
+      const item = reportCurrentItem;
+      let fieldName = "";
+      let currentValue = "";
+      let suggestedValue = "";
+      if (reportSelectedReason === "wrong_spec") {
+        const selVal = $("reportFieldSelect")?.value || "";
+        if (selVal === "__other__") {
+          fieldName = "Другое поле";
+        } else {
+          const entry = specEntries[Number(selVal)];
+          if (entry) {
+            fieldName = entry[0];
+            currentValue = entry[1];
+          }
+        }
+        suggestedValue = ($("reportSuggested")?.value || "").trim();
+      }
+      const payload = {
+        category: activeSlug,
+        item_id: String(item.id || ""),
+        item_title: String(item.n || ""),
+        store: String(item.st || "Kaspi.kz"),
+        price: Number.isFinite(Number(item.p)) && Number(item.p) > 0 ? Math.round(Number(item.p)) : null,
+        reason: reportSelectedReason,
+        field_name: fieldName,
+        current_value: currentValue,
+        suggested_value: suggestedValue,
+        note: ($("reportNote")?.value || "").trim(),
+        page_url: window.location.href,
+        website: ($("reportWebsite")?.value || ""),
+      };
+      submitBtn.disabled = true;
+      if (statusEl) {
+        statusEl.className = "report-status";
+        statusEl.textContent = "Отправка…";
+      }
+      try {
+        const resp = await fetch("/api/report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok) {
+          const msg = resp.status === 429
+            ? "Слишком часто — попробуйте позже"
+            : "Не удалось отправить";
+          if (statusEl) {
+            statusEl.className = "report-status err";
+            statusEl.textContent = msg;
+          }
+          submitBtn.disabled = false;
+          return;
+        }
+        if (statusEl) {
+          statusEl.className = "report-status ok";
+          statusEl.textContent = "Записано — спасибо!";
+        }
+        reportAutoCloseTimer = setTimeout(() => {
+          reportAutoCloseTimer = null;
+          if (!disposed) closeReportPopover();
+        }, 2000);
+      } catch {
+        if (statusEl) {
+          statusEl.className = "report-status err";
+          statusEl.textContent = "Нет связи с сервером";
+        }
+        submitBtn.disabled = false;
+      }
+    });
+
+    pop.hidden = false;
+    pop.classList.add("open");
+    if (btn) {
+      btn.setAttribute("aria-expanded", "true");
+      btn.classList.add("active");
+    }
+  }
+
   function closeInspector() {
+    closeReportPopover();
+    reportCurrentItem = null;
     state.activeId = null;
     $("drawerBackdrop")?.classList.remove("open");
     $("inspectorDrawer")?.classList.remove("open");
@@ -2197,6 +2361,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
   function openInspector(id) {
     const d = computed.find((x) => x.id === id);
     if (!d) return;
+    closeReportPopover();
+    reportCurrentItem = d;
     state.activeId = id;
     const { hw, tr } = getNormalizedWeights();
     const isCmp = state.compare.includes(id);
@@ -2557,6 +2723,11 @@ export function mountCategory(root, { slug, payload, methodology }) {
     renderTable();
   });
   $("btnCloseDrawer").addEventListener("click", closeInspector);
+  $("btnReportError")?.addEventListener("click", () => {
+    const pop = $("reportPopover");
+    if (pop && !pop.hidden) closeReportPopover();
+    else openReportPopover();
+  });
   $("drawerBackdrop").addEventListener("click", closeInspector);
   $("btnOpenCompare").addEventListener("click", openCompareModal);
   $("btnCloseCompare").addEventListener("click", closeLocalModals);
@@ -2593,6 +2764,11 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if ($("inspectorDrawer")?.classList.contains("open")) {
       e.preventDefault();
       e.stopImmediatePropagation();
+      const pop = $("reportPopover");
+      if (pop && !pop.hidden) {
+        closeReportPopover();
+        return;
+      }
       closeInspector();
     }
   });

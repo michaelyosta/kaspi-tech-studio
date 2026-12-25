@@ -80,13 +80,13 @@ FORBIDDEN_LEGACY_PATHS: tuple[str, ...] = (
     "assets/monitors-db.js",
 )
 
-STAGE_SUBDIRS: tuple[str, ...] = ("assets", "data")
+STAGE_SUBDIRS: tuple[str, ...] = ("assets", "data", "functions")
 TEMP_FILE_PREFIXES: tuple[str, ...] = ("_probe_", "_shot_")
 DEFAULT_MAX_FILE_BYTES = 24 * 1024 * 1024
 DEFAULT_BRANCH = "deploy"
 DEFAULT_REMOTE = "origin"
 DEFAULT_STUDIO_DIR = "studio"
-DEFAULT_URL = "https://bench.showalove.ru"
+DEFAULT_URL = "https://pareto.showalove.ru"
 
 
 def _required_rel_paths() -> tuple[str, ...]:
@@ -94,6 +94,7 @@ def _required_rel_paths() -> tuple[str, ...]:
     paths.extend(f"assets/{name}" for name in EXPECTED_ASSET_FILES)
     paths.extend(f"data/{name}" for name in REQUIRED_DATA_FILES)
     paths.extend(f"data/categories/{slug}.json" for slug in EXPECTED_CATEGORY_SLUGS)
+    paths.append("functions/api/report.js")
     return tuple(paths)
 
 

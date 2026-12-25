@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="light" data-font="plex">
+<html lang="ru" data-theme="dark" data-font="plex">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -12,14 +12,14 @@
   try {
     var t = localStorage.getItem("kts_theme");
     if (t !== "light" && t !== "dark") {
-      t = (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+      t = "dark";
     }
     var f = localStorage.getItem("kts_font");
     if (f !== "plex" && f !== "inter") f = "plex";
     document.documentElement.dataset.theme = t;
     document.documentElement.dataset.font = f;
   } catch (e) {
-    document.documentElement.dataset.theme = "light";
+    document.documentElement.dataset.theme = "dark";
     document.documentElement.dataset.font = "plex";
   }
 })();

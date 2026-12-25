@@ -14,6 +14,7 @@ import argparse
 from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import mimetypes
 from pathlib import Path
 import re
@@ -58,6 +59,8 @@ LEGACY_GLOBAL_MONITORS_PATHS = frozenset({"/global_monitors", "/global_monitors.
 SINGLE_HTML_REDIRECT_RE = re.compile(r"^/([a-z0-9_]+)\.html$")
 
 HIDDEN_METADATA_NAMES = frozenset({"_redirects", "_headers"})
+ALLOWED_REPORT_REASONS = frozenset({"price_outdated", "wrong_spec", "duplicate", "scam_spam", "other"})
+MAX_REPORT_BODY_BYTES = 8192
 
 DEFAULT_SECURITY_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
@@ -282,6 +285,11 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
                 self._send_404(head_only=head_only)
                 return
 
+            first_seg = raw_segments[0]
+            if first_seg == "functions":
+                self._send_404(head_only=head_only)
+                return
+
             if any(part.startswith(".") or part in HIDDEN_METADATA_NAMES for part in resolved_rel.parts):
                 self._send_404(head_only=head_only)
                 return
@@ -306,11 +314,71 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
             else:
                 self._send_404(head_only=head_only)
 
+        def _send_json(self, status: HTTPStatus, payload: dict) -> None:
+            raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            self._send_bytes(
+                status,
+                raw,
+                content_type="application/json; charset=utf-8",
+                cache_control="no-store",
+                head_only=False,
+            )
+
         def do_GET(self) -> None:
             self._dispatch(head_only=False)
 
         def do_HEAD(self) -> None:
             self._dispatch(head_only=True)
+
+        def do_POST(self) -> None:
+            split = urlsplit(self.path)
+            raw_path = unquote(split.path)
+            if raw_path != "/api/report":
+                self._send_404(head_only=False)
+                return
+            ct = (self.headers.get("Content-Type") or "").lower()
+            if "application/json" not in ct:
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"ok": False, "error": "invalid_content_type"})
+                return
+            try:
+                content_len = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_length"})
+                return
+            if content_len <= 0 or content_len > MAX_REPORT_BODY_BYTES:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"ok": False, "error": "payload_too_large"})
+                return
+            try:
+                raw_body = self.rfile.read(content_len)
+                body = json.loads(raw_body.decode("utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_json"})
+                return
+            if not isinstance(body, dict):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_payload"})
+                return
+            if isinstance(body.get("website"), str) and body["website"].strip():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_request"})
+                return
+            category = str(body.get("category") or "").strip()
+            item_id = str(body.get("item_id") or "").strip()
+            item_title = str(body.get("item_title") or "").strip()
+            reason = str(body.get("reason") or "").strip()
+            if category not in LEGACY_HTML_SLUGS:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_category"})
+                return
+            if not item_id or not item_title:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "missing_item"})
+                return
+            if reason not in ALLOWED_REPORT_REASONS:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_reason"})
+                return
+            store = getattr(self.server, "received_reports", None)
+            report_id = 1
+            if isinstance(store, list):
+                report_id = len(store) + 1
+                store.append({**body, "id": report_id})
+            self._send_json(HTTPStatus.CREATED, {"ok": True, "id": report_id})
 
     return StudioRequestHandler
 
@@ -318,6 +386,10 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
 class _StudioHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+
+    def __init__(self, server_address, RequestHandlerClass):
+        super().__init__(server_address, RequestHandlerClass)
+        self.received_reports: list[dict] = []
 
 
 def _format_base_url(host: str, port: int) -> str:

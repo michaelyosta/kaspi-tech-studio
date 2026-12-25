@@ -104,6 +104,7 @@ SVG_PATHS = {
     "check": '<path d="m5 12 5 5 9-9"/>',
     "alert": '<path d="m12 3 9 16H3l9-16Z"/><path d="M12 9v4M12 16h.01"/>',
     "ext": '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    "flag": '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/>',
 }
 
 
@@ -629,6 +630,10 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
     studio_path.mkdir(parents=True, exist_ok=True)
     _atomic_copy_file(index_src, studio_path / "index.html")
     asset_count = _sync_assets_dir(assets_src, studio_path / "assets")
+    functions_src = web_path / "functions"
+    functions_count = 0
+    if functions_src.is_dir():
+        functions_count = _sync_assets_dir(functions_src, studio_path / "functions")
 
     # Explicitly clean legacy monolithic HTML files and deprecated global_monitors artifacts.
     for legacy_path in [
@@ -761,6 +766,7 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
 
     print(
         f"Built SPA Studio in {studio_path}: index.html + {asset_count} asset(s), "
+        f"{functions_count} function(s), "
         f"{len(built_slugs)} categories, manifest={manifest_bytes:,} bytes, "
         f"methodology={meth_bytes:,} bytes ({len(methodology_map)} slugs)"
     )

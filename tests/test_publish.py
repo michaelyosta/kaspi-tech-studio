@@ -61,6 +61,9 @@ def _create_valid_studio(studio_dir: Path) -> None:
         (data_dir / name).write_bytes(payload)
     for slug in publish.EXPECTED_CATEGORY_SLUGS:
         (cat_dir / f"{slug}.json").write_bytes(SAMPLE_JSON)
+    fn_dir = studio_dir / "functions" / "api"
+    fn_dir.mkdir(parents=True, exist_ok=True)
+    (fn_dir / "report.js").write_text("export async function onRequestPost() { return new Response('{}'); }\n", encoding="utf-8")
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -111,8 +114,8 @@ class TestPublishValidation(unittest.TestCase):
             studio = Path(tmp) / "studio"
             _create_valid_studio(studio)
             files = publish.validate_studio_dir(studio)
-            # 4 root + 7 assets + 2 data root + 25 categories = 38 files
-            self.assertEqual(len(files), 38)
+            # 4 root + 7 assets + 2 data root + 25 categories + 1 function = 39 files
+            self.assertEqual(len(files), 39)
 
     def test_missing_required_files_raise(self):
         missing_targets = (
@@ -273,6 +276,7 @@ class TestPublishStagingAndStats(unittest.TestCase):
                     *(f"assets/{name}" for name in publish.EXPECTED_ASSET_FILES),
                     *(f"data/{name}" for name in publish.REQUIRED_DATA_FILES),
                     *(f"data/categories/{slug}.json" for slug in publish.EXPECTED_CATEGORY_SLUGS),
+                    "functions/api/report.js",
                 ]
             )
             self.assertEqual(staged_files, expected)

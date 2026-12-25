@@ -56,6 +56,20 @@ def _raw_http_get(base_url: str, raw_target: str) -> tuple[int, dict[str, str], 
         conn.close()
 
 
+def _raw_http_post_json(base_url: str, raw_target: str, payload: dict, content_type: str = "application/json") -> tuple[int, dict[str, str], bytes]:
+    parsed = urlsplit(base_url)
+    conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=10)
+    try:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        conn.request("POST", raw_target, body=body, headers={"Content-Type": content_type, "Content-Length": str(len(body))})
+        resp = conn.getresponse()
+        data = resp.read()
+        headers = {k.lower(): v for k, v in resp.getheaders()}
+        return resp.status, headers, data
+    finally:
+        conn.close()
+
+
 class TestStudioBuild(unittest.TestCase):
     def test_spa_bundle_layout_no_legacy_html_and_metadata_valid(self):
         # Only index.html at studio/ root
@@ -73,9 +87,10 @@ class TestStudioBuild(unittest.TestCase):
         self.assertEqual(actual_assets, sorted(EXPECTED_ASSETS))
         self.assertFalse((STUDIO_DIR / "assets" / "monitors-db.js").exists())
 
-        # Lazy JSON datasets present; global_monitors.json retired
+        # Lazy JSON datasets present; global_monitors.json retired; Pages Function present
         self.assertTrue((STUDIO_DIR / "data" / "manifest.json").is_file())
         self.assertTrue((STUDIO_DIR / "data" / "methodology.json").is_file())
+        self.assertTrue((STUDIO_DIR / "functions" / "api" / "report.js").is_file())
         self.assertFalse((STUDIO_DIR / "data" / "global_monitors.json").exists())
         actual_cats = sorted(p.stem for p in (STUDIO_DIR / "data" / "categories").glob("*.json"))
         self.assertEqual(actual_cats, sorted(EXPECTED_SLUGS))
@@ -277,11 +292,38 @@ class TestStudioBuild(unittest.TestCase):
                 "/data/categories/global_monitors.json",
                 "/_redirects",
                 "/_headers",
+                "/functions/api/report.js",
+                "/functions/nonexistent",
                 "/../README.md",
             ):
                 with self.subTest(not_found=path):
                     status, _, _ = _raw_http_get(base_url, path)
                     self.assertEqual(status, 404, f"{path} returned {status}")
+
+            # POST /api/report validation & honeypot checks
+            valid_payload = {
+                "category": "monitors",
+                "item_id": "dns_5626535",
+                "item_title": "MSI MPG 274URDFW E16M",
+                "store": "DNS-Shop.kz",
+                "price": 271250,
+                "reason": "price_outdated",
+                "note": "Test report",
+            }
+            st_ok, hdrs_ok, body_ok = _raw_http_post_json(base_url, "/api/report", valid_payload)
+            self.assertEqual(st_ok, 201)
+            self.assertIn("no-store", hdrs_ok.get("cache-control", ""))
+            self.assertTrue(json.loads(body_ok)["ok"])
+            for bad_mut in (
+                {"category": "global_monitors"},
+                {"reason": "bogus_reason"},
+                {"item_id": ""},
+                {"website": "https://spam.example"},
+            ):
+                st_bad, _, _ = _raw_http_post_json(base_url, "/api/report", {**valid_payload, **bad_mut})
+                self.assertEqual(st_bad, 400, f"Expected 400 for {bad_mut}, got {st_bad}")
+            st_ct, _, _ = _raw_http_post_json(base_url, "/api/report", valid_payload, content_type="text/plain")
+            self.assertEqual(st_ct, 415)
 
             status, hdrs, body = _raw_http_get(base_url, "/gpus")
             self.assertEqual(status, 200)
@@ -706,6 +748,30 @@ class TestStudioBuild(unittest.TestCase):
                                 esc_states.append(await ev(stack_snap_expr))
                             results["escape_stack"] = esc_states
 
+                            # --- 7b. Dark default theme + quiet flag error report popover ---
+                            await ev("localStorage.removeItem('kts_theme')")
+                            await load_url("/monitors", "window.__STUDIO_DEBUG__?.slug === 'monitors' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
+                            default_theme = await ev("document.documentElement.dataset.theme")
+                            await ev("window.__STUDIO_DEBUG__.openInspector(window.__STUDIO_DEBUG__.getFiltered()[0].id)")
+                            await asyncio.sleep(0.06)
+                            await ev("document.getElementById('btnReportError').click()")
+                            await asyncio.sleep(0.06)
+                            rep_open = await ev("({popVisible: !document.getElementById('reportPopover').hidden, insOpen: document.getElementById('inspectorDrawer').classList.contains('open'), ariaExp: document.getElementById('btnReportError').getAttribute('aria-expanded')})")
+                            await press_escape()
+                            rep_esc = await ev("({popVisible: !document.getElementById('reportPopover').hidden, insOpen: document.getElementById('inspectorDrawer').classList.contains('open')})")
+                            await ev("document.getElementById('btnReportError').click()")
+                            await asyncio.sleep(0.04)
+                            await ev("document.getElementById('btnReportSubmit').click()")
+                            await wait_for("document.getElementById('reportStatus')?.textContent.includes('Записано')", timeout=5.0)
+                            rep_status = await ev("document.getElementById('reportStatus').textContent")
+                            await ev("window.__STUDIO_DEBUG__.closeAllOverlays()")
+                            results["dark_and_report"] = {
+                                "default_theme": default_theme,
+                                "rep_open": rep_open,
+                                "rep_esc": rep_esc,
+                                "rep_status": rep_status,
+                            }
+
                             # --- 8. Responsive sweep: 390x844 (light/dark), 768x1024, 1440x900 ---
                             pages = [
                                 ("/", "document.querySelectorAll('.cat-card').length === 25"),
@@ -857,6 +923,16 @@ class TestStudioBuild(unittest.TestCase):
             {"cmd": False, "sheet": False, "meth": False, "ins": False},
         ]
         self.assertEqual(res["escape_stack"], expected_stack, f"Escape stack mismatch: {res['escape_stack']}")
+
+        # --- Dark default theme + quiet flag popover + live POST /api/report ---
+        dr = res["dark_and_report"]
+        self.assertEqual(dr["default_theme"], "dark", "Default theme must be dark when kts_theme is unset")
+        self.assertTrue(dr["rep_open"]["popVisible"])
+        self.assertTrue(dr["rep_open"]["insOpen"])
+        self.assertEqual(dr["rep_open"]["ariaExp"], "true")
+        self.assertFalse(dr["rep_esc"]["popVisible"], "Escape should close #reportPopover first")
+        self.assertTrue(dr["rep_esc"]["insOpen"], "Escape on #reportPopover must NOT close #inspectorDrawer")
+        self.assertIn("Записано", dr["rep_status"])
 
         # --- Responsive sweep ---
         for route_path, pr in res["responsive"].items():
