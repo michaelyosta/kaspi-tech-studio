@@ -17,6 +17,9 @@ from .common import (
     parse_int_from,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
+    format_multi_store_title,
 )
 from .brands import AUDIO_BRANDS, AUDIOPHILE_BRANDS, CTRL_BRANDS, KB_BRANDS, MICE_BRANDS
 
@@ -46,7 +49,7 @@ KNOWN_MICE_RESCUE = [
 
 def analyze_mice():
     kaspi_raw = load_raw("mice")
-    dns_raw = load_raw("dns_mice")
+    dns_raw = load_extra_store_raws("mice")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -304,7 +307,7 @@ def analyze_mice():
         records.append(rec)
 
     cfg = {
-        "slug": "mice", "title": "Мышки (Kaspi + DNS)" if dns_loaded else "Мышки Kaspi", "icon": "mice",
+        "slug": "mice", "title": format_multi_store_title("Мышки ", raw), "icon": "mice",
         "all_main_label": "Все мышки",
         "search_placeholder": "Поиск: PAW3950, 3395, Superlight, Lamzu, VXE, MX Master, 8K, DNS...",
         "score_labels": ["Сенсор и точность", "Лёгкость (вес)", "Беспровод / Tri-Mode", "Частота опроса (Гц)", "Свитчи и клик", "Автономность", "Эргономика / кнопки", "Сборка и бренд"],
@@ -352,7 +355,7 @@ def analyze_mice():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}{audit_c.get('sensor_rescued', 0)} топ-сенсоров распознано · учтены вес и 4K/8K",
@@ -363,7 +366,7 @@ def analyze_mice():
 
 def analyze_keyboards():
     kaspi_raw = load_raw("keyboards")
-    dns_raw = load_raw("dns_keyboards")
+    dns_raw = load_extra_store_raws("keyboards")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -621,7 +624,7 @@ def analyze_keyboards():
         records.append(rec)
 
     cfg = {
-        "slug": "keyboards", "title": "Клавиатуры (Kaspi + DNS)" if dns_loaded else "Клавиатуры Kaspi", "icon": "keyboards",
+        "slug": "keyboards", "title": format_multi_store_title("Клавиатуры ", raw), "icon": "keyboards",
         "all_main_label": "Все клавиатуры",
         "search_placeholder": "Поиск: AULA F75, магнитная, Hall Effect, Keychron, NuPhy, Rainy 75, MX Keys, DNS...",
         "score_labels": ["Свитчи и тип", "Кастом (Hot-Swap/Gasket)", "Tri-Mode / Беспровод", "Форм-фактор + RU", "Автономность", "Игры / Rapid Trigger", "Корпус и фишки", "Тишина / комфорт"],
@@ -668,7 +671,7 @@ def analyze_keyboards():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}{audit_c.get('magnetic_he_rescued', 0)} магнитных HE найдено · учтены Hot-Swap, Gasket, Tri-Mode",
@@ -679,7 +682,7 @@ def analyze_keyboards():
 
 def analyze_headphones():
     kaspi_raw = load_raw("headphones")
-    dns_raw = load_raw("dns_headphones")
+    dns_raw = load_extra_store_raws("headphones")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -978,7 +981,7 @@ def analyze_headphones():
         records.append(rec)
 
     cfg = {
-        "slug": "headphones", "title": "Наушники (Kaspi + DNS)" if dns_loaded else "Наушники Kaspi", "icon": "headphones",
+        "slug": "headphones", "title": format_multi_store_title("Наушники ", raw), "icon": "headphones",
         "all_main_label": "Все наушники",
         "search_placeholder": "Поиск: AirPods, Sony XM5, Sennheiser, Beyerdynamic, Soundcore, Moondrop, ANC, LDAC, DNS...",
         "score_labels": ["Аудиокласс / кодеки", "Шумоподавление (ANC)", "Автономность", "Связь / 2.4 ГГц", "Микрофон / звонки", "Комфорт / IPX", "Драйвер / сцена", "Фишки / экосистема"],
@@ -1028,7 +1031,7 @@ def analyze_headphones():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}{audit_c.get('replica_suspected', 0)} реплик отсеяно · разделены TWS, ANC, IEM, студия и игры",
@@ -1042,7 +1045,7 @@ HALL_MODELS = re.compile(r"hall\s*effect|холл|vader\s*[34]|apex\s*[34]|direw
 
 def analyze_controllers():
     kaspi_raw = load_raw("controllers")
-    dns_raw = load_raw("dns_controllers")
+    dns_raw = load_extra_store_raws("controllers")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -1251,7 +1254,7 @@ def analyze_controllers():
         records.append(rec)
 
     cfg = {
-        "slug": "controllers", "title": "Геймпады и рули (Kaspi + DNS)" if dns_loaded else "Геймпады и рули Kaspi", "icon": "controllers",
+        "slug": "controllers", "title": format_multi_store_title("Геймпады и рули ", raw), "icon": "controllers",
         "all_main_label": "Все геймпады",
         "search_placeholder": "Поиск: Flydigi Vader, GameSir Cyclone, 8BitDo, DualSense, Hall, TMR, Moza, DNS...",
         "score_labels": ["Стики (TMR / Hall)", "Связь / 1000 Гц", "Про-функции / лепестки", "Совместимость", "Гироскоп и вибро", "Автономность / док", "Сборка и бренд", "Управление / кнопки"],
@@ -1305,7 +1308,7 @@ def analyze_controllers():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}{audit_c.get('hall_tmr_rescued', 0)} Hall/TMR моделей найдено · {audit_c.get('replica_suspected', 0)} реплик отсеяно",

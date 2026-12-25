@@ -169,13 +169,16 @@ class TestNewDnsOnlyCategories(unittest.TestCase):
                 self.assertGreater(len(recs), 100)
                 ids = [r["id"] for r in recs]
                 self.assertEqual(len(ids), len(set(ids)), "duplicate ids")
-                self.assertEqual({r.get("st") for r in recs}, {DNS})
-                self.assertTrue(all(r["id"].startswith("dns_") for r in recs))
-                self.assertTrue(all("dns-shop.kz/product/" in r["u"] for r in recs))
-                self.assertTrue(all("/product/analog/" not in r["u"].lower() for r in recs))
+                stores = {r.get("st") for r in recs}
+                self.assertIn(DNS, stores)
+                self.assertTrue(stores.issubset({DNS, "Technodom.kz", "Shop.kz", "Sulpak.kz"}))
+                dns_recs = [r for r in recs if r.get("st") == DNS]
+                self.assertTrue(all(r["id"].startswith("dns_") for r in dns_recs))
+                self.assertTrue(all("dns-shop.kz/product/" in r["u"] for r in dns_recs))
+                self.assertTrue(all("/product/analog/" not in r["u"].lower() for r in dns_recs))
                 aud = payload["audit"]
-                self.assertEqual(aud["store_totals"], {DNS: len(recs)})
-                self.assertEqual(aud["store_counts"], {DNS: len(clean_records(slug))})
+                self.assertEqual(aud["store_totals"].get(DNS), len(dns_recs))
+                self.assertEqual(aud["store_counts"].get(DNS), len([r for r in clean_records(slug) if r.get("st") == DNS]))
                 self.assertEqual(aud["total_models"], len(recs))
                 for r in recs:
                     self.assertGreater(r["p"], 0)
@@ -343,13 +346,15 @@ class TestWave2Regressions(unittest.TestCase):
 
 class TestDualStoreIntegrity(unittest.TestCase):
     def test_store_membership_per_category(self):
+        known = {KASPI, DNS, "Technodom.kz", "Shop.kz", "Sulpak.kz"}
         for slug in ALL_SLUGS:
             with self.subTest(slug=slug):
                 stores = {r["st"] for r in load_cat(slug)["records"]}
+                self.assertTrue(stores.issubset(known), f"{slug} unknown stores: {stores - known}")
                 if slug in DNS_ONLY_SLUGS:
-                    self.assertEqual(stores, {DNS})
+                    self.assertIn(DNS, stores)
                 else:
-                    self.assertEqual(stores, {KASPI, DNS})
+                    self.assertTrue({KASPI, DNS}.issubset(stores))
 
     def test_same_model_kept_separately_in_kaspi_and_dns(self):
         # Within the same store, an identical SKU price-twin is flagged dup; across stores NEVER.

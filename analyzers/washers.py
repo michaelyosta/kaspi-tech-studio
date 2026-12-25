@@ -10,10 +10,13 @@ from .common import (
     apply_dedup_and_pareto,
     compute_trust,
     gspec,
+    is_yes,
     load_raw,
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
 )
 
 WASHER_TIER1 = {"lg", "bosch", "samsung", "miele", "siemens", "aeg", "electrolux", "asko"}
@@ -206,11 +209,11 @@ def _dns_mkey(brand: str, r: dict[str, Any], title: str, extra: str) -> str | No
     model = gspec(r, "Модель") or title
     m = re.sub(r"\b(?:черный|чёрный|белый|серый|серебристый|синий|золотистый|графитовый|black|white|silver|grey|gray|blue|gold|graphite)\b", " ", model.lower())
     m = re.sub(r"[^a-zа-яё0-9]+", "-", m).strip("-")
-    return f"{b}|{m}|{extra}|DNS-Shop.kz" if m else None
+    return f"{b}|{m}|{extra}|{r.get('store') or 'DNS-Shop.kz'}" if m else None
 
 
 def analyze_washers() -> None:
-    raw = load_raw("dns_washers")
+    raw = load_extra_store_raws("washers")
     audit_c: Counter[str] = Counter()
     audit_ex: dict[str, list[dict[str, Any]]] = {}
     records: list[dict[str, Any]] = []
@@ -236,40 +239,42 @@ def analyze_washers() -> None:
 
         raw_type = gspec(r, "Тип")
         load_type = gspec(r, "Тип загрузки")
-        is_combo = "сушильн" in raw_type.lower()
+        is_combo = "сушильн" in raw_type.lower() or is_yes(gspec(r, "Сушка", "Функция сушки"))
         subcat = "С сушкой" if is_combo else ("Вертикальная" if "вертикал" in load_type.lower() else "Фронтальная")
 
-        is_inverter = gspec(r, "Инверторный двигатель").lower() == "есть"
-        direct_drive = gspec(r, "Прямой привод").lower() == "есть"
+        is_inverter = is_yes(gspec(r, "Инверторный двигатель"))
+        direct_drive = is_yes(gspec(r, "Прямой привод"))
         eclass = gspec(r, "Класс энергоэффективности")
-        load_kg = parse_num(gspec(r, "Загрузка белья для стирки и отжима"))
-        dry_kg = parse_num(gspec(r, "Загрузка для сушки"))
+        load_kg = parse_num(gspec(r, "Загрузка белья для стирки и отжима", "Максимальная загрузка белья (стирка)", "Максимальная загрузка белья", "Максимальная загрузка"))
+        dry_kg = parse_num(gspec(r, "Загрузка для сушки", "Максимальная загрузка белья при сушке", "Максимальная загрузка белья (сушка)"))
         depth_cm = parse_num(gspec(r, "Глубина"))
         drum_l = parse_num(gspec(r, "Объем барабана"))
-        rpm_val = parse_num(gspec(r, "Максимальная скорость отжима"))
+        rpm_val = parse_num(gspec(r, "Максимальная скорость отжима", "Максимальная скорость вращения при отжиме", "Макс. скорость отжима"))
         rpm = int(round(rpm_val)) if rpm_val else None
-        spin_cls = gspec(r, "Класс отжима")
+        spin_cls = gspec(r, "Класс отжима", "Класс эффективности отжима")
 
-        wash_db = parse_num(gspec(r, "Уровень шума при стирке"))
-        spin_db = parse_num(gspec(r, "Уровень шума при отжиме"))
+        wash_db = parse_num(gspec(r, "Уровень шума при стирке", "Уровень шума во время стирки"))
+        spin_db = parse_num(gspec(r, "Уровень шума при отжиме", "Уровень шума во время отжима"))
         feats = gspec(r, "Функциональные особенности")
+        if is_yes(gspec(r, "Обработка паром", "Функция пара")):
+            feats = (feats + " обработка паром").strip()
         progs = gspec(r, "Программы")
         prog_cnt = int(round(parse_num(gspec(r, "Количество программ стирки")) or 0)) or None
-        auto_weigh = gspec(r, "Автовзвешивание").lower() == "есть"
+        auto_weigh = is_yes(gspec(r, "Автовзвешивание"))
 
         leak = gspec(r, "Защита от протечек")
-        foam = gspec(r, "Контроль пенообразования").lower() == "есть"
-        balance = gspec(r, "Автобаланс").lower() == "есть"
-        child = gspec(r, "Блокировка от детей").lower() == "есть"
-        volt = gspec(r, "Защита от скачков напряжения").lower() == "есть"
-        overheat = gspec(r, "Защита от перегрева").lower() == "есть"
-        scale_prot = gspec(r, "Защита от накипи").lower() == "есть"
+        foam = is_yes(gspec(r, "Контроль пенообразования"))
+        balance = is_yes(gspec(r, "Автобаланс"))
+        child = is_yes(gspec(r, "Блокировка от детей"))
+        volt = is_yes(gspec(r, "Защита от скачков напряжения"))
+        overheat = is_yes(gspec(r, "Защита от перегрева"))
+        scale_prot = is_yes(gspec(r, "Защита от накипи"))
 
-        heat_pump = gspec(r, "Тепловой насос").lower() == "есть"
-        smart = gspec(r, "Управление со смартфона").lower() in ("есть", "wi-fi", "bluetooth")
-        delay = gspec(r, "Отсрочка запуска").lower() == "есть"
-        drum_light = gspec(r, "Подсветка барабана").lower() == "есть"
-        split_tank = gspec(r, "Разборный бак").lower() == "есть"
+        heat_pump = is_yes(gspec(r, "Тепловой насос"))
+        smart = gspec(r, "Управление со смартфона").lower() in ("есть", "да", "wi-fi", "bluetooth")
+        delay = is_yes(gspec(r, "Отсрочка запуска"))
+        drum_light = is_yes(gspec(r, "Подсветка барабана"))
+        split_tank = is_yes(gspec(r, "Разборный бак"))
         warranty = gspec(r, "Гарантия продавца", "Гарантия продавца / производителя")
 
         sc_motor = _score_motor_energy(is_inverter, direct_drive, eclass)
@@ -365,7 +370,7 @@ def analyze_washers() -> None:
 
     cfg = {
         "slug": "washers",
-        "title": "Стиральные машины DNS",
+        "title": "Стиральные машины" if len({str(r.get("store") or "DNS-Shop.kz") for r in raw}) > 1 else "Стиральные машины DNS",
         "icon": "washers",
         "all_main_label": "Все стиральные",
         "search_placeholder": "Поиск: LG, Bosch, Haier, прямой привод, инвертор, пар, 8 кг, узкая, с сушкой...",
@@ -452,7 +457,7 @@ def analyze_washers() -> None:
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"DNS-Shop.kz · {in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

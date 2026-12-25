@@ -447,7 +447,7 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
         ]
         store = "Kaspi.kz" if ("store" not in r or pd.isna(r["store"])) else str(r["store"])
         if ex.get("add"):
-            extra_lbl = "Дополнительно (DNS)" if store == "DNS-Shop.kz" else "Дополнительно (Kaspi)"
+            extra_lbl = f"Дополнительно ({store})" if store != "Kaspi.kz" else "Дополнительно (Kaspi)"
             sp.append([extra_lbl, ex["add"]])
         if ex.get("installment_price"):
             sp.append(["Цена в рассрочку (DNS)", f"{int(ex['installment_price']):,} ₸".replace(",", " ")])
@@ -488,9 +488,17 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
         records.append(rec_item)
 
     store_counts = Counter(x["st"] for x in records)
-    has_dns = store_counts.get("DNS-Shop.kz", 0) > 0
+    store_order = ["Kaspi.kz", "DNS-Shop.kz", "Technodom.kz", "Shop.kz", "Sulpak.kz"]
+    active_stores = [st for st in store_order if store_counts.get(st, 0) > 0]
+    active_stores.extend(sorted(st for st in store_counts if st not in store_order and store_counts[st] > 0))
+    if len(active_stores) <= 1:
+        mon_title = "Мониторы Kaspi"
+    elif set(active_stores) == {"Kaspi.kz", "DNS-Shop.kz"}:
+        mon_title = "Мониторы (Kaspi + DNS)"
+    else:
+        mon_title = "Мониторы"
     cfg = {
-        "slug": "monitors", "title": "Мониторы (Kaspi + DNS)" if has_dns else "Мониторы Kaspi", "icon": "monitors",
+        "slug": "monitors", "title": mon_title, "icon": "monitors",
         "all_main_label": "Все десктопные",
         "search_placeholder": "Поиск по модели, бренду или характеристикам",
         "score_labels": ["Чёткость (Разр.+PPI)", "Матрица и контраст", "Нативные Гц", "Яркость и HDR", "Диагональ / формат", "Скорость отклика", "Порты и USB-C", "Эргономика ножки"],
@@ -550,7 +558,11 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
         },
     }
     mon_conf = Counter(x["cf"] for x in records if x["main"] and not x["susp"] and not x["dup"])
-    store_note = f"Kaspi.kz ({store_counts.get('Kaspi.kz', 0)}) + DNS-Shop.kz ({store_counts.get('DNS-Shop.kz', 0)}) · " if has_dns else ""
+    store_note = (
+        " + ".join(f"{st} ({store_counts[st]})" for st in active_stores) + " · "
+        if len(active_stores) > 1 or (active_stores and active_stores[0] != "Kaspi.kz")
+        else ""
+    )
     audit_norm = {
         "total_models": audit["total_models"],
         "clean_main_models": audit["clean_desktop_models"],
@@ -600,16 +612,14 @@ def compute_cross_store_deals(
     slug: str = "",
     max_deals: int = 16,
 ) -> list[dict]:
-    """Find strict same-model price gaps between Kaspi.kz and DNS-Shop.kz."""
+    """Find strict same-model price gaps across any two retail stores."""
     s_w = sum(weights) or 1
     nw = [w / s_w for w in weights]
     by_key: dict[tuple[str, tuple[str, ...]], dict[str, list[dict]]] = {}
     for d in records:
         if not d.get("main") or d.get("susp") or d.get("dup"):
             continue
-        st = str(d.get("st") or "Kaspi.kz")
-        if st not in ("Kaspi.kz", "DNS-Shop.kz"):
-            continue
+        st = str(d.get("st") or "Kaspi.kz").strip() or "Kaspi.kz"
         p = float(d.get("p") or 0)
         if p <= 0:
             continue
@@ -622,43 +632,51 @@ def compute_cross_store_deals(
 
     deals: list[dict] = []
     for smap in by_key.values():
-        if "Kaspi.kz" not in smap or "DNS-Shop.kz" not in smap:
+        if len(smap) < 2:
             continue
-        rk = min(smap["Kaspi.kz"], key=lambda x: x["p"])
-        rd = min(smap["DNS-Shop.kz"], key=lambda x: x["p"])
-        # Guard against mismatched configs/generations
-        if abs(rk["_idx"] - rd["_idx"]) > 7.0:
-            continue
-        for mk in ("m1", "m2"):
-            vk, vd = float(rk.get(mk) or 0), float(rd.get(mk) or 0)
-            if vk > 0 and vd > 0 and abs(vk - vd) / max(vk, vd) > 0.10:
-                vk = -1.0
-                break
-        if vk == -1.0:
-            continue
-        cheap, dear = (rk, rd) if rk["p"] <= rd["p"] else (rd, rk)
-        save_kzt = int(round(dear["p"] - cheap["p"]))
-        save_pct = int(round((1.0 - float(cheap["p"]) / float(dear["p"])) * 100.0))
-        if save_pct < 6 or save_pct > 55 or save_kzt < 3000:
-            continue
-        avg_idx = round((rk["_idx"] + rd["_idx"]) / 2.0, 1)
-        rank_score = min(save_pct, 45) * (0.5 + avg_idx / 100.0)
-        deals.append(
-            {
-                "slug": slug,
-                "title": strip_emoji(str(cheap.get("n") or "")),
-                "cheap_id": str(cheap["id"]),
-                "cheap_store": str(cheap.get("st") or ""),
-                "cheap_p": int(round(cheap["p"])),
-                "dear_id": str(dear["id"]),
-                "dear_store": str(dear.get("st") or ""),
-                "dear_p": int(round(dear["p"])),
-                "save_kzt": save_kzt,
-                "save_pct": save_pct,
-                "idx": avg_idx,
-                "_rank": rank_score,
-            }
-        )
+        cheapest_by_store = {st: min(items, key=lambda x: x["p"]) for st, items in smap.items()}
+        store_names = list(cheapest_by_store.keys())
+        best_deal = None
+        for i in range(len(store_names)):
+            for j in range(i + 1, len(store_names)):
+                ra = cheapest_by_store[store_names[i]]
+                rb = cheapest_by_store[store_names[j]]
+                # Guard against mismatched configs/generations
+                if abs(ra["_idx"] - rb["_idx"]) > 7.0:
+                    continue
+                bad_metric = False
+                for mk in ("m1", "m2"):
+                    va, vb = float(ra.get(mk) or 0), float(rb.get(mk) or 0)
+                    if va > 0 and vb > 0 and abs(va - vb) / max(va, vb) > 0.10:
+                        bad_metric = True
+                        break
+                if bad_metric:
+                    continue
+                cheap, dear = (ra, rb) if ra["p"] <= rb["p"] else (rb, ra)
+                save_kzt = int(round(dear["p"] - cheap["p"]))
+                save_pct = int(round((1.0 - float(cheap["p"]) / float(dear["p"])) * 100.0))
+                if save_pct < 6 or save_pct > 55 or save_kzt < 3000:
+                    continue
+                avg_idx = round((ra["_idx"] + rb["_idx"]) / 2.0, 1)
+                rank_score = min(save_pct, 45) * (0.5 + avg_idx / 100.0)
+                cand = {
+                    "slug": slug,
+                    "title": strip_emoji(str(cheap.get("n") or "")),
+                    "cheap_id": str(cheap["id"]),
+                    "cheap_store": str(cheap.get("st") or ""),
+                    "cheap_p": int(round(cheap["p"])),
+                    "dear_id": str(dear["id"]),
+                    "dear_store": str(dear.get("st") or ""),
+                    "dear_p": int(round(dear["p"])),
+                    "save_kzt": save_kzt,
+                    "save_pct": save_pct,
+                    "idx": avg_idx,
+                    "_rank": rank_score,
+                }
+                if best_deal is None or (cand["_rank"], cand["save_kzt"]) > (best_deal["_rank"], best_deal["save_kzt"]):
+                    best_deal = cand
+        if best_deal is not None:
+            deals.append(best_deal)
 
     deals.sort(key=lambda x: (-x["_rank"], -x["save_kzt"]))
     trimmed = []

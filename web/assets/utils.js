@@ -5,11 +5,14 @@ const EMOJI_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0E}
 export const STORE_COLORS = {
   "Kaspi.kz": "#dc2626",
   "DNS-Shop.kz": "#2563eb",
+  "Technodom.kz": "#d97706",
+  "Shop.kz": "#059669",
+  "Sulpak.kz": "#7c3aed",
 };
 
-export const STORE_FALLBACK_COLORS = ["#059669", "#7c3aed", "#d97706"];
+export const STORE_FALLBACK_COLORS = ["#0891b2", "#db2777", "#65a30d", "#ea580c"];
 
-const STORE_ORDER = ["Kaspi.kz", "DNS-Shop.kz"];
+const STORE_ORDER = ["Kaspi.kz", "DNS-Shop.kz", "Technodom.kz", "Shop.kz", "Sulpak.kz"];
 
 export function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => (
@@ -59,6 +62,9 @@ export function storeColor(storeName, fallbackIdx = 0) {
   const key = raw.toLowerCase();
   if (key === "kaspi.kz" || key.includes("kaspi")) return STORE_COLORS["Kaspi.kz"];
   if (key === "dns-shop.kz" || key.includes("dns")) return STORE_COLORS["DNS-Shop.kz"];
+  if (key.includes("technodom")) return STORE_COLORS["Technodom.kz"];
+  if (key.includes("shop.kz")) return STORE_COLORS["Shop.kz"];
+  if (key.includes("sulpak")) return STORE_COLORS["Sulpak.kz"];
   let idx = Number.isInteger(fallbackIdx) ? fallbackIdx : 0;
   if (!fallbackIdx && raw) {
     let h = 0;
@@ -76,6 +82,15 @@ export function getStoreMeta(storeName, fallbackIdx = 0) {
   }
   if (key === "dns-shop.kz" || key.includes("dns")) {
     return { name: "DNS-Shop.kz", short: "DNS", color: STORE_COLORS["DNS-Shop.kz"], cls: "tag-dns" };
+  }
+  if (key.includes("technodom")) {
+    return { name: "Technodom.kz", short: "Technodom", color: STORE_COLORS["Technodom.kz"], cls: "tag-technodom" };
+  }
+  if (key.includes("shop.kz")) {
+    return { name: "Shop.kz", short: "Shop.kz", color: STORE_COLORS["Shop.kz"], cls: "tag-shopkz" };
+  }
+  if (key.includes("sulpak")) {
+    return { name: "Sulpak.kz", short: "Sulpak", color: STORE_COLORS["Sulpak.kz"], cls: "tag-sulpak" };
   }
   return {
     name: stripEmoji(raw),

@@ -17,6 +17,9 @@ from .common import (
     parse_int_from,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
+    format_multi_store_title,
 )
 from .brands import PSU_BRANDS
 
@@ -100,7 +103,7 @@ PSU_TIER1_BRANDS = {
 
 def analyze_psu():
     kaspi_raw = load_raw("psu")
-    dns_raw = load_raw("dns_psu")
+    dns_raw = load_extra_store_raws("psu")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -345,7 +348,7 @@ def analyze_psu():
         records.append(rec)
 
     cfg = {
-        "slug": "psu", "title": "Блоки питания (PSU) (Kaspi + DNS)" if dns_loaded else "Блоки питания (PSU) Kaspi", "icon": "psu",
+        "slug": "psu", "title": format_multi_store_title("Блоки питания (PSU) ", raw), "icon": "psu",
         "all_main_label": "Все надёжные БП",
         "search_placeholder": "Поиск: Seasonic, Corsair RM850x, MSI A850GL, DeepCool PX/PN, 1STPLAYER NGDP, SFX, ATX 3.1, DNS...",
         "score_labels": [
@@ -414,7 +417,7 @@ def analyze_psu():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     ta_cnt = sum(1 for r in records if r["main"] and "Tier A" in r["grp"] and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}База PSU Tier List · {ta_cnt} моделей Tier A · {audit_c.get('psu_danger_bomb', 0)} опасных отсеяно",

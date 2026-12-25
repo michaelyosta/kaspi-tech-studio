@@ -17,6 +17,9 @@ from .common import (
     parse_int_from,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
+    format_multi_store_title,
 )
 from .brands import PHONE_BRANDS, RUGGED_BRANDS, TABLET_BRANDS
 
@@ -148,7 +151,7 @@ def score_soc(cpu_str: str, title: str, brand: str = "") -> tuple[float, str, bo
 
 def analyze_smartphones():
     kaspi_raw = load_raw("smartphones")
-    dns_raw = load_raw("dns_smartphones")
+    dns_raw = load_extra_store_raws("smartphones")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -170,7 +173,13 @@ def analyze_smartphones():
         b_low = brand.lower()
         flags = []
 
-        cpu = gspec(r, "smartphones*processor", "Модель процессора", "Процессор")
+        _cpu_model = gspec(r, "smartphones*processor", "Модель процессора")
+        _cpu_fam = gspec(r, "Процессор")
+        cpu = (
+            f"{_cpu_fam} {_cpu_model}".strip()
+            if (_cpu_model and _cpu_fam and _cpu_fam.lower() not in _cpu_model.lower())
+            else (_cpu_model or _cpu_fam)
+        )
         ram_raw = gspec(r, "smartphones*smartphone ram size", "Объем оперативной памяти", "оперативной памяти")
         rom_raw = gspec(r, "smartphones*memory size", "Объем встроенной памяти", "встроенной памяти")
         disp_tech = gspec(r, "smartphones*technology", "smartphones*display type #combined", "Технология изготовления экрана", "Технология экрана", "Дисплей")
@@ -389,7 +398,7 @@ def analyze_smartphones():
         records.append(rec)
 
     cfg = {
-        "slug": "smartphones", "title": "Смартфоны (Kaspi + DNS)" if dns_loaded else "Смартфоны Kaspi", "icon": "smartphones",
+        "slug": "smartphones", "title": format_multi_store_title("Смартфоны ", raw), "icon": "smartphones",
         "all_main_label": "Все смартфоны",
         "search_placeholder": "Поиск: iPhone, Galaxy S, POCO, Pixel, OnePlus, Snapdragon 8, Dimensity, eSIM, DNS...",
         "score_labels": ["Процессор (SoC)", "Экран (OLED + Гц)", "Память (ОЗУ/ПЗУ)", "Камера (OIS/видео)", "Батарея и зарядка", "Корпус и IP68", "5G / NFC / eSIM", "Компактность / вес"],
@@ -438,7 +447,7 @@ def analyze_smartphones():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}Реальная база бенчмарков SoC · защита от фейковых ГБ и подделок",
@@ -449,7 +458,7 @@ def analyze_smartphones():
 
 def analyze_tablets():
     kaspi_raw = load_raw("tablets")
-    dns_raw = load_raw("dns_tablets")
+    dns_raw = load_extra_store_raws("tablets")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -471,7 +480,13 @@ def analyze_tablets():
         b_low = brand.lower()
         flags = []
 
-        cpu = gspec(r, "tablets*processor/chipset", "tablets*processor #combined", "tablets*processor model", "Модель процессора", "Процессор")
+        _tcpu_model = gspec(r, "tablets*processor/chipset", "tablets*processor #combined", "tablets*processor model", "Модель процессора")
+        _tcpu_fam = gspec(r, "Процессор")
+        cpu = (
+            f"{_tcpu_fam} {_tcpu_model}".strip()
+            if (_tcpu_model and _tcpu_fam and _tcpu_fam.lower() not in _tcpu_model.lower())
+            else (_tcpu_model or _tcpu_fam)
+        )
         ram_raw = gspec(r, "tablets*internal ram", "Объем оперативной памяти", "оперативной памяти")
         rom_raw = gspec(r, "tablets*storage capacity", "Объем встроенной памяти", "встроенной памяти")
         diag_raw = gspec(r, "tablets*display diagonal", "Диагональ экрана (дюйм)", "Диагональ")
@@ -670,7 +685,7 @@ def analyze_tablets():
         records.append(rec)
 
     cfg = {
-        "slug": "tablets", "title": "Планшеты (Kaspi + DNS)" if dns_loaded else "Планшеты Kaspi", "icon": "tablets",
+        "slug": "tablets", "title": format_multi_store_title("Планшеты ", raw), "icon": "tablets",
         "all_main_label": "Все планшеты",
         "search_placeholder": "Поиск: iPad, MatePad PaperMatte, Xiaomi Pad, Galaxy Tab, Legion Y700, M4, DNS...",
         "score_labels": ["Процессор (SoC)", "Экран (OLED/PaperMatte)", "Память (ОЗУ/ПЗУ)", "Стилус и работа", "Батарея (мАч)", "Звук (4+ динамика)", "Связь (5G / LTE)", "Корпус / тонкость"],
@@ -721,7 +736,7 @@ def analyze_tablets():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     scam_tot = audit_c.get("scam_tablet_detected", 0) + audit_c.get("scam_memory_detected", 0) + audit_c.get("scam_bundle_detected", 0)
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}{scam_tot} скам-планшетов отсеяно · реальная база чипов (M4/Snapdragon/Kirin)",

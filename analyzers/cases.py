@@ -17,6 +17,9 @@ from .common import (
     parse_int_from,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
+    format_multi_store_title,
 )
 from .brands import CASE_BRANDS
 
@@ -29,7 +32,7 @@ CASE_TIER1_BRANDS = {"lian li", "fractal design", "montech", "nzxt", "phanteks",
 
 def analyze_cases():
     kaspi_raw = load_raw("cases")
-    dns_raw = load_raw("dns_cases")
+    dns_raw = load_extra_store_raws("cases")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -265,7 +268,7 @@ def analyze_cases():
         records.append(rec)
 
     cfg = {
-        "slug": "cases", "title": "Корпуса для ПК (Kaspi + DNS)" if dns_loaded else "Корпуса для ПК Kaspi", "icon": "cases",
+        "slug": "cases", "title": format_multi_store_title("Корпуса для ПК ", raw), "icon": "cases",
         "all_main_label": "Все ПК-корпуса",
         "search_placeholder": "Поиск: Lian Li Lancool / O11, Montech Air 903 / King 95, Fractal, DeepCool, NZXT, Mesh, DNS...",
         "score_labels": [
@@ -331,7 +334,7 @@ def analyze_cases():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     mesh_cnt = sum(1 for r in records if r["main"] and r["grp"] == "Mesh Продуваемый" and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}{mesh_cnt} Mesh-корпусов · {audit_c.get('nobrand_spam_case', 0)} спам-карточек «Без бренда» отсеяно",

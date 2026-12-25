@@ -10,10 +10,13 @@ from .common import (
     apply_dedup_and_pareto,
     compute_trust,
     gspec,
+    is_yes,
     load_raw,
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
 )
 
 VAC_TIER1 = {"dyson", "dreame", "roborock", "samsung", "lg", "bosch", "philips", "miele", "tineco", "shark", "thomas", "karcher"}
@@ -85,7 +88,7 @@ def _score_filtration(fine_filter: str, filt_type: str, bin_l: float | None) -> 
         sc = 58.0
     elif "hepa" in ff:
         sc = 52.0
-    elif ff == "есть":
+    elif is_yes(ff):
         sc = 46.0
     elif ff == "нет":
         sc = 20.0
@@ -221,11 +224,11 @@ def _dns_mkey(brand: str, r: dict[str, Any], title: str, extra: str) -> str | No
     model = gspec(r, "Модель") or title
     m = re.sub(r"\b(?:черный|чёрный|белый|серый|серебристый|синий|красный|фиолетовый|оранжевый|золотистый|зеленый|зелёный|графитовый|black|white|silver|grey|gray|blue|red|purple|orange|gold|green|graphite)\b", " ", model.lower())
     m = re.sub(r"[^a-zа-яё0-9]+", "-", m).strip("-")
-    return f"{b}|{m}|{extra}|DNS-Shop.kz" if m else None
+    return f"{b}|{m}|{extra}|{r.get('store') or 'DNS-Shop.kz'}" if m else None
 
 
 def analyze_vacuums() -> None:
-    raw = load_raw("dns_vacuums")
+    raw = load_extra_store_raws("vacuums")
     audit_c: Counter[str] = Counter()
     audit_ex: dict[str, list[dict[str, Any]]] = {}
     records: list[dict[str, Any]] = []
@@ -255,12 +258,12 @@ def analyze_vacuums() -> None:
             flags.append("electric_mop_separated")
             rec_aud("electric_mop_separated", title, price, "Электрошвабра отделена от вертикальных пылесосов")
 
-        is_cordless = gspec(r, "Беспроводной").lower() == "есть" or "аккумулятор" in gspec(r, "Тип питания").lower()
+        is_cordless = is_yes(gspec(r, "Беспроводной")) or "аккумулятор" in gspec(r, "Тип питания").lower()
         pa = parse_num(gspec(r, "Сила всасывания"))
         suction_w = parse_num(gspec(r, "Мощность всасывания"))
         power_w = parse_num(gspec(r, "Потребляемая мощность"))
-        max_min = parse_num(gspec(r, "Максимальное время работы от аккумулятора"))
-        removable_bat = gspec(r, "Съемный аккумулятор").lower() == "есть"
+        max_min = parse_num(gspec(r, "Максимальное время работы от аккумулятора", "Время работы от аккумулятора", "Время автономной работы", "Время работы"))
+        removable_bat = is_yes(gspec(r, "Съемный аккумулятор"))
         bat_cnt = int(round(parse_num(gspec(r, "Количество аккумуляторов")) or 0)) or None
         cord_m = parse_num(gspec(r, "Длина сетевого шнура"))
 
@@ -268,13 +271,13 @@ def analyze_vacuums() -> None:
         filt_type = gspec(r, "Тип фильтрации")
         bin_l = parse_num(gspec(r, "Емкость пылесборника"))
         wt_kg = parse_num(gspec(r, "Вес"))
-        handheld = gspec(r, "Отсоединяемый ручной пылесос").lower() == "есть"
-        display = gspec(r, "Дисплей").lower() == "есть"
+        handheld = is_yes(gspec(r, "Отсоединяемый ручной пылесос"))
+        display = is_yes(gspec(r, "Дисплей"))
         tube = gspec(r, "Труба всасывания")
         tube_mat = gspec(r, "Материал трубы всасывания")
 
-        turbo = gspec(r, "Турбощетка в комплекте").lower() == "есть"
-        led = gspec(r, "Подсветка зоны уборки").lower() == "есть"
+        turbo = is_yes(gspec(r, "Турбощетка в комплекте"))
+        led = is_yes(gspec(r, "Подсветка зоны уборки"))
         clean_type = gspec(r, "Тип уборки")
         nozzles = gspec(r, "Насадки в комплекте")
         view_kind = gspec(r, "Вид")
@@ -379,7 +382,7 @@ def analyze_vacuums() -> None:
 
     cfg = {
         "slug": "vacuums",
-        "title": "Вертикальные пылесосы DNS",
+        "title": "Вертикальные пылесосы" if len({str(r.get("store") or "DNS-Shop.kz") for r in raw}) > 1 else "Вертикальные пылесосы DNS",
         "icon": "vacuums",
         "all_main_label": "Все пылесосы",
         "search_placeholder": "Поиск: Dyson, Dreame, Tineco, Samsung, моющий, HEPA 13, 25000 Па, 60 мин, лёгкий...",
@@ -466,7 +469,7 @@ def analyze_vacuums() -> None:
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"DNS-Shop.kz · {in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

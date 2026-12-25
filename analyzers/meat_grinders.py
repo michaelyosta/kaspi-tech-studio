@@ -16,6 +16,8 @@ from .common import (
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
 )
 
 # Brand reliability & mechanical gearbox tier (0..100, price-free).
@@ -176,7 +178,7 @@ def _count_unpriced_archived() -> int:
 
 
 def analyze_meat_grinders() -> None:
-    raw = load_raw("dns_meat_grinders")
+    raw = load_extra_store_raws("meat_grinders")
     unpriced_cnt = _count_unpriced_archived()
     audit_c: Counter[str] = Counter()
     audit_ex: dict[str, list[dict[str, Any]]] = {}
@@ -216,9 +218,9 @@ def analyze_meat_grinders() -> None:
         avail = str(r.get("avail") or "").strip()
         flags: list[str] = []
 
-        pow_val = parse_num(gspec(r, "Мощность максимальная", "mg*max_power", "Макс. мощность"))
+        pow_val = parse_num(gspec(r, "Мощность максимальная", "Максимальная мощность", "mg*max_power", "Макс. мощность", "Мощность, Вт"))
         power_w = int(round(pow_val)) if pow_val else None
-        nom_val = parse_num(gspec(r, "Мощность номинальная"))
+        nom_val = parse_num(gspec(r, "Мощность номинальная", "Номинальная мощность"))
         nom_power_w = int(round(nom_val)) if nom_val else None
         cont_val = parse_num(gspec(r, "Максимальное время непрерывной работы"))
         cont_min = int(round(cont_val)) if cont_val else None
@@ -226,11 +228,11 @@ def analyze_meat_grinders() -> None:
         prod = round(float(prod_val), 2) if prod_val else None
         body_raw = gspec(r, "mg*body_material", "Материал корпуса")
         tray_raw = gspec(r, "mg*tray_material", "Материал лотка")
-        rev_raw = gspec(r, "Реверс", "mg*reverse", "Система реверса").lower()
+        rev_raw = gspec(r, "Реверс", "mg*reverse", "Система реверса", "Функция реверс").lower()
         has_reverse = rev_raw in ("true", "есть", "да")
-        veg_slicer = gspec(r, "Насадка для нарезки овощей").lower() in ("true", "есть", "да")
+        veg_slicer = gspec(r, "Насадка для нарезки овощей", "Насадка для шинковки").lower() in ("true", "есть", "да")
         juicer = gspec(r, "Насадка-соковыжималка").lower() in ("true", "есть", "да")
-        sausage = gspec(r, "Насадка для приготовления колбас\\сосисок", "Насадка для приготовления колбас/сосисок").lower() in ("true", "есть", "да")
+        sausage = gspec(r, "Насадка для приготовления колбас\\сосисок", "Насадка для приготовления колбас/сосисок", "Насадка для приготовления колбас").lower() in ("true", "есть", "да")
         kebbe = gspec(r, "Насадка для кеббе").lower() in ("true", "есть", "да")
         cookie = gspec(r, "Насадка для нарезки печенья").lower() in ("true", "есть", "да")
         att_raw = gspec(r, "mg*attachments", "Насадки")
@@ -383,7 +385,7 @@ def analyze_meat_grinders() -> None:
 
     cfg = {
         "slug": "meat_grinders",
-        "title": "Мясорубки DNS",
+        "title": "Мясорубки" if len({str(r.get("store") or "DNS-Shop.kz") for r in raw}) > 1 else "Мясорубки DNS",
         "icon": "meat_grinders",
         "all_main_label": "Все мясорубки",
         "search_placeholder": "Поиск: Bosch, Moulinex, Аксион, Ротор, REDMOND, 3 кг/мин, нерж. сталь, соковыжималка...",
@@ -478,7 +480,7 @@ def analyze_meat_grinders() -> None:
         "total_models": len(records) + total_excluded,
         "clean_main_models": clean_main,
         "summary_note": (
-            f"DNS-Shop.kz (Темиртау) · {in_store_now} в магазинах, "
+            f"{format_store_summary(raw)}{in_store_now} в магазинах, "
             f"{to_order} под заказ, {total_excluded} нет в наличии исключено"
         ),
         "counts": dict(audit_c),

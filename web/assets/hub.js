@@ -121,17 +121,18 @@ export function mountHub(root, { manifest, navigate } = {}) {
       }
       return acc;
     }, {});
-  const kaspiClean = Number(storeTotals["Kaspi.kz"] || 0);
-  const dnsClean = Number(storeTotals["DNS-Shop.kz"] || 0);
+  const activeStoreNames = sortStoreNames(Object.keys(storeTotals).filter((k) => Number(storeTotals[k] || 0) > 0));
+  const storeCount = activeStoreNames.length;
   const discountedTotal = Number(totals.discounted ?? categories.reduce((s, c) => s + Number(c.discounted_count || 0), 0));
   const topDeals = Array.isArray(manifest?.top_deals) ? manifest.top_deals : [];
   const catLabelBySlug = new Map(categories.map((c) => [c.slug, stripEmoji(c.label || c.title || c.slug)]));
+  const storeShortLine = activeStoreNames.map((s) => getStoreMeta(s).short).join(" · ");
 
   const dealsSectionHtml = topDeals.length ? `
-    <section class="hub-deals-section" id="hubDealsSection" aria-label="Находки дня: перекосы Kaspi и DNS">
+    <section class="hub-deals-section" id="hubDealsSection" aria-label="Находки дня: перекосы цен между магазинами">
       <div class="hub-section-head">
         <h2>${uiSvg("radar", 16)} Находки дня: одна модель, разная цена</h2>
-        <span class="hub-section-cnt">Kaspi vs DNS · до −${esc(fmtInt(Math.max(...topDeals.map((d) => Number(d.save_pct) || 0))))}%</span>
+        <span class="hub-section-cnt">${esc(storeShortLine || "Сравнение магазинов")} · до −${esc(fmtInt(Math.max(...topDeals.map((d) => Number(d.save_pct) || 0))))}%</span>
       </div>
       <div class="deal-radar-grid">
         ${topDeals.slice(0, 8).map((dl) => {
@@ -151,12 +152,12 @@ export function mountHub(root, { manifest, navigate } = {}) {
               <div class="dr-bars">
                 <div class="dr-bar-row">
                   <span class="dr-st">${esc(cm.short)}</span>
-                  <div class="dr-track"><div class="dr-fill ${cm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:${cheapW}%"></div></div>
+                  <div class="dr-track"><div class="dr-fill" style="width:${cheapW}%;background:${cm.color};"></div></div>
                   <span class="dr-p mono">${esc(fmtKzt(dl.cheap_p))}</span>
                 </div>
                 <div class="dr-bar-row">
                   <span class="dr-st">${esc(dm.short)}</span>
-                  <div class="dr-track"><div class="dr-fill ${dm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:100%"></div></div>
+                  <div class="dr-track"><div class="dr-fill" style="width:100%;background:${dm.color};"></div></div>
                   <span class="dr-p mono is-dear">${esc(fmtKzt(dl.dear_p))}</span>
                 </div>
               </div>
@@ -172,11 +173,20 @@ export function mountHub(root, { manifest, navigate } = {}) {
   let activeGroup = "ALL";
   let searchQuery = "";
 
+  const storeClsSuffix = (s) => getStoreMeta(s).cls.replace(/^tag-/, "");
+  const heroStoreBadge = activeStoreNames.map((s) => {
+    const sm = getStoreMeta(s);
+    return `<span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;"><span class="sdot" style="background:${sm.color};"></span>${esc(sm.short)}</span>`;
+  }).join('<span style="opacity:0.45;">+</span>');
+
   const heroStats = [
     `<div class="hs"><div class="v">${esc(fmtInt(catCount))}</div><div class="l">категорий в 4 группах</div></div>`,
     `<div class="hs"><div class="v">${esc(fmtInt(totals.clean || 0))}</div><div class="l">чистых из ${esc(fmtInt(totals.analyzed || 0))}</div></div>`,
-    kaspiClean > 0 ? `<div class="hs"><div class="v hs-kaspi">${esc(fmtInt(kaspiClean))}</div><div class="l"><span class="sdot" style="background:var(--kaspi);vertical-align:1px;margin-right:4px;"></span>Kaspi.kz (чистых)</div></div>` : "",
-    dnsClean > 0 ? `<div class="hs"><div class="v hs-dns">${esc(fmtInt(dnsClean))}</div><div class="l"><span class="sdot" style="background:var(--dns);vertical-align:1px;margin-right:4px;"></span>DNS-Shop.kz (чистых)</div></div>` : "",
+    ...activeStoreNames.map((s) => {
+      const sm = getStoreMeta(s);
+      const val = Number(storeTotals[s] || 0);
+      return `<div class="hs"><div class="v hs-${esc(storeClsSuffix(s))}">${esc(fmtInt(val))}</div><div class="l"><span class="sdot" style="background:${sm.color};vertical-align:1px;margin-right:4px;"></span>${esc(sm.name)}</div></div>`;
+    }),
     `<div class="hs"><div class="v">${esc(fmtInt(totals.pareto || 0))}</div><div class="l">точек на границах Парето</div></div>`,
     discountedTotal > 0
       ? `<div class="hs"><div class="v">${esc(fmtInt(discountedTotal))}</div><div class="l">моделей со скидкой</div></div>`
@@ -194,9 +204,9 @@ export function mountHub(root, { manifest, navigate } = {}) {
     <div class="view-hub">
       <section class="hero">
         <div class="hero-inner">
-          <div class="hero-badge"><span class="sdot" style="background:var(--kaspi);"></span>Kaspi.kz<span style="opacity:0.45;">+</span><span class="sdot" style="background:var(--dns);"></span>DNS-Shop.kz<span style="opacity:0.45;">·</span>pareto.showalove.ru</div>
+          <div class="hero-badge">${heroStoreBadge}<span style="opacity:0.45;">·</span>pareto.showalove.ru</div>
           <h1>Точка, где заканчивается переплата</h1>
-          <p>Сравниваем реальные характеристики, а не витринные скидки. ${esc(fmtInt(catCount))} категорий, две независимые линии Парето по магазинам, перекосы цен между Kaspi и DNS и честный аудит каждой карточки.</p>
+          <p>Сравниваем реальные характеристики, а не витринные скидки. ${esc(fmtInt(catCount))} категорий, ${esc(fmtInt(storeCount || 2))} магазинов, независимые линии Парето по каждому магазину, перекосы цен и честный аудит каждой карточки.</p>
           <div class="hero-stats" id="heroStats">${heroStats}</div>
         </div>
       </section>

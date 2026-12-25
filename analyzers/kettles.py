@@ -10,10 +10,13 @@ from .common import (
     apply_dedup_and_pareto,
     compute_trust,
     gspec,
+    is_yes,
     load_raw,
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
 )
 
 KETTLE_TIER1 = {"bosch", "braun", "philips", "tefal", "delonghi", "de'longhi", "kitchenaid", "smeg", "wmf", "zwilling", "russell hobbs"}
@@ -208,11 +211,11 @@ def _dns_mkey(brand: str, r: dict[str, Any], title: str, extra: str) -> str | No
     model = gspec(r, "Модель") or title
     m = re.sub(r"\b(?:черный|чёрный|белый|серый|серебристый|бежевый|красный|синий|голубой|розовый|зеленый|зелёный|коричневый|графитовый|золотистый|black|white|silver|grey|gray|beige|red|blue|pink|green|brown|graphite|gold|ivory)\b", " ", model.lower())
     m = re.sub(r"[^a-zа-яё0-9]+", "-", m).strip("-")
-    return f"{b}|{m}|{extra}|DNS-Shop.kz" if m else None
+    return f"{b}|{m}|{extra}|{r.get('store') or 'DNS-Shop.kz'}" if m else None
 
 
 def analyze_kettles() -> None:
-    raw = load_raw("dns_kettles")
+    raw = load_extra_store_raws("kettles")
     audit_c: Counter[str] = Counter()
     audit_ex: dict[str, list[dict[str, Any]]] = {}
     records: list[dict[str, Any]] = []
@@ -244,38 +247,39 @@ def analyze_kettles() -> None:
 
         body_raw = gspec(r, "Материал корпуса")
         flask_raw = gspec(r, "Материал колбы")
-        seamless = gspec(r, "Цельнометаллическая колба").lower() == "есть"
+        seamless = is_yes(gspec(r, "Цельнометаллическая колба"))
         power_w = parse_num(gspec(r, "Мощность"))
         vol_l = parse_num(gspec(r, "Объем"))
 
-        thermo = gspec(r, "Терморегулятор").lower() == "есть"
-        smooth = gspec(r, "Плавная регулировка температуры").lower() == "есть"
+        thermo_raw = gspec(r, "Терморегулятор", "Установка температуры воды", "Установка температуры")
+        thermo = is_yes(thermo_raw) or bool(re.search(r"\d+\s*[-–]\s*\d+", thermo_raw))
+        smooth = is_yes(gspec(r, "Плавная регулировка температуры"))
         modes = parse_num(gspec(r, "Количество температурных режимов"))
-        keep_warm = gspec(r, "Поддержание температуры").lower() == "есть"
-        keep_min = parse_num(gspec(r, "Максимальное время поддержки температуры"))
-        display = gspec(r, "Дисплей").lower() == "есть"
-        elec_base = gspec(r, "Подставка с электронным управлением").lower() == "есть"
+        keep_warm = is_yes(gspec(r, "Поддержание температуры"))
+        keep_min = parse_num(gspec(r, "Максимальное время поддержки температуры", "Время поддержки температуры"))
+        display = is_yes(gspec(r, "Дисплей"))
+        elec_base = is_yes(gspec(r, "Подставка с электронным управлением"))
 
         ctrl = gspec(r, "Тип контроллера")
-        auto_off = gspec(r, "Автоматическое отключение").lower() == "есть"
-        prot = gspec(r, "Защита")
+        auto_off = is_yes(gspec(r, "Автоматическое отключение"))
+        prot = gspec(r, "Защита", "Безопасность")
         hidden_heater = "скрыт" in gspec(r, "Тип нагревательного элемента").lower()
         walls_val = parse_num(gspec(r, "Количество стенок"))
         walls = int(round(walls_val)) if walls_val else None
 
         lid = gspec(r, "Особенности крышки")
-        has_filter = gspec(r, "Фильтр в носике").lower() == "есть"
+        has_filter = is_yes(gspec(r, "Фильтр в носике", "Фильтр"))
         filt_mat = gspec(r, "Материал фильтра")
-        swivel = gspec(r, "Вращение на подставке").lower() == "есть"
-        cord_box = gspec(r, "Отсек для хранения шнура").lower() == "есть"
-        scale = gspec(r, "Мерная шкала уровня воды").lower() == "есть"
+        swivel = is_yes(gspec(r, "Вращение на подставке"))
+        cord_box = is_yes(gspec(r, "Отсек для хранения шнура", "Отсек для шнура"))
+        scale = is_yes(gspec(r, "Мерная шкала уровня воды", "Индикатор уровня воды"))
 
-        smart = gspec(r, "Управление со смартфона").lower() == "есть"
-        delay = gspec(r, "Отложенный старт").lower() == "есть"
-        light = gspec(r, "Внутренняя подсветка").lower() == "есть"
+        smart = is_yes(gspec(r, "Управление со смартфона"))
+        delay = is_yes(gspec(r, "Отложенный старт"))
+        light = is_yes(gspec(r, "Внутренняя подсветка", "Подсветка"))
         beep = gspec(r, "Звуковой сигнал")
-        long_boil = gspec(r, "Длительное кипячение").lower() == "есть"
-        infuser = gspec(r, "Внутренний заварник").lower() == "есть"
+        long_boil = is_yes(gspec(r, "Длительное кипячение"))
+        infuser = is_yes(gspec(r, "Внутренний заварник"))
         warranty = gspec(r, "Гарантия продавца", "Гарантия продавца / производителя")
 
         sc_mat, mat_grp = _score_material(body_raw, flask_raw, seamless)
@@ -373,7 +377,7 @@ def analyze_kettles() -> None:
 
     cfg = {
         "slug": "kettles",
-        "title": "Электрочайники DNS",
+        "title": "Электрочайники" if len({str(r.get("store") or "DNS-Shop.kz") for r in raw}) > 1 else "Электрочайники DNS",
         "icon": "kettles",
         "all_main_label": "Все чайники",
         "search_placeholder": "Поиск: Bosch, Braun, Xiaomi, STRIX, стекло, нерж. сталь, двойные стенки, терморегулятор...",
@@ -462,7 +466,7 @@ def analyze_kettles() -> None:
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"DNS-Shop.kz · {in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

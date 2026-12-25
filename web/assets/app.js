@@ -180,9 +180,9 @@ function buildPaletteEntries(query) {
       group: "Навигация",
       icon: "index",
       title: "Хаб категорий",
-      sub: `${fmtInt(manifest?.category_count ?? categoryBySlug.size)} категорий Kaspi.kz + DNS-Shop.kz · сводка и лидеры`,
+      sub: `${fmtInt(manifest?.category_count ?? categoryBySlug.size)} категорий · сводка и лидеры по магазинам`,
       meta: "Главная",
-      hay: "хаб главная index home каталог kaspi dns",
+      hay: "хаб главная index home каталог kaspi dns technodom shop sulpak",
     },
   ];
 

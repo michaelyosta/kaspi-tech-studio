@@ -114,20 +114,18 @@ class TestDnsMeatGrinders(unittest.TestCase):
         self.assertEqual(len(cfg["score_labels"]), 8)
         self.assertGreaterEqual(len(recs), 140)
         self.assertTrue(all(r["p"] > 0 for r in recs))
-        self.assertTrue(all(r.get("st") == "DNS-Shop.kz" for r in recs))
-        for r in recs:
+        dns_recs = [r for r in recs if r.get("st") == "DNS-Shop.kz"]
+        self.assertGreaterEqual(len(dns_recs), 148)
+        for r in dns_recs:
             self.assertNotIn("/product/analog/", r["u"].lower())
             av = str(dict(r["sp"]).get("Наличие (DNS)", "")).lower()
             self.assertNotIn("аналог", av)
             self.assertNotIn("уведом", av)
             self.assertTrue(av, f"Expected non-empty availability status on {r['n']}")
         # Fresh store.sqlite import: 148 DNS meat grinders (69 in stock, 79 on order), 144 clean
-        self.assertEqual(audit["total_models"], 148)
-        self.assertEqual(len(recs), 148)
-        self.assertEqual(audit["clean_main_models"], 144)
+        self.assertEqual(audit["store_totals"].get("DNS-Shop.kz"), 148)
+        self.assertEqual(audit["store_counts"].get("DNS-Shop.kz"), 144)
         self.assertEqual(audit["breakdown"]["separated"], 0)
-        self.assertEqual(audit["store_totals"], {"DNS-Shop.kz": 148})
-        self.assertEqual(audit["store_counts"], {"DNS-Shop.kz": 144})
 
         # Every constrained preset must be non-empty and obey its constraints
         for pr in cfg["presets"]:
@@ -145,14 +143,13 @@ class TestDnsMeatGrinders(unittest.TestCase):
         spa_path = Path("studio/data/categories/meat_grinders.json")
         self.assertTrue(spa_path.is_file(), f"Missing {spa_path}")
         spa_bundle = json.loads(spa_path.read_text(encoding="utf-8"))
-        self.assertIn("Мясорубки DNS", spa_bundle["cfg"]["title"])
+        self.assertIn("Мясорубки", spa_bundle["cfg"]["title"])
         self.assertIn("Производительность (кг/мин)", spa_bundle["cfg"]["score_labels"])
         spa_recs = spa_bundle["records"]
-        self.assertEqual(len(spa_recs), 148)
-        self.assertEqual(spa_bundle["audit"]["total_models"], 148)
-        self.assertTrue(all(r.get("st") == "DNS-Shop.kz" for r in spa_recs))
-        self.assertTrue(all("dns-shop.kz/product/" in str(r.get("u", "")) for r in spa_recs))
-        self.assertTrue(all("/product/analog/" not in str(r.get("u", "")).lower() for r in spa_recs))
+        spa_dns = [r for r in spa_recs if r.get("st") == "DNS-Shop.kz"]
+        self.assertEqual(len(spa_dns), 148)
+        self.assertTrue(all("dns-shop.kz/product/" in str(r.get("u", "")) for r in spa_dns))
+        self.assertTrue(all("/product/analog/" not in str(r.get("u", "")).lower() for r in spa_dns))
 
         meth_all = json.loads(Path("studio/data/methodology.json").read_text(encoding="utf-8"))
         self.assertIn("meat_grinders", meth_all)

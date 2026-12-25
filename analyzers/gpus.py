@@ -17,6 +17,9 @@ from .common import (
     parse_int_from,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
+    format_multi_store_title,
 )
 from .brands import GPU_BRANDS
 
@@ -129,7 +132,7 @@ GPU_BUDGET_COOL_RE = re.compile(r"\b(ventus\s*2x|windforce\s*2x|shadow|dual\b|st
 
 def analyze_gpus():
     kaspi_raw = load_raw("gpus")
-    dns_raw = load_raw("dns_gpus")
+    dns_raw = load_extra_store_raws("gpus")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -153,12 +156,12 @@ def analyze_gpus():
         b_low = brand.lower()
         flags = []
 
-        chip_raw = gspec(r, "videocards*graphical processor", "Графический процессор")
+        chip_raw = gspec(r, "videocards*graphical processor", "Графический процессор", "Модель чипсета", "GPU", "Серия графического процессора")
         series_raw = gspec(r, "videocards*series", "Серия")
-        gpu_mfg_raw = gspec(r, "videocards*gpu manufacturer", "Производитель графического процессора")
-        vram_raw = gspec(r, "videocards*gpu memory capacity", "Объем видеопамяти")
+        gpu_mfg_raw = gspec(r, "videocards*gpu manufacturer", "Производитель графического процессора", "Производитель GPU")
+        vram_raw = gspec(r, "videocards*gpu memory capacity", "Объем видеопамяти", "Видеопамять")
         mtype_raw = gspec(r, "videocards*gpu memory type", "Тип памяти", "Тип видеопамяти")
-        bus_raw = gspec(r, "videocards*gpu memory bus", "Разрядность шины памяти", "Разрядность шины")
+        bus_raw = gspec(r, "videocards*gpu memory bus", "Разрядность шины памяти", "Разрядность шины видеопамяти", "Разрядность шины")
         fans_raw = gspec(r, "videocards*number of fans", "Количество вентиляторов")
         cool_raw = gspec(r, "videocards*cooling", "Тип охлаждения", "Охлаждение")
         slots_raw = gspec(r, "videocards*occupied slots", "Количество занимаемых слотов расширения", "Количество занимаемых слотов")
@@ -424,7 +427,7 @@ def analyze_gpus():
         records.append(rec)
 
     cfg = {
-        "slug": "gpus", "title": "Видеокарты (Kaspi + DNS)" if dns_loaded else "Видеокарты Kaspi", "icon": "gpus",
+        "slug": "gpus", "title": format_multi_store_title("Видеокарты ", raw), "icon": "gpus",
         "all_main_label": "Все видеокарты",
         "search_placeholder": "Поиск: RTX 5070 Ti, 5060 Ti 16, 5080, RX 9070 XT, 9060 XT, Palit, ASUS TUF, DNS...",
         "score_labels": [
@@ -500,7 +503,7 @@ def analyze_gpus():
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}База FPS RTX 50/40 + RX 9000 · {audit_c.get('chip_rescued', 0)} чипов распознано · LED-платы отсеяны",

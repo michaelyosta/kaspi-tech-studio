@@ -107,7 +107,7 @@ class TestDnsCpus(unittest.TestCase):
         spa_path = Path("studio/data/categories/cpus.json")
         self.assertTrue(spa_path.is_file(), f"Missing {spa_path}")
         spa_bundle = json.loads(spa_path.read_text(encoding="utf-8"))
-        self.assertIn("Процессоры (Kaspi + DNS)", spa_bundle["cfg"]["title"])
+        self.assertIn("Процессоры", spa_bundle["cfg"]["title"])
         spa_recs = spa_bundle["records"]
         spa_stores = {r.get("st") for r in spa_recs}
         self.assertIn("Kaspi.kz", spa_stores)

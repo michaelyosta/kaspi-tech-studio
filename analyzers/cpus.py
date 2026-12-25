@@ -17,6 +17,9 @@ from .common import (
     parse_int_from,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
+    format_multi_store_title,
 )
 from .brands import CPU_BRANDS
 
@@ -294,7 +297,7 @@ def _match_cpu_bench(title: str, cores_raw: int | None, threads_raw: int | None,
 
 def analyze_cpus():
     kaspi_raw = load_raw("cpus")
-    dns_raw = load_raw("dns_cpus")
+    dns_raw = load_extra_store_raws("cpus")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -592,7 +595,7 @@ def analyze_cpus():
         records.append(rec)
 
     cfg = {
-        "slug": "cpus", "title": "Процессоры (Kaspi + DNS)" if dns_loaded else "Процессоры Kaspi", "icon": "cpus",
+        "slug": "cpus", "title": format_multi_store_title("Процессоры ", raw), "icon": "cpus",
         "all_main_label": "Все десктопные CPU",
         "search_placeholder": "Поиск: 7500F, 7800X3D, 9800X3D, 9950X, 14600K, Ultra 7 265K, AM5, BOX, DNS...",
         "score_labels": [
@@ -662,7 +665,7 @@ def analyze_cpus():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     x3d_cnt = sum(1 for r in records if r["b1"] and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}База реальных бенчмарков · {x3d_cnt} моделей X3D · {audit_c.get('server_separated', 0)} Xeon/EPYC в отдельном сегменте",

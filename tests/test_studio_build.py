@@ -538,12 +538,14 @@ class TestStudioBuild(unittest.TestCase):
                                         const el = document.getElementById(id);
                                         return !el || getComputedStyle(el).display === 'none';
                                     };
+                                    const multi = dbg.hasMultiStores();
                                     return {
-                                        hasMulti: dbg.hasMultiStores(),
+                                        hasMulti: multi,
                                         storeBarHidden: isHidden('storeBar'),
                                         btnStoreLinesHidden: isHidden('btnStoreLines'),
                                         ladderStorePillsHidden: isHidden('ladderStorePills'),
-                                        allDns: dbg.getFiltered().every(x => x.st === 'DNS-Shop.kz'),
+                                        consistent: multi ? !isHidden('storeBar') : isHidden('storeBar'),
+                                        hasDns: dbg.getFiltered().some(x => x.st === 'DNS-Shop.kz'),
                                     };
                                 })()""")
                             results["single_store"] = single_store_res
@@ -903,13 +905,16 @@ class TestStudioBuild(unittest.TestCase):
         self.assertEqual(nav["marker_after_cmd"], 42, "Ctrl+K navigation triggered full page reload")
         self.assertTrue(nav["cmd_closed_after_enter"])
 
-        # --- Single-store DNS-only hides store controls ---
+        # --- Single-store hides store controls; multi-store shows them ---
         for slug, ss in res["single_store"].items():
-            self.assertFalse(ss["hasMulti"], slug)
-            self.assertTrue(ss["storeBarHidden"], f"{slug} #storeBar should be hidden")
-            self.assertTrue(ss["btnStoreLinesHidden"], f"{slug} #btnStoreLines should be hidden")
-            self.assertTrue(ss["ladderStorePillsHidden"], f"{slug} #ladderStorePills should be hidden")
-            self.assertTrue(ss["allDns"], f"{slug} contains non-DNS records")
+            self.assertTrue(ss["hasDns"], f"{slug} missing DNS-Shop.kz records")
+            if ss["hasMulti"]:
+                self.assertFalse(ss["storeBarHidden"], f"{slug} #storeBar should be visible for multi-store")
+                self.assertFalse(ss["btnStoreLinesHidden"], f"{slug} #btnStoreLines should be visible for multi-store")
+            else:
+                self.assertTrue(ss["storeBarHidden"], f"{slug} #storeBar should be hidden")
+                self.assertTrue(ss["btnStoreLinesHidden"], f"{slug} #btnStoreLines should be hidden")
+                self.assertTrue(ss["ladderStorePillsHidden"], f"{slug} #ladderStorePills should be hidden")
 
         # --- RAM AM5 + Favorites ---
         ram = res["ram"]

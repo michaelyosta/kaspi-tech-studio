@@ -10,10 +10,13 @@ from .common import (
     apply_dedup_and_pareto,
     compute_trust,
     gspec,
+    is_yes,
     load_raw,
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
 )
 
 LAPTOP_TIER1 = {"apple", "lenovo", "asus", "hp", "dell", "msi", "acer", "lg", "huawei", "microsoft", "gigabyte", "razer"}
@@ -295,14 +298,14 @@ def _score_build_ports(body_mat: str, lid_mat: str, tb: str, pd: str, usbc: str,
     else:
         sc = 30.0
 
-    if (tb or "").lower() == "есть" or "usb4" in (usbc or "").lower():
+    if is_yes(tb) or "usb4" in (usbc or "").lower():
         sc += 16.0
     elif "3.2 gen2" in (usbc or "").lower():
         sc += 8.0
     elif "type-c" in (usbc or "").lower() or "3.2" in (usbc or "").lower():
         sc += 4.0
 
-    if (pd or "").lower() == "есть":
+    if is_yes(pd):
         sc += 8.0
 
     wl = (wifi or "").lower()
@@ -319,7 +322,7 @@ def _score_build_ports(body_mat: str, lid_mat: str, tb: str, pd: str, usbc: str,
     elif "1 гбит" in el:
         sc += 3.0
 
-    if (fp or "").lower() == "есть":
+    if is_yes(fp):
         sc += 4.0
     if bl and bl.lower() not in ("нет", "none"):
         sc += 4.0
@@ -363,11 +366,11 @@ def _dns_mkey(brand: str, r: dict[str, Any], title: str, extra: str) -> str | No
     m = _COLOR_WORDS_RE.sub(" ", model.lower())
     m = re.sub(r"\.(?:bk|wh|w|b|s|sl|gr|gy|bl|rd|m|r|g|ss)\b", "", m)
     m = re.sub(r"[^a-zа-яё0-9]+", "-", m).strip("-")
-    return f"{b}|{m}|{extra}|DNS-Shop.kz" if m else None
+    return f"{b}|{m}|{extra}|{r.get('store') or 'DNS-Shop.kz'}" if m else None
 
 
 def analyze_laptops() -> None:
-    raw = load_raw("dns_laptops")
+    raw = load_extra_store_raws("laptops")
     audit_c: Counter[str] = Counter()
     audit_ex: dict[str, list[dict[str, Any]]] = {}
     records: list[dict[str, Any]] = []
@@ -391,14 +394,16 @@ def analyze_laptops() -> None:
         avail = str(r.get("avail") or "").strip()
         flags: list[str] = []
 
-        cpu_model = gspec(r, "Модель процессора")
-        cores = int(round(parse_num(gspec(r, "Общее количество ядер")) or 0)) or None
+        cpu_line = gspec(r, "Линейка процессора", "Процессор")
+        cpu_model_raw = gspec(r, "Модель процессора")
+        cpu_model = f"{cpu_line} {cpu_model_raw}".strip() if (cpu_model_raw and len(cpu_model_raw) <= 5 and cpu_line) else (cpu_model_raw or cpu_line)
+        cores = int(round(parse_num(gspec(r, "Общее количество ядер", "Количество ядер")) or 0)) or None
         cpu_gen = gspec(r, "Поколение процессоров")
-        has_npu = gspec(r, "Нейронный процессор").lower() == "есть"
+        has_npu = is_yes(gspec(r, "Нейронный процессор"))
 
         gpu_kind = gspec(r, "Вид графического ускорителя")
         disc_gpu = gspec(r, "Модель дискретной видеокарты")
-        igpu = gspec(r, "Модель встроенной видеокарты")
+        igpu = gspec(r, "Модель встроенной видеокарты", "Интегрированная в процессор графика")
         vram_gb = parse_num(gspec(r, "Объем видеопамяти"))
         tgp_w = parse_num(gspec(r, "Максимальное энергопотребление"))
 
@@ -408,29 +413,32 @@ def analyze_laptops() -> None:
         slots_raw = gspec(r, "Количество слотов под модули памяти")
         free_slots = gspec(r, "Свободные слоты для оперативной памяти")
 
-        ssd_val = parse_num(gspec(r, "Общий объем твердотельных накопителей (SSD)"))
+        ssd_raw_str = gspec(r, "Общий объем твердотельных накопителей (SSD)", "Объем SSD накопителя", "Тип и объем накопителя", "Твердотельный накопитель")
+        ssd_val = parse_num(ssd_raw_str)
+        if ssd_val and re.search(r"\b(?:tb|тб)\b", ssd_raw_str, re.I) and ssd_val <= 16:
+            ssd_val *= 1024
         ssd_gb = int(round(ssd_val)) if ssd_val else None
-        ssd_type = gspec(r, "Тип SSD диска")
+        ssd_type = gspec(r, "Тип SSD диска", "Тип накопителя")
         free_ssd = gspec(r, "Свободные слоты для накопителей")
 
-        diag = parse_num(gspec(r, "Диагональ экрана (дюйм)"))
-        res = gspec(r, "Разрешение экрана")
-        panel = gspec(r, "Тип экрана")
-        hz_val = parse_num(gspec(r, "Максимальная частота обновления экрана"))
+        diag = parse_num(gspec(r, "Диагональ экрана (дюйм)", "Диагональ дисплея", "Диагональ экрана", "Диагональ"))
+        res = gspec(r, "Разрешение экрана", "Разрешение дисплея", "Разрешение")
+        panel = gspec(r, "Тип экрана", "Тип матрицы экрана")
+        hz_val = parse_num(gspec(r, "Максимальная частота обновления экрана", "Частота обновления экрана"))
         hz = int(round(hz_val)) if hz_val else None
-        nits = parse_num(gspec(r, "Яркость"))
+        nits = parse_num(gspec(r, "Яркость (Нит)", "Яркость экрана", "Яркость"))
         gamut = gspec(r, "Цветовой охват")
         hdr = gspec(r, "HDR")
 
         bat_raw = gspec(r, "Емкость аккумулятора")
         weight_kg = parse_num(gspec(r, "Вес"))
-        is_gaming = gspec(r, "Игровой ноутбук").lower() == "есть"
+        is_gaming = is_yes(gspec(r, "Игровой ноутбук")) or "игров" in gspec(r, "Класс ноутбука", "Категория").lower()
 
-        body_mat = gspec(r, "Материал корпуса")
+        body_mat = gspec(r, "Материал корпуса", "Материалы отделки")
         lid_mat = gspec(r, "Материал крышки")
         tb = gspec(r, "Thunderbolt")
-        pd = gspec(r, "Поддержка USB Power Delivery")
-        usbc = gspec(r, "Разъемы USB Type-C")
+        pd = gspec(r, "Поддержка USB Power Delivery", "USB Type-C Power Delivery")
+        usbc = gspec(r, "Разъемы USB Type-C", "Количество разъемов USB Type-C")
         wifi = gspec(r, "Беспроводной интерфейс")
         eth = gspec(r, "Порт Ethernet")
         fp = gspec(r, "Сканер отпечатка пальца")
@@ -548,7 +556,7 @@ def analyze_laptops() -> None:
 
     cfg = {
         "slug": "laptops",
-        "title": "Ноутбуки DNS",
+        "title": "Ноутбуки" if len({str(r.get("store") or "DNS-Shop.kz") for r in raw}) > 1 else "Ноутбуки DNS",
         "icon": "laptops",
         "all_main_label": "Все ноутбуки",
         "search_placeholder": "Поиск: MacBook, ThinkPad, RTX 4060, OLED, 32 ГБ, Ryzen 7, Core Ultra, 1.4 кг...",
@@ -634,7 +642,7 @@ def analyze_laptops() -> None:
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"DNS-Shop.kz · {in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

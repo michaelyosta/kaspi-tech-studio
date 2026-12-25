@@ -10,10 +10,13 @@ from .common import (
     apply_dedup_and_pareto,
     compute_trust,
     gspec,
+    is_yes,
     load_raw,
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
 )
 
 FRIDGE_TIER1 = {"lg", "bosch", "samsung", "liebherr", "siemens", "miele", "hitachi", "toshiba", "panasonic", "sharp"}
@@ -217,11 +220,11 @@ def _dns_mkey(brand: str, r: dict[str, Any], title: str, extra: str) -> str | No
     model = gspec(r, "Модель") or title
     m = re.sub(r"\b(?:черный|чёрный|белый|серый|серебристый|бежевый|красный|синий|коричневый|графитовый|black|white|silver|grey|gray|beige|red|blue|brown|graphite)\b", " ", model.lower())
     m = re.sub(r"[^a-zа-яё0-9]+", "-", m).strip("-")
-    return f"{b}|{m}|{extra}|DNS-Shop.kz" if m else None
+    return f"{b}|{m}|{extra}|{r.get('store') or 'DNS-Shop.kz'}" if m else None
 
 
 def analyze_fridges() -> None:
-    raw = load_raw("dns_fridges")
+    raw = load_extra_store_raws("fridges")
     audit_c: Counter[str] = Counter()
     audit_ex: dict[str, list[dict[str, Any]]] = {}
     records: list[dict[str, Any]] = []
@@ -251,41 +254,41 @@ def analyze_fridges() -> None:
             flags.append("non_home_fridge_separated")
             rec_aud("non_home_fridge_separated", title, price, f"Тип «{raw_type}» отделён от бытовых холодильников")
 
-        is_inverter = gspec(r, "Инверторный компрессор").lower() == "есть"
-        dual_comp = gspec(r, "Второй компрессор").lower() == "есть"
-        eclass = gspec(r, "Класс энергоэффективности")
-        kwh_yr = parse_num(gspec(r, "Энергопотребление"))
+        is_inverter = is_yes(gspec(r, "Инверторный компрессор"))
+        dual_comp = is_yes(gspec(r, "Второй компрессор"))
+        eclass = gspec(r, "Класс энергоэффективности", "Класс энергопотребления")
+        kwh_yr = parse_num(gspec(r, "Энергопотребление", "Годовой расход электроэнергии"))
 
         fridge_def = gspec(r, "Размораживание холодильной камеры")
-        freezer_def = gspec(r, "Размораживание морозильной камеры / НТО")
-        vol_l = parse_num(gspec(r, "Общий полезный объем")) or parse_num(gspec(r, "Общий объем"))
-        vol_f = parse_num(gspec(r, "Полезный объем холодильной камеры"))
-        vol_z = parse_num(gspec(r, "Полезный объем морозильной камеры / НТО"))
+        freezer_def = gspec(r, "Размораживание морозильной камеры / НТО", "Размораживание морозильной камеры")
+        vol_l = parse_num(gspec(r, "Общий полезный объем", "Полезный общий объем", "Полезный объем холодильника", "Полезный объем", "Общий объем"))
+        vol_f = parse_num(gspec(r, "Полезный объем холодильной камеры", "Объем холодильной камеры"))
+        vol_z = parse_num(gspec(r, "Полезный объем морозильной камеры / НТО", "Полезный объем морозильной камеры", "Объем морозильной камеры"))
         doors = int(round(parse_num(gspec(r, "Количество дверей")) or 0)) or None
-        freezer_pos = gspec(r, "Расположение морозильной камеры / НТО")
+        freezer_pos = gspec(r, "Расположение морозильной камеры / НТО", "Расположение морозильной камеры")
         noise_db = parse_num(gspec(r, "Уровень шума"))
 
-        zero_zone = gspec(r, "Зона свежести (нулевая камера)").lower() == "есть"
+        zero_zone = is_yes(gspec(r, "Зона свежести (нулевая камера)"))
         zone_type = gspec(r, "Тип зоны свежести (нулевой камеры)")
         zone_adj = gspec(r, "Ручная регулировка в зоне свежести")
-        phyto = gspec(r, "Фитоподсветка").lower() == "есть"
+        phyto = is_yes(gspec(r, "Фитоподсветка"))
         antibac = gspec(r, "Антибактериальная защита")
-        supercool = gspec(r, "Суперохлаждение").lower() == "есть"
-        superfreeze = gspec(r, "Суперзаморозка").lower() == "есть"
+        supercool = is_yes(gspec(r, "Суперохлаждение"))
+        superfreeze = is_yes(gspec(r, "Суперзаморозка", "Суперзамораживание"))
 
         shelf_mat = gspec(r, "Материал полок")
-        fold_shelf = gspec(r, "Складная полка").lower() == "есть"
-        rev_door = gspec(r, "Перенавешиваемые двери").lower() == "есть"
-        zero_gap = gspec(r, "Нулевой зазор дверцы").lower() == "есть"
-        display = gspec(r, "Дисплей").lower() == "есть"
-        smart = gspec(r, "Управление со смартфона").lower() == "есть"
+        fold_shelf = is_yes(gspec(r, "Складная полка"))
+        rev_door = is_yes(gspec(r, "Перенавешиваемые двери"))
+        zero_gap = is_yes(gspec(r, "Нулевой зазор дверцы"))
+        display = is_yes(gspec(r, "Дисплей"))
+        smart = is_yes(gspec(r, "Управление со смартфона"))
         door_alarm = gspec(r, "Индикация открытой двери")
-        vacation = gspec(r, 'Режим "Отпуск"').lower() == "есть"
+        vacation = is_yes(gspec(r, 'Режим "Отпуск"'))
         ice_gen = gspec(r, "Генератор льда")
-        dispenser = gspec(r, "Диспенсер для подачи воды").lower() == "есть"
+        dispenser = is_yes(gspec(r, "Диспенсер для подачи воды"))
 
         autonomy_h = parse_num(gspec(r, "Автономное сохранение холода"))
-        freeze_kg = parse_num(gspec(r, "Мощность замораживания"))
+        freeze_kg = parse_num(gspec(r, "Мощность замораживания", "Мощность заморозки"))
         clim = gspec(r, "Климатические классы")
         refrig = gspec(r, "Хладагент")
         warranty = gspec(r, "Гарантия продавца", "Гарантия продавца / производителя")
@@ -389,7 +392,7 @@ def analyze_fridges() -> None:
 
     cfg = {
         "slug": "fridges",
-        "title": "Холодильники DNS",
+        "title": "Холодильники" if len({str(r.get("store") or "DNS-Shop.kz") for r in raw}) > 1 else "Холодильники DNS",
         "icon": "fridges",
         "all_main_label": "Все холодильники",
         "search_placeholder": "Поиск: LG, Bosch, Haier, Total No Frost, инвертор, Side by Side, 380 л, 36 дБ...",
@@ -480,7 +483,7 @@ def analyze_fridges() -> None:
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"DNS-Shop.kz · {in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

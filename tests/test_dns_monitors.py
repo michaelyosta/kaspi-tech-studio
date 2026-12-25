@@ -100,7 +100,7 @@ class TestDnsMonitors(unittest.TestCase):
         mon_path = Path("studio/data/categories/monitors.json")
         self.assertTrue(mon_path.is_file(), f"Missing {mon_path}")
         mon_bundle = json.loads(mon_path.read_text(encoding="utf-8"))
-        self.assertIn("Мониторы (Kaspi + DNS)", mon_bundle["cfg"]["title"])
+        self.assertIn("Мониторы", mon_bundle["cfg"]["title"])
         mon_recs = mon_bundle["records"]
         mon_stores = {r.get("st") for r in mon_recs}
         self.assertIn("Kaspi.kz", mon_stores)

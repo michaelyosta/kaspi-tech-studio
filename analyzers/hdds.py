@@ -16,6 +16,9 @@ from .common import (
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
+    format_multi_store_title,
 )
 
 # ==============================================================================
@@ -138,7 +141,7 @@ def _cap_bucket(cap_tb: float) -> str:
 
 def analyze_hdds():
     kaspi_raw = load_raw("hdds")
-    dns_raw = load_raw("dns_hdds")
+    dns_raw = load_extra_store_raws("hdds")
     raw = kaspi_raw + dns_raw
     dns_loaded = len(dns_raw)
     audit_c = Counter()
@@ -425,7 +428,7 @@ def analyze_hdds():
         records.append(rec)
 
     cfg = {
-        "slug": "hdds", "title": "Жёсткие диски (HDD) (Kaspi + DNS)" if dns_loaded else "Жёсткие диски (HDD) Kaspi", "icon": "hdds",
+        "slug": "hdds", "title": format_multi_store_title("Жёсткие диски (HDD) ", raw), "icon": "hdds",
         "all_main_label": "Все внутренние SATA HDD",
         "search_placeholder": "Поиск: Exos, IronWolf, WD Red Plus, WD Purple, Ultrastar, Toshiba MG, 8 ТБ, CMR, DNS...",
         "score_labels": [
@@ -519,7 +522,7 @@ def analyze_hdds():
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     cmr_cnt = sum(1 for r in records if r["main"] and r["b1"] and not r["susp"] and not r["dup"])
     smr_cnt = sum(1 for r in records if r["main"] and r["f3"] == "SMR" and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({len(kaspi_raw)}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}База CMR/SMR по парт-номерам · {cmr_cnt} CMR · {smr_cnt} SMR · отсеяны LUCC-спам, SAS и рефарбы",

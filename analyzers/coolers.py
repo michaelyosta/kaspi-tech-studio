@@ -17,6 +17,9 @@ from .common import (
     parse_int_from,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
+    format_multi_store_title,
 )
 from .brands import COOLER_BRANDS
 
@@ -38,7 +41,7 @@ COOLER_ELITE_RE = re.compile(
 def analyze_coolers():
     air_raw = load_raw("air_coolers")
     aio_raw = load_raw("aio_coolers")
-    dns_raw = load_raw("dns_coolers")
+    dns_raw = load_extra_store_raws("coolers")
     for r in air_raw:
         r["_kind"] = "air"
     for r in aio_raw:
@@ -317,7 +320,7 @@ def analyze_coolers():
         records.append(rec)
 
     cfg = {
-        "slug": "coolers", "title": "Охлаждение CPU (Kaspi + DNS)" if dns_loaded else "Охлаждение CPU (Башни + СЖО)", "icon": "coolers",
+        "slug": "coolers", "title": format_multi_store_title("Охлаждение CPU ", raw), "icon": "coolers",
         "all_main_label": "Всё охлаждение CPU",
         "search_placeholder": "Поиск: Arctic Liquid Freezer III, Thermalright PA120, DeepCool AK620/LT720, ID-COOLING FX360, Noctua, DNS...",
         "score_labels": [
@@ -386,7 +389,7 @@ def analyze_coolers():
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
     aio_cnt = sum(1 for r in records if r["main"] and r["b1"] and not r["susp"] and not r["dup"])
-    store_note = f"Kaspi.kz ({kaspi_cnt}) + DNS-Shop.kz ({dns_loaded}) · " if dns_loaded else ""
+    store_note = format_store_summary(raw)
     audit = {
         "total_models": len(records), "clean_main_models": clean_main,
         "summary_note": f"{store_note}Единый рейтинг Башни + СЖО · {aio_cnt} СЖО и {clean_main - aio_cnt} башен · отсеяны 1U/2U",

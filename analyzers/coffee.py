@@ -10,10 +10,13 @@ from .common import (
     apply_dedup_and_pareto,
     compute_trust,
     gspec,
+    is_yes,
     load_raw,
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
 )
 
 COFFEE_TIER1 = {"delonghi", "de'longhi", "de’longhi", "jura", "siemens", "bosch", "nivona", "melitta", "philips", "saeco", "krups", "gaggia", "lelit", "sage", "breville", "moccamaster"}
@@ -125,7 +128,7 @@ def _score_milk(capp: str, auto_milk: bool, milk_jug: bool, milk_clean: bool, su
         if milk_clean:
             sc += 10.0
         return round(min(100.0, sc), 1), "Автоматический"
-    if "ручн" in cl or cl == "есть":
+    if "ручн" in cl or is_yes(cl):
         return 62.0, "Ручной (паровой)"
     return 24.0, "Нет"
 
@@ -209,11 +212,11 @@ def _dns_mkey(brand: str, r: dict[str, Any], title: str, extra: str) -> str | No
     m = re.sub(r"\.(?:bk|wh|w|b|s|sl|gr|gy|bl|rd|m|r|g|ss)\b", "", model.lower())
     m = re.sub(r"\b(?:черный|чёрный|белый|серый|серебристый|бежевый|красный|синий|коричневый|графитовый|black|white|silver|grey|gray|beige|red|blue|brown|graphite|bk|wh|ss)\b", " ", m)
     m = re.sub(r"[^a-zа-яё0-9]+", "-", m).strip("-")
-    return f"{b}|{m}|{extra}|DNS-Shop.kz" if m else None
+    return f"{b}|{m}|{extra}|{r.get('store') or 'DNS-Shop.kz'}" if m else None
 
 
 def analyze_coffee() -> None:
-    raw = load_raw("dns_coffee")
+    raw = load_extra_store_raws("coffee")
     audit_c: Counter[str] = Counter()
     audit_ex: dict[str, list[dict[str, Any]]] = {}
     records: list[dict[str, Any]] = []
@@ -238,40 +241,40 @@ def analyze_coffee() -> None:
         flags: list[str] = []
 
         subcat = _normalize_subcat(str(r.get("subcat") or ""), gspec(r, "Тип"))
-        bar = parse_num(gspec(r, "Давление помпы") or gspec(r, "Давление"))
-        power_w = parse_num(gspec(r, "Мощность"))
+        bar = parse_num(gspec(r, "Давление помпы", "Давление насоса", "Давление, Бар", "Давление"))
+        power_w = parse_num(gspec(r, "Мощность", "Потребляемая мощность"))
         heater = gspec(r, "Тип нагревателя")
-        dual_boiler = gspec(r, "Раздельные бойлеры").lower() == "есть"
+        dual_boiler = is_yes(gspec(r, "Раздельные бойлеры"))
 
-        has_grinder = gspec(r, "Встроенная кофемолка").lower() == "есть"
+        has_grinder = is_yes(gspec(r, "Встроенная кофемолка"))
         grind_mat = gspec(r, "Материал кофемолки")
         grind_steps = parse_num(gspec(r, "Количество степеней помола"))
 
-        capp = gspec(r, "Капучинатор")
-        auto_milk = gspec(r, "Автоподача молока").lower() == "есть"
-        milk_jug = gspec(r, "Емкость для молока").lower() == "есть"
-        milk_clean = gspec(r, "Автоматическая очистка капучинатора").lower() == "есть"
+        capp = gspec(r, "Капучинатор", "Тип капучинатора")
+        auto_milk = is_yes(gspec(r, "Автоподача молока")) or "автомат" in capp.lower()
+        milk_jug = is_yes(gspec(r, "Емкость для молока", "Ёмкость для молока"))
+        milk_clean = is_yes(gspec(r, "Автоматическая очистка капучинатора"))
 
         water_l = parse_num(gspec(r, "Объем резервуара для воды"))
-        beans_g = parse_num(gspec(r, "Емкость контейнера для зерен"))
+        beans_g = parse_num(gspec(r, "Емкость контейнера для зерен", "Объем резервуара для зерен"))
         carafe_ml = parse_num(gspec(r, "Объем резервуара для кофе"))
 
-        temp_adj = gspec(r, "Регулировка температуры кофе").lower() == "есть"
-        strength = any(gspec(r, k).lower() == "есть" for k in ("Регулирование крепости кофе", "Настройка крепости", "Контроль крепости кофе", "Регулировка крепости кофе"))
-        vol_adj = any(gspec(r, k).lower() == "есть" for k in ("Регулировка объема напитка", "Регулировка объема воды", "Регулировка порции напитка"))
-        timer = gspec(r, "Таймер").lower() == "есть" or gspec(r, "Отложенный старт").lower() == "есть"
-        pre_inf = gspec(r, "Предварительное смачивание").lower() == "есть"
-        warm_plate = gspec(r, "Плита автоподогрева").lower() == "есть"
-        display = gspec(r, "Дисплей").lower() == "есть"
-        profiles = gspec(r, "Профили").lower() == "есть"
-        app = gspec(r, "Управление со смартфона").lower() == "есть"
+        temp_adj = is_yes(gspec(r, "Регулировка температуры кофе"))
+        strength = any(is_yes(gspec(r, k)) for k in ("Регулирование крепости кофе", "Настройка крепости", "Контроль крепости кофе", "Регулировка крепости кофе"))
+        vol_adj = any(is_yes(gspec(r, k)) for k in ("Регулировка объема напитка", "Регулировка объема воды", "Регулировка порции напитка"))
+        timer = is_yes(gspec(r, "Таймер")) or is_yes(gspec(r, "Отложенный старт"))
+        pre_inf = is_yes(gspec(r, "Предварительное смачивание"))
+        warm_plate = is_yes(gspec(r, "Плита автоподогрева"))
+        display = is_yes(gspec(r, "Дисплей"))
+        profiles = is_yes(gspec(r, "Профили"))
+        app = is_yes(gspec(r, "Управление со смартфона"))
 
-        descaling = gspec(r, "Автоматическая декальцинация").lower() == "есть" or gspec(r, "Система очистки от накипи").lower() == "есть"
-        self_clean = gspec(r, "Программа самоочистки").lower() == "есть"
+        descaling = is_yes(gspec(r, "Автоматическая декальцинация")) or is_yes(gspec(r, "Система очистки от накипи"))
+        self_clean = is_yes(gspec(r, "Программа самоочистки", "Автоматическая очистка"))
         removable = gspec(r, "Съемные элементы")
-        anti_drip = gspec(r, "Противокапельная система").lower() == "есть"
-        auto_off = gspec(r, "Автоматическое отключение").lower() == "есть"
-        hardness = gspec(r, "Регулировка жесткости воды").lower() == "есть"
+        anti_drip = is_yes(gspec(r, "Противокапельная система"))
+        auto_off = is_yes(gspec(r, "Автоматическое отключение"))
+        hardness = is_yes(gspec(r, "Регулировка жесткости воды"))
         warranty = gspec(r, "Гарантия продавца", "Гарантия продавца / производителя")
 
         sc_press = _score_pressure(bar, subcat)
@@ -351,7 +354,7 @@ def analyze_coffee() -> None:
 
     cfg = {
         "slug": "coffee",
-        "title": "Кофемашины и кофеварки DNS",
+        "title": "Кофемашины и кофеварки" if len({str(r.get("store") or "DNS-Shop.kz") for r in raw}) > 1 else "Кофемашины и кофеварки DNS",
         "icon": "coffee",
         "all_main_label": "Все кофемашины",
         "search_placeholder": "Поиск: DeLonghi, Jura, Philips, Nivona, автоматическая, рожковая, капельная, капсульная, 15 бар...",
@@ -435,7 +438,7 @@ def analyze_coffee() -> None:
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"DNS-Shop.kz · {in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

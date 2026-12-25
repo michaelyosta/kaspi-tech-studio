@@ -83,7 +83,7 @@ def detect_psu_info(r: dict, cache_rec: dict | None, device_class: str) -> tuple
     """
     c = cache_rec or {}
     store = str(r.get("store") or "Kaspi.kz")
-    store_src = "DNS-Shop.kz" if store == "DNS-Shop.kz" else "Kaspi"
+    store_src = store if store != "Kaspi.kz" else "Kaspi"
     psu_raw = str(c.get("psu_raw") or _mspec(r, "Расположение блока питания", "psu_raw") or "").strip()
     pwr_raw = str(c.get("power_consumption_raw") or _mspec(r, "Потребляемая мощность при работе") or "").strip()
     wt_raw = str(c.get("weight_raw") or _mspec(r, "Вес монитора с подставкой", "Вес монитора без подставки") or "").strip()
@@ -477,11 +477,20 @@ def main():
             records.append(rec)
 
     kaspi_cnt = len(records)
-    dns_cnt = 0
-    if os.path.exists(DNS_INPUT_JSONL):
-        with open(DNS_INPUT_JSONL, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
+    extra_sources = [
+        ("DNS-Shop.kz", DNS_INPUT_JSONL),
+        ("Technodom.kz", "data/technodom_monitors_raw.jsonl"),
+        ("Shop.kz", "data/shopkz_monitors_raw.jsonl"),
+        ("Sulpak.kz", "data/sulpak_monitors_raw.jsonl"),
+    ]
+    extra_counts: dict[str, int] = {}
+    for st_name, path in extra_sources:
+        cnt = 0
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
                     rec = json.loads(line)
                     if rec.get("in_stock") is False or int(rec.get("price") or 0) <= 0:
                         continue
@@ -489,15 +498,18 @@ def main():
                     if "аналог" in av_low or "уведом" in av_low or "/product/analog/" in str(rec.get("url") or "").lower():
                         continue
                     pid = str(rec.get("id"))
+                    if "+" in pid or re.search(r"\(sn:|уцен|витрин|\brdu\b|б/у|\bused\b|refurb|восстановлен|дефект|после\s+ремонта", str(rec.get("title") or ""), re.I):
+                        continue
                     if pid in seen:
                         continue
                     seen.add(pid)
-                    rec.setdefault("store", "DNS-Shop.kz")
+                    rec.setdefault("store", st_name)
                     records.append(rec)
-                    dns_cnt += 1
-        print(f"Loaded {dns_cnt} DNS-Shop.kz monitor records from {DNS_INPUT_JSONL}")
+                    cnt += 1
+            extra_counts[st_name] = cnt
+            print(f"Loaded {cnt} {st_name} monitor records from {path}")
 
-    print(f"Loaded {len(records)} unique monitor records (Kaspi={kaspi_cnt}, DNS={dns_cnt})")
+    print(f"Loaded {len(records)} unique monitor records (Kaspi={kaspi_cnt}, extra={extra_counts})")
     psu_cache = {}
     try:
         with open(PSU_CACHE_JSONL, "r", encoding="utf-8") as f:
@@ -770,7 +782,7 @@ def main():
             audit_counts["psu_internal_found"] += 1
         elif psu_type == "внешний":
             audit_counts["psu_external_found"] += 1
-        if psu_source.startswith("Kaspi") or psu_source == "DNS-Shop.kz":
+        if psu_source.startswith("Kaspi") or psu_source in ("DNS-Shop.kz", "Technodom.kz", "Shop.kz", "Sulpak.kz"):
             audit_counts["psu_explicit_kaspi"] += 1
         elif psu_type in ("встроенный", "внешний"):
             audit_counts["psu_inferred_spec"] += 1

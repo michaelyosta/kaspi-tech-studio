@@ -15,6 +15,15 @@ import pandas as pd
 
 DATA_DIR = Path("data")
 
+EXTRA_STORE_PREFIXES: tuple[str, ...] = ("dns", "technodom", "shopkz", "sulpak")
+EXTRA_STORE_NAMES: dict[str, str] = {
+    "dns": "DNS-Shop.kz",
+    "technodom": "Technodom.kz",
+    "shopkz": "Shop.kz",
+    "sulpak": "Sulpak.kz",
+}
+STORE_ORDER: tuple[str, ...] = ("Kaspi.kz", "DNS-Shop.kz", "Technodom.kz", "Shop.kz", "Sulpak.kz")
+
 DNS_ONLY_SLUGS = {
     "meat_grinders",
     "laptops",
@@ -139,36 +148,71 @@ def load_raw(slug: str) -> list[dict[str, Any]]:
     return [r for r in recs.values() if r.get("in_stock", True) is not False]
 
 
+_EXTRA_MARKDOWN_USED_RE = re.compile(
+    r"\(sn:|уцен|витрин|\brdu\b|б/у|\bused\b|refurb|восстановлен|дефект|после\s+ремонта",
+    re.I,
+)
+
+
+def _is_extra_markdown_or_used(rec: dict[str, Any]) -> bool:
+    return ("+" in str(rec.get("id") or "")) or bool(_EXTRA_MARKDOWN_USED_RE.search(str(rec.get("title") or "")))
+
+
+def load_extra_store_raws(slug: str) -> list[dict[str, Any]]:
+    """Load raw records from all non-Kaspi store prefixes for a category slug."""
+    out: list[dict[str, Any]] = []
+    for prefix in EXTRA_STORE_PREFIXES:
+        rows = load_raw(f"{prefix}_{slug}")
+        default_store = EXTRA_STORE_NAMES.get(prefix, prefix)
+        for r in rows:
+            if _is_extra_markdown_or_used(r):
+                continue
+            if not r.get("store"):
+                r["store"] = default_store
+            out.append(r)
+    return out
+
+
+def format_store_summary(raw_records: list[dict[str, Any]]) -> str:
+    """Format canonical store count prefix like 'Kaspi.kz (120) + DNS-Shop.kz (80) · '."""
+    counts: Counter[str] = Counter()
+    for r in raw_records:
+        st = str(r.get("store") or "Kaspi.kz").strip() or "Kaspi.kz"
+        counts[st] += 1
+    if not counts:
+        return ""
+    ordered = [st for st in STORE_ORDER if st in counts]
+    ordered.extend(sorted(st for st in counts if st not in STORE_ORDER))
+    if len(ordered) == 1 and ordered[0] == "Kaspi.kz":
+        return ""
+    return " + ".join(f"{st} ({counts[st]})" for st in ordered) + " · "
+
+
+def format_multi_store_title(base_title: str, raw_records: list[dict[str, Any]]) -> str:
+    """Keep crisp category title; show '(Kaspi + DNS)' only when strictly those two exist."""
+    stores = {str(r.get("store") or "Kaspi.kz").strip() for r in raw_records}
+    if len(stores) <= 1:
+        return base_title
+    if stores == {"Kaspi.kz", "DNS-Shop.kz"}:
+        return f"{base_title} (Kaspi + DNS)"
+    return base_title
+
+
 def get_dataset_freshness(slug: str) -> str:
     """Return latest ISO date (YYYY-MM-DD) of actual price/catalog fetch for a category."""
+    extra_raw_paths = [DATA_DIR / f"{p}_{slug}_raw.jsonl" for p in EXTRA_STORE_PREFIXES]
     if slug == "coolers":
-        raw_paths = [
-            DATA_DIR / "air_coolers_raw.jsonl",
-            DATA_DIR / "aio_coolers_raw.jsonl",
-            DATA_DIR / "dns_coolers_raw.jsonl",
-        ]
-        cat_paths = [
-            DATA_DIR / "air_coolers_catalog.json",
-            DATA_DIR / "aio_coolers_catalog.json",
-            DATA_DIR / "dns_coolers_raw.jsonl",
-        ]
+        raw_paths = [DATA_DIR / "air_coolers_raw.jsonl", DATA_DIR / "aio_coolers_raw.jsonl", *extra_raw_paths]
+        cat_paths = [DATA_DIR / "air_coolers_catalog.json", DATA_DIR / "aio_coolers_catalog.json", *extra_raw_paths]
     elif slug == "monitors":
-        raw_paths = [Path("kaspi_monitors_raw.jsonl"), DATA_DIR / "dns_monitors_raw.jsonl"]
-        cat_paths = [
-            Path("kaspi_monitors_raw.jsonl"),
-            Path("kaspi_monitors_analysis.csv"),
-            DATA_DIR / "dns_monitors_raw.jsonl",
-        ]
+        raw_paths = [Path("kaspi_monitors_raw.jsonl"), *extra_raw_paths]
+        cat_paths = [Path("kaspi_monitors_raw.jsonl"), Path("kaspi_monitors_analysis.csv"), *extra_raw_paths]
     elif slug in DNS_ONLY_SLUGS:
-        raw_paths = [DATA_DIR / f"dns_{slug}_raw.jsonl"]
-        cat_paths = [DATA_DIR / f"dns_{slug}_catalog.json", DATA_DIR / f"dns_{slug}_raw.jsonl"]
+        raw_paths = list(extra_raw_paths)
+        cat_paths = [DATA_DIR / f"dns_{slug}_catalog.json", *extra_raw_paths]
     else:
-        raw_paths = [DATA_DIR / f"{slug}_raw.jsonl", DATA_DIR / f"dns_{slug}_raw.jsonl"]
-        cat_paths = [
-            DATA_DIR / f"{slug}_catalog.json",
-            DATA_DIR / f"{slug}_raw.jsonl",
-            DATA_DIR / f"dns_{slug}_raw.jsonl",
-        ]
+        raw_paths = [DATA_DIR / f"{slug}_raw.jsonl", *extra_raw_paths]
+        cat_paths = [DATA_DIR / f"{slug}_catalog.json", DATA_DIR / f"{slug}_raw.jsonl", *extra_raw_paths]
 
     explicit_ts: list[str] = []
     for p in raw_paths:
@@ -199,8 +243,18 @@ def get_dataset_freshness(slug: str) -> str:
     return datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
 
 
+def _norm_key(k: str) -> str:
+    return str(k or "").lower().replace("ё", "е").strip()
+
+
+def is_yes(val: str | None) -> bool:
+    if not val:
+        return False
+    return str(val).strip().lower() in ("есть", "да", "true", "1", "yes")
+
+
 def gspec(rec: dict, *keys: str) -> str:
-    """Get first non-empty value from specs (by code) or specs_by_name (by substring)."""
+    """Get first non-empty value from specs (by code) or specs_by_name (by substring, ё==е)."""
     by_code = rec.get("specs") or {}
     by_name = rec.get("specs_by_name") or {}
     for k in keys:
@@ -208,9 +262,13 @@ def gspec(rec: dict, *keys: str) -> str:
             return str(by_code[k]).strip()
         if k in by_name and by_name[k]:
             return str(by_name[k]).strip()
-    low_map = {nk.lower(): nv for nk, nv in by_name.items()}
+    low_map = {_norm_key(nk): nv for nk, nv in by_name.items()}
     for k in keys:
-        kl = k.lower()
+        kl = _norm_key(k)
+        if kl in low_map and low_map[kl]:
+            return str(low_map[kl]).strip()
+    for k in keys:
+        kl = _norm_key(k)
         for nk, nv in low_map.items():
             if kl in nk and nv:
                 return str(nv).strip()

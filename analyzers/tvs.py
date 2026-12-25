@@ -10,10 +10,13 @@ from .common import (
     apply_dedup_and_pareto,
     compute_trust,
     gspec,
+    is_yes,
     load_raw,
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
 )
 
 TV_TIER1 = {"lg", "samsung", "sony", "philips", "panasonic"}
@@ -133,7 +136,7 @@ def _score_hdr_brightness(has_hdr: bool, hdr_tech: str, nits: float | None, dimm
             sc += 10.0
         elif "hdr10" in hl or "hlg" in hl:
             sc += 4.0
-    if (dimming or "").lower() == "есть" or panel_grp == "Mini LED":
+    if is_yes(dimming) or panel_grp == "Mini LED":
         sc += 12.0
     if nits:
         if nits >= 1000:
@@ -272,11 +275,11 @@ def _dns_mkey(brand: str, r: dict[str, Any], title: str, extra: str) -> str | No
     m = _COLOR_WORDS_RE.sub(" ", model.lower())
     m = re.sub(r"\.(?:bk|wh|w|b|s|sl|gr|gy|bl|rd|m|r|g|ss)\b", "", m)
     m = re.sub(r"[^a-zа-яё0-9]+", "-", m).strip("-")
-    return f"{b}|{m}|{extra}|DNS-Shop.kz" if m else None
+    return f"{b}|{m}|{extra}|{r.get('store') or 'DNS-Shop.kz'}" if m else None
 
 
 def analyze_tvs() -> None:
-    raw = load_raw("dns_tvs")
+    raw = load_extra_store_raws("tvs")
     audit_c: Counter[str] = Counter()
     audit_ex: dict[str, list[dict[str, Any]]] = {}
     records: list[dict[str, Any]] = []
@@ -306,38 +309,38 @@ def analyze_tvs() -> None:
             flags.append("smart_monitor_separated")
             rec_aud("smart_monitor_separated", title, price, "Смарт-монитор вынесен из основного рейтинга ТВ")
 
-        backlight = gspec(r, "Тип подсветки экрана")
-        ext_tech = gspec(r, "Расширенная технология экрана")
+        backlight = gspec(r, "Тип подсветки экрана", "Технология")
+        ext_tech = gspec(r, "Расширенная технология экрана", "Технология")
         matrix = gspec(r, "Тип матрицы")
-        diag = parse_num(gspec(r, "Диагональ экрана (дюйм)"))
-        res = gspec(r, "Разрешение экрана")
-        hz_val = parse_num(gspec(r, "Частота обновления экрана"))
+        diag = parse_num(gspec(r, "Диагональ экрана (дюйм)", "Диагональ экрана", "Диагональ"))
+        res = gspec(r, "Разрешение экрана", "Максимальное разрешение", "Разрешение")
+        hz_val = parse_num(gspec(r, "Частота обновления экрана", "Частота обновления дисплея", "Частота обновления"))
         hz = int(round(hz_val)) if hz_val else None
         max_hz_note = gspec(r, "Максимальная частота обновления экрана")
 
-        has_hdr = gspec(r, "Поддержка HDR").lower() == "есть"
-        hdr_tech = gspec(r, "Технология HDR")
+        has_hdr = is_yes(gspec(r, "Поддержка HDR"))
+        hdr_tech = gspec(r, "Технология HDR", "Формат HDR")
         nits = parse_num(gspec(r, "Яркость"))
         dimming = gspec(r, "Технология затемнения")
         contrast = parse_num(gspec(r, "Контрастность"))
 
         hdmi_ver = gspec(r, "Версия HDMI")
-        hdmi_cnt = int(round(parse_num(gspec(r, "Количество HDMI портов")) or 0)) or None
+        hdmi_cnt = int(round(parse_num(gspec(r, "Количество HDMI портов", "Количество HDMI", "HDMI")) or 0)) or None
         hdmi_feats = gspec(r, "Функции и технологии HDMI")
-        is_gaming_flag = gspec(r, "Игровой телевизор").lower() == "есть"
+        is_gaming_flag = is_yes(gspec(r, "Игровой телевизор", "Игровой режим"))
 
         os_name = gspec(r, "Операционная система")
-        is_smart = gspec(r, "Поддержка Smart TV").lower() == "есть"
+        is_smart = is_yes(gspec(r, "Поддержка Smart TV", 'Поддержка технологии "Smart TV"', "Технология Smart", "Smart TV"))
         ram_gb = parse_num(gspec(r, "Объем оперативной памяти"))
         rom_gb = parse_num(gspec(r, "Объем постоянной памяти"))
-        voice = gspec(r, "Распознавание голоса").lower() == "есть"
-        wifi = gspec(r, "Стандарт Wi-Fi")
+        voice = is_yes(gspec(r, "Распознавание голоса", "Управление голосом"))
+        wifi = gspec(r, "Стандарт Wi-Fi", "Поддержка Wi-Fi")
         cast = gspec(r, "Беспроводная передача мультимедиа")
 
         audio_w = parse_num(gspec(r, "Мощность звука"))
-        has_sub = gspec(r, "Сабвуфер").lower() == "есть"
-        audio_tech = gspec(r, "Технология звука")
-        surround = gspec(r, "Объемное звучание").lower() == "есть"
+        has_sub = is_yes(gspec(r, "Сабвуфер"))
+        audio_tech = gspec(r, "Технология звука", "Технологии улучшения звука", "Улучшенный звук")
+        surround = is_yes(gspec(r, "Объемное звучание"))
         warranty = gspec(r, "Гарантия продавца", "Гарантия продавца / производителя")
 
         sc_panel, panel_grp = _score_panel(backlight, ext_tech, matrix)
@@ -439,7 +442,7 @@ def analyze_tvs() -> None:
 
     cfg = {
         "slug": "tvs",
-        "title": "Телевизоры DNS",
+        "title": "Телевизоры" if len({str(r.get("store") or "DNS-Shop.kz") for r in raw}) > 1 else "Телевизоры DNS",
         "icon": "tvs",
         "all_main_label": "Все телевизоры",
         "search_placeholder": "Поиск: OLED, Mini LED, QLED, 55\", 65\", 120 Гц, 144 Гц, HDMI 2.1, LG, TCL, Samsung...",
@@ -529,7 +532,7 @@ def analyze_tvs() -> None:
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"DNS-Shop.kz · {in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

@@ -25,13 +25,17 @@ from .brands import (
 from .cases import analyze_cases
 from .common import (
     DATA_DIR,
+    EXTRA_STORE_PREFIXES,
     apply_dedup_and_pareto,
     classify_audit_counts,
     compute_spec_confidence,
     compute_trust,
     filter_records_for_preset,
+    format_multi_store_title,
+    format_store_summary,
     get_dataset_freshness,
     gspec,
+    load_extra_store_raws,
     load_raw,
     make_mkey,
     parse_int_from,
@@ -109,21 +113,22 @@ def run_analyzers(cats: list[str] | None = None) -> None:
         if c not in ANALYZERS:
             print(f"Unknown category: {c}")
             continue
+        has_extra = any((DATA_DIR / f"{p}_{c}_raw.jsonl").exists() for p in EXTRA_STORE_PREFIXES)
         if c == "coolers":
             has_any = (
                 (DATA_DIR / "air_coolers_raw.jsonl").exists()
                 or (DATA_DIR / "aio_coolers_raw.jsonl").exists()
-                or (DATA_DIR / "dns_coolers_raw.jsonl").exists()
+                or has_extra
             )
             if not has_any:
-                print("[coolers] Skipping — no air/aio/dns_coolers_raw.jsonl yet")
+                print("[coolers] Skipping — no air/aio/extra coolers_raw.jsonl yet")
                 continue
         elif c in DNS_ONLY_SLUGS:
-            if not (DATA_DIR / f"dns_{c}_raw.jsonl").exists():
-                print(f"[{c}] Skipping — no data/dns_{c}_raw.jsonl yet")
+            if not has_extra:
+                print(f"[{c}] Skipping — no extra store raw JSONL yet")
                 continue
-        elif not (DATA_DIR / f"{c}_raw.jsonl").exists() and not (DATA_DIR / f"dns_{c}_raw.jsonl").exists():
-            print(f"[{c}] Skipping — no data/{c}_raw.jsonl or dns_{c}_raw.jsonl yet")
+        elif not (DATA_DIR / f"{c}_raw.jsonl").exists() and not has_extra:
+            print(f"[{c}] Skipping — no data/{c}_raw.jsonl or extra store raw JSONL yet")
             continue
         ANALYZERS[c]()
 

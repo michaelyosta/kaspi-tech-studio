@@ -10,10 +10,13 @@ from .common import (
     apply_dedup_and_pareto,
     compute_trust,
     gspec,
+    is_yes,
     load_raw,
     make_mkey,
     parse_num,
     save_category_outputs,
+    load_extra_store_raws,
+    format_store_summary,
 )
 
 ROBO_TIER1 = {"roborock", "dreame", "ecovacs", "narwal", "xiaomi", "irobot", "eufy"}
@@ -94,7 +97,7 @@ def _score_station(station_raw: str, purpose: str, features: str, clean_water_ml
     sr = (station_raw or "").lower()
     pl = (purpose or "").lower()
     fl = (features or "").lower()
-    has_station = sr == "есть" or bool(pl)
+    has_station = is_yes(sr) or bool(pl)
     if not has_station:
         return (40.0 if "доп" in sr else 20.0), False
     sc = 58.0
@@ -198,7 +201,7 @@ def _score_tanks_hepa(dust_l: float | None, water_l: float | None, filt: str, no
         sc += 24.0
     elif "hepa" in fl:
         sc += 18.0
-    elif fl == "есть":
+    elif is_yes(fl):
         sc += 10.0
     if noise_db and noise_db <= 62:
         sc += 14.0
@@ -236,11 +239,11 @@ def _dns_mkey(brand: str, r: dict[str, Any], title: str, extra: str) -> str | No
     model = gspec(r, "Модель") or title
     m = re.sub(r"\b(?:черный|чёрный|белый|серый|серебристый|розовый|золотистый|графитовый|black|white|silver|grey|gray|pink|gold|graphite)\b", " ", model.lower())
     m = re.sub(r"[^a-zа-яё0-9]+", "-", m).strip("-")
-    return f"{b}|{m}|{extra}|DNS-Shop.kz" if m else None
+    return f"{b}|{m}|{extra}|{r.get('store') or 'DNS-Shop.kz'}" if m else None
 
 
 def analyze_robot_vacuums() -> None:
-    raw = load_raw("dns_robot_vacuums")
+    raw = load_extra_store_raws("robot_vacuums")
     audit_c: Counter[str] = Counter()
     audit_ex: dict[str, list[dict[str, Any]]] = {}
     records: list[dict[str, Any]] = []
@@ -271,14 +274,16 @@ def analyze_robot_vacuums() -> None:
             rec_aud("poloter_separated", title, price, "Робот-полотер отделён от роботов-пылесосов")
 
         nav = gspec(r, "Тип навигации")
-        has_map = gspec(r, "Построение карты помещения").lower() == "есть"
+        has_map = is_yes(gspec(r, "Построение карты помещения"))
         save_map = gspec(r, "Сохранение карты помещения")
-        zoning = gspec(r, "Зонирование помещения на комнаты").lower() == "есть"
+        zoning = is_yes(gspec(r, "Зонирование помещения на комнаты"))
 
-        pa = parse_num(gspec(r, "Максимальная мощность всасывания"))
-        auto_carpet = gspec(r, "Автоматическое увеличение мощности на ковре").lower() == "есть"
+        pa_raw = gspec(r, "Максимальная мощность всасывания", "Мощность всасывания, Па", "Мощность всасывания")
+        pa_val = parse_num(pa_raw)
+        pa = pa_val if (pa_val and (pa_val >= 300 or "па" in pa_raw.lower() or "pa" in pa_raw.lower())) else None
+        auto_carpet = is_yes(gspec(r, "Автоматическое увеличение мощности на ковре"))
 
-        station_raw = gspec(r, "Станция самоочистки")
+        station_raw = gspec(r, "Станция самоочистки", "Док-станция самоочистки")
         station_purpose = gspec(r, "Назначение станции")
         station_feats = gspec(r, "Особенности станции")
         clean_water_ml = parse_num(gspec(r, "Объем резервуара с чистой водой"))
@@ -289,9 +294,9 @@ def analyze_robot_vacuums() -> None:
         water_feed = gspec(r, "Подача воды на салфетку")
 
         mah = parse_num(gspec(r, "Емкость аккумулятора"))
-        run_min = parse_num(gspec(r, "Продолжительность автономной работы"))
+        run_min = parse_num(gspec(r, "Продолжительность автономной работы", "Время автономной работы", "Время работы, мин", "Время работы"))
         area_m2 = parse_num(gspec(r, "Площадь уборки на полном заряде элементов питания"))
-        resume = gspec(r, "Продолжение уборки после дозарядки").lower() == "есть"
+        resume = is_yes(gspec(r, "Продолжение уборки после дозарядки"))
 
         sensors = gspec(r, "Типы датчиков и сенсоров")
         thresh_cm = parse_num(gspec(r, "Высота преодоления порога"))
@@ -400,7 +405,7 @@ def analyze_robot_vacuums() -> None:
 
     cfg = {
         "slug": "robot_vacuums",
-        "title": "Роботы-пылесосы DNS",
+        "title": "Роботы-пылесосы" if len({str(r.get("store") or "DNS-Shop.kz") for r in raw}) > 1 else "Роботы-пылесосы DNS",
         "icon": "robot_vacuums",
         "all_main_label": "Все роботы-пылесосы",
         "search_placeholder": "Поиск: Roborock, Dreame, Xiaomi, Ecovacs, LiDAR, станция, 10000 Па, стирка мопов...",
@@ -488,7 +493,7 @@ def analyze_robot_vacuums() -> None:
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"DNS-Shop.kz · {in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

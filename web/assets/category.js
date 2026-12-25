@@ -68,6 +68,9 @@ function themeVars() {
     pareto: g("--pareto") || "#dc2626",
     kaspi: g("--kaspi") || "#dc2626",
     dns: g("--dns") || "#2563eb",
+    technodom: g("--technodom") || "#d97706",
+    shopkz: g("--shopkz") || "#059669",
+    sulpak: g("--sulpak") || "#7c3aed",
     gold: g("--gold") || "#b45309",
     accent: g("--accent") || "#1d4ed8",
     card: g("--card") || "#ffffff",
@@ -105,6 +108,9 @@ function canvasStoreColor(storeName, idx, tv) {
   const key = String(storeName || "Kaspi.kz").trim().toLowerCase();
   if (key.includes("kaspi")) return tv.kaspi;
   if (key.includes("dns")) return tv.dns;
+  if (key.includes("technodom")) return tv.technodom;
+  if (key.includes("shop.kz")) return tv.shopkz;
+  if (key.includes("sulpak")) return tv.sulpak;
   return storeColor(storeName, idx);
 }
 
@@ -112,6 +118,9 @@ function cssStoreVar(storeName, idx = 0) {
   const key = String(storeName || "Kaspi.kz").trim().toLowerCase();
   if (key.includes("kaspi")) return "var(--kaspi)";
   if (key.includes("dns")) return "var(--dns)";
+  if (key.includes("technodom")) return "var(--technodom)";
+  if (key.includes("shop.kz")) return "var(--shopkz)";
+  if (key.includes("sulpak")) return "var(--sulpak)";
   return storeColor(storeName, idx);
 }
 
@@ -1830,7 +1839,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
 
     if (pairDeals.length) {
       sec.hidden = false;
-      if (titleEl) titleEl.textContent = "Находки: перекосы Kaspi vs DNS";
+      if (titleEl) titleEl.textContent = "Находки: перекосы цен между магазинами";
       if (subEl) subEl.textContent = `Одна модель — разная цена в магазинах (${pairDeals.length})`;
       grid.innerHTML = pairDeals.map((dl) => {
         const maxP = Math.max(Number(dl.dear_p) || 1, Number(dl.cheap_p) || 1);
@@ -1848,12 +1857,12 @@ export function mountCategory(root, { slug, payload, methodology }) {
             <div class="dr-bars">
               <div class="dr-bar-row">
                 <span class="dr-st">${esc(cm.short)}</span>
-                <div class="dr-track"><div class="dr-fill ${cm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:${cheapW}%"></div></div>
+                <div class="dr-track"><div class="dr-fill" style="width:${cheapW}%;background:${cssStoreVar(dl.cheap_store)};"></div></div>
                 <span class="dr-p mono">${fmtPrice(dl.cheap_p)}\u00a0₸</span>
               </div>
               <div class="dr-bar-row">
                 <span class="dr-st">${esc(dm.short)}</span>
-                <div class="dr-track"><div class="dr-fill ${dm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:100%"></div></div>
+                <div class="dr-track"><div class="dr-fill" style="width:100%;background:${cssStoreVar(dl.dear_store)};"></div></div>
                 <span class="dr-p mono is-dear">${fmtPrice(dl.dear_p)}\u00a0₸</span>
               </div>
             </div>
@@ -1899,7 +1908,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
             <div class="dr-bars">
               <div class="dr-bar-row">
                 <span class="dr-st">Сейчас</span>
-                <div class="dr-track"><div class="dr-fill ${sm.short === "DNS" ? "is-dns" : "is-kaspi"}" style="width:${cheapW}%"></div></div>
+                <div class="dr-track"><div class="dr-fill" style="width:${cheapW}%;background:${cssStoreVar(d.st)};"></div></div>
                 <span class="dr-p mono">${fmtPrice(d.p)}\u00a0₸</span>
               </div>
               <div class="dr-bar-row">
@@ -2021,7 +2030,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
           <button type="button" class="sm-col${isFocal ? " is-focal" : ""}" data-open="${esc(m.id)}" title="${esc(m.n)} · ${esc(pn.fmt(val))}">
             <span class="sm-val mono">${esc(pn.fmt(val))}</span>
             <span class="sm-bar-track">
-              <span class="sm-bar${isFocal ? " is-focal" : ""}" style="height:${hPct}%;${!isFocal ? `background:${sm.short === "DNS" ? "rgba(96,165,250,0.40)" : (sm.short === "Kaspi" ? "rgba(248,113,113,0.40)" : "var(--bar-track)")};` : ""}"></span>
+              <span class="sm-bar${isFocal ? " is-focal" : ""}" style="height:${hPct}%;${!isFocal ? `background:${cssStoreVar(m.st)};opacity:0.44;` : ""}"></span>
             </span>
             <span class="sm-lbl">${esc(lbl)}</span>
           </button>`;
@@ -2888,7 +2897,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const priceBanner = pct
       ? `<div class="ins-price-banner"><span class="ins-cur-price mono">${fmtPrice(d.p)}\u00a0₸</span><s class="old-price">${fmtPrice(d.op)}\u00a0₸</s><span class="discount-badge">−${pct}%</span></div>`
       : "";
-    const openCls = sm.short === "DNS" ? "btn-primary store-dns" : (sm.short === "Kaspi" ? "btn-primary store-kaspi" : "btn-primary");
+    const openCls = `btn-primary store-${sm.cls.replace(/^tag-/, "")}`;
     $("insBody").innerHTML = `
       ${priceBanner}
       ${twinPills}
@@ -3004,7 +3013,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
 
     const head = items.map((d) => {
       const sm = getStoreMeta(d.st);
-      const cls = sm.short === "DNS" ? "btn-primary store-dns" : (sm.short === "Kaspi" ? "btn-primary store-kaspi" : "btn-primary");
+      const cls = `btn-primary store-${sm.cls.replace(/^tag-/, "")}`;
       return `<th><div style="font-size:12.5px;font-weight:600;color:var(--text);margin-bottom:8px;">${esc(d.n)}</div><a class="${cls}" href="${esc(safeUrl(d.u))}" target="_blank" rel="noopener" style="height:28px;">${esc(sm.short)} ↗</a></th>`;
     }).join("");
     const body = rows.map((r) => {
