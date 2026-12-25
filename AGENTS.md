@@ -86,3 +86,4 @@
 - **Деплой Cloudflare Pages:** `publish.py` делает force-push orphan-ветки `deploy`, что не всегда автоматически триггерит webhook. После `publish.py` явно запустить деплой:
   `POST /accounts/0baaa2f66f3e446333cd202f719d625d/pages/projects/kaspi-tech-studio/deployments` с телом `{"branch": "deploy"}`, затем проверить живые маршруты и API через `curl`.
 - **Коммуникация:** отвечать пользователю кратко на русском языке, со ссылками `file://` на затронутые файлы.
+- **Проектные runbook-скиллы:** [triage-reports](./.agents/skills/triage-reports/SKILL.md), [add-category](./.agents/skills/add-category/SKILL.md), [release-pareto](./.agents/skills/release-pareto/SKILL.md).
