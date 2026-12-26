@@ -266,8 +266,11 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
   <main>
     <section class="geek-panel" id="geekPanel" hidden aria-label="Настройки для гиков">
       <div class="geek-panel-head">
-        <strong>Режим гика: профили, веса и настройки карты</strong>
-        <span class="hint">Базовый индекс зафиксирован ради объективности. Здесь можно менять формулу под свои задачи — на главном экране появится пометка.</span>
+        <div class="geek-panel-head-text">
+          <strong>Режим гика: профили, веса и настройки карты</strong>
+          <span class="hint">Базовый индекс зафиксирован ради объективности. Здесь можно менять формулу под свои задачи — на главном экране появится пометка.</span>
+        </div>
+        <button type="button" class="close-x geek-close-mobile" id="btnCloseGeekMobile" aria-label="Закрыть режим гика">${uiSvg("x", 14)}</button>
       </div>
       <div class="geek-row" id="geekPresetRow">
         <span class="geek-lbl">Профиль весов:</span>
@@ -308,18 +311,20 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
       </div>
     </section>
 
-    <div class="control-rail" id="controlRail">
-      <div class="preset-group" id="presetBar" style="display:none;"></div>
-      <div class="store-bar" id="storeBar" style="display:none;"></div>
+    <div class="cat-chips-shell" id="catChipsShell">
+      <div class="control-rail" id="controlRail">
+        <div class="preset-group" id="presetBar" style="display:none;"></div>
+        <div class="store-bar" id="storeBar" style="display:none;"></div>
+      </div>
+      <div class="segment-bar" id="segmentBar"></div>
     </div>
-    <div class="segment-bar" id="segmentBar"></div>
     <div class="constraint-banner" id="presetConstraintBanner" style="display:none;"></div>
     <div class="constraint-banner geek-active-banner" id="customWeightsBanner" hidden></div>
 
     <div class="mobile-filter-bar" id="mobileFilterBar">
       <div class="mobile-search-wrap">
         <span class="mobile-search-ico" aria-hidden="true">${uiSvg("search", 15)}</span>
-        <input type="text" id="mSearch" class="mobile-search-input" placeholder="${esc(searchPlaceholder)}" autocomplete="off" />
+        <input type="text" id="mSearch" class="mobile-search-input" placeholder="${esc(`${cleanTitle} · поиск модели, бренда…`)}" autocomplete="off" />
       </div>
       <button type="button" class="pill-btn mobile-sheet-trigger" id="btnOpenFilterSheet" aria-haspopup="dialog" aria-expanded="false" aria-controls="filterSheet">
         ${uiSvg("filter", 15)}
@@ -622,6 +627,15 @@ export function mountCategory(root, { slug, payload, methodology }) {
   let lastPointerType = "mouse";
   let budgetMinP = 0;
   let budgetMaxP = 0;
+
+  const mobileMapMq = window.matchMedia ? window.matchMedia("(max-width: 680px)") : { matches: false };
+  let chartWrapRO = null;
+
+  function syncMobileMapMode() {
+    const on = !disposed && Boolean(mobileMapMq.matches) && state.mobileView === "chart";
+    document.documentElement.classList.toggle("mobile-map-mode", on);
+    document.body.classList.toggle("mobile-map-mode", on);
+  }
 
   function scheduleChartRender() {
     if (disposed || chartRafId !== null) return;
@@ -1052,9 +1066,12 @@ export function mountCategory(root, { slug, payload, methodology }) {
       btn.setAttribute("aria-selected", String(active));
     });
     if (valid === "chart") {
+      syncMobileMapMode();
       requestAnimationFrame(() => {
         if (!disposed) renderChart();
       });
+    } else {
+      syncMobileMapMode();
     }
   }
 
@@ -1350,6 +1367,13 @@ export function mountCategory(root, { slug, payload, methodology }) {
           <button type="button" class="pill-btn green-active" id="sbtnCleanOnly">${uiSvg("check", 14)} Без скама и дублей</button>
           <button type="button" class="pill-btn" id="sbtnOnlyFav">${uiSvg("star", 14)} Только избранное</button>
         </div>
+      </div>
+      <div class="sheet-group" id="sheetQuickActions">
+        <div class="sheet-group-lbl">Инструменты</div>
+        <div class="sheet-toggles">
+          <button type="button" class="pill-btn" id="sbtnMethodology">${uiSvg("book", 14)} Как считается</button>
+          <button type="button" class="pill-btn" id="sbtnGeekMode">${uiSvg("sliders", 14)} Для гиков</button>
+        </div>
       </div>`;
 
     body.querySelectorAll(".budget-chip").forEach((btn) => {
@@ -1374,6 +1398,22 @@ export function mountCategory(root, { slug, payload, methodology }) {
     $("sbtnOnlyTrusted")?.addEventListener("click", () => { state.onlyTrusted = !state.onlyTrusted; applyFiltersAndRender(); });
     $("sbtnCleanOnly")?.addEventListener("click", () => { state.cleanOnly = !state.cleanOnly; applyFiltersAndRender(); });
     $("sbtnOnlyFav")?.addEventListener("click", () => { state.onlyFav = !state.onlyFav; applyFiltersAndRender(); });
+    $("sbtnMethodology")?.addEventListener("click", () => {
+      closeFilterSheet();
+      openCatMethodology();
+    });
+    $("sbtnGeekMode")?.addEventListener("click", () => {
+      closeFilterSheet();
+      const gp = $("geekPanel");
+      const btn = $("btnGeekMode");
+      if (!gp) return;
+      gp.hidden = false;
+      gp.classList.add("open");
+      if (btn) {
+        btn.setAttribute("aria-expanded", "true");
+        btn.classList.add("accent-active");
+      }
+    });
   }
 
   function buildStaticUI() {
@@ -1598,14 +1638,23 @@ export function mountCategory(root, { slug, payload, methodology }) {
       });
     });
 
-    $("btnGeekMode")?.addEventListener("click", (e) => {
+    const setGeekOpen = (open) => {
+      const gp = $("geekPanel");
+      const btn = $("btnGeekMode");
+      if (!gp) return;
+      gp.hidden = !open;
+      gp.classList.toggle("open", open);
+      if (btn) {
+        btn.setAttribute("aria-expanded", String(open));
+        btn.classList.toggle("accent-active", open);
+      }
+    };
+    $("btnGeekMode")?.addEventListener("click", () => {
       const gp = $("geekPanel");
       if (!gp) return;
-      gp.hidden = !gp.hidden;
-      gp.classList.toggle("open", !gp.hidden);
-      e.currentTarget.setAttribute("aria-expanded", String(!gp.hidden));
-      e.currentTarget.classList.toggle("accent-active", !gp.hidden);
+      setGeekOpen(gp.hidden);
     });
+    $("btnCloseGeekMobile")?.addEventListener("click", () => setGeekOpen(false));
     $("wTrust").addEventListener("input", (e) => {
       state.trustWeight = Number(e.target.value);
       $("wTrustVal").textContent = state.trustWeight + "%";
@@ -2808,7 +2857,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
             break;
           }
         }
-        if (!chosen || placedBoxes.length >= (isNarrow ? 3 : 9)) continue;
+        const maxLabels = isNarrow ? (H >= 440 ? 5 : 3) : 9;
+        if (!chosen || placedBoxes.length >= maxLabels) continue;
         placedBoxes.push({ ...chosen, tw, th });
         labeledCoords.push({ x, y });
 
@@ -3210,6 +3260,19 @@ export function mountCategory(root, { slug, payload, methodology }) {
           state.mobileSelectedId = best.d.id;
           renderMobileChartSelection();
           scheduleChartRender();
+        } else {
+          let changed = false;
+          if (state.mobileSelectedId) {
+            state.mobileSelectedId = null;
+            renderMobileChartSelection();
+            changed = true;
+          }
+          const helpBox = $("paretoHelpBox");
+          if (helpBox && !helpBox.hidden) {
+            helpBox.hidden = true;
+            $("btnParetoHelp")?.setAttribute("aria-expanded", "false");
+          }
+          if (changed) scheduleChartRender();
         }
         return;
       }
@@ -3835,6 +3898,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if (!disposed) closeInspector();
   });
   onGlobal(window, "resize", () => {
+    syncMobileMapMode();
     if (disposed || rafId !== null) return;
     rafId = requestAnimationFrame(() => {
       rafId = null;
@@ -3843,6 +3907,19 @@ export function mountCategory(root, { slug, payload, methodology }) {
       }
     });
   });
+  if (window.visualViewport) {
+    onGlobal(window.visualViewport, "resize", () => {
+      syncMobileMapMode();
+      scheduleChartRender();
+    });
+  }
+  const chartWrapEl = view.querySelector(".chart-wrap");
+  if (chartWrapEl && typeof ResizeObserver === "function") {
+    chartWrapRO = new ResizeObserver(() => {
+      if (!disposed) scheduleChartRender();
+    });
+    chartWrapRO.observe(chartWrapEl);
+  }
   onGlobal(window, "kts:themechange", () => {
     if (!disposed) renderChart();
   });
@@ -3885,6 +3962,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
   if (Number.isFinite(qBudget) && qBudget > 0) state.decisionBudget = Math.round(qBudget);
 
   // Boot view
+  syncMobileMapMode();
   renderWeightsGrid();
   applyFiltersAndRender();
   const qItem = urlParams.get("item");
@@ -3907,6 +3985,12 @@ export function mountCategory(root, { slug, payload, methodology }) {
       cancelAnimationFrame(chartRafId);
       chartRafId = null;
     }
+    if (chartWrapRO) {
+      try { chartWrapRO.disconnect(); } catch {}
+      chartWrapRO = null;
+    }
+    document.documentElement.classList.remove("mobile-map-mode");
+    document.body.classList.remove("mobile-map-mode");
     for (const [timer, blobUrl] of pendingBlobs) {
       clearTimeout(timer);
       URL.revokeObjectURL(blobUrl);

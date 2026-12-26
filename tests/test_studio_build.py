@@ -667,12 +667,15 @@ class TestStudioBuild(unittest.TestCase):
                                 const sb = document.getElementById('storeBar');
                                 const btnReset = document.getElementById('btnResetBudget');
                                 const resetHiddenInit = btnReset.hidden || getComputedStyle(btnReset).display === 'none' || btnReset.getBoundingClientRect().width === 0;
-                                // Move budget slider -> btnResetBudget becomes visible
+                                // Move budget slider on 'deals' tab -> btnResetBudget becomes visible
+                                dbg.setMobileView('deals');
                                 const prices = dbg.getFiltered().map(d => d.p).sort((a, b) => a - b);
                                 const midP = prices[Math.floor(prices.length / 2)];
                                 dbg.setBudgetSlider(midP);
                                 const resetVisibleAfter = !btnReset.hidden && getComputedStyle(btnReset).display !== 'none' && btnReset.getBoundingClientRect().width > 0;
                                 dbg.setBudgetSlider(null);
+                                dbg.setMobileView('chart');
+                                const chips = document.getElementById('catChipsShell');
                                 // Verify mobile onlyPareto default does NOT shrink Catalog
                                 const onlyParetoInit = st.onlyPareto;
                                 const catCountWithPareto = dbg.getFiltered().length;
@@ -686,9 +689,9 @@ class TestStudioBuild(unittest.TestCase):
                                     presetScrollW: pb.scrollWidth,
                                     presetClientW: pb.clientWidth,
                                     presetHidden: getComputedStyle(pb).display === 'none',
-                                    storeOverflowX: getComputedStyle(sb).overflowX,
-                                    storeScrollW: sb.scrollWidth,
-                                    storeClientW: sb.clientWidth,
+                                    storeOverflowX: getComputedStyle(chips || sb).overflowX,
+                                    storeScrollW: (chips || sb).scrollWidth,
+                                    storeClientW: (chips || sb).clientWidth,
                                     docSW: document.documentElement.scrollWidth,
                                     winW: window.innerWidth,
                                     resetHiddenInit,
@@ -983,6 +986,10 @@ class TestStudioBuild(unittest.TestCase):
                                     const badgeOverflow = badge ? badge.scrollWidth > badge.clientWidth + 1 : false;
                                     const storesStrip = document.querySelector('.hero-stats-stores');
                                     const storesOverflow = storesStrip ? storesStrip.scrollWidth > storesStrip.clientWidth + 1 : false;
+                                    const hubSearch = document.getElementById('hubSearch');
+                                    const hsCs = hubSearch ? getComputedStyle(hubSearch) : null;
+                                    const bodyMapMode = document.body.classList.contains('mobile-map-mode');
+                                    const htmlMapMode = document.documentElement.classList.contains('mobile-map-mode');
                                     return {
                                         sw: document.documentElement.scrollWidth,
                                         iw: window.innerWidth,
@@ -994,6 +1001,10 @@ class TestStudioBuild(unittest.TestCase):
                                         dealsCntTruncated,
                                         badgeOverflow,
                                         storesOverflow,
+                                        hubSearchFont: hsCs ? hsCs.fontFamily : '',
+                                        hubSearchSize: hsCs ? parseFloat(hsCs.fontSize) : 0,
+                                        bodyMapMode,
+                                        htmlMapMode,
                                     };
                                 })()""")
                                 await spa_nav("/monitors", "window.__STUDIO_DEBUG__?.slug === 'monitors' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
@@ -1009,11 +1020,16 @@ class TestStudioBuild(unittest.TestCase):
                                     });
                                     const defaultMobileView = dbg.getState().mobileView;
                                     const scrollPadBottom = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom || '0');
-                                    // Pareto chart tap -> #chartMobileSelection visible below canvas
+                                    // Full-screen zero-scroll mobile Pareto map + floating bottom place-card on dot tap
                                     dbg.setMobileView('chart');
                                     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                                     const cv = document.getElementById('paretoCanvas');
                                     const cr = cv.getBoundingClientRect();
+                                    const mSearch = document.getElementById('mSearch');
+                                    const msCs = mSearch ? getComputedStyle(mSearch) : null;
+                                    const docSH = document.documentElement.scrollHeight;
+                                    const winH = window.innerHeight;
+                                    const mapModeActive = document.body.classList.contains('mobile-map-mode') && document.documentElement.classList.contains('mobile-map-mode');
                                     const b = dbg.getChartBounds();
                                     const p0 = dbg.getStoreParetos().combined[0];
                                     const tapX = cr.left + b.xScale(p0.p);
@@ -1024,11 +1040,19 @@ class TestStudioBuild(unittest.TestCase):
                                     await new Promise(r => requestAnimationFrame(r));
                                     const cms = document.getElementById('chartMobileSelection');
                                     const cmsShown = Boolean(cms && !cms.hidden && cms.textContent.trim().length > 0);
-                                    const cmsBelow = cmsShown ? cms.getBoundingClientRect().top >= cr.bottom - 1 : false;
+                                    const cmsRect = cmsShown ? cms.getBoundingClientRect() : null;
+                                    const tabsRect = tabs.getBoundingClientRect();
+                                    const cmsAboveTabs = cmsRect ? (cmsRect.bottom <= tabsRect.top + 2 && cmsRect.top >= 0) : false;
                                     const ttHidden = getComputedStyle(document.getElementById('tooltip')).display === 'none';
                                     return {
                                         sw: document.documentElement.scrollWidth,
                                         iw: window.innerWidth,
+                                        docSH,
+                                        winH,
+                                        canvasH: Math.round(cr.height),
+                                        mapModeActive,
+                                        mSearchFont: msCs ? msCs.fontFamily : '',
+                                        mSearchSize: msCs ? parseFloat(msCs.fontSize) : 0,
                                         tabsPos: tcs.position,
                                         tabsCount: btns.length,
                                         tabsRows: btnTops.size,
@@ -1036,7 +1060,7 @@ class TestStudioBuild(unittest.TestCase):
                                         defaultMobileView,
                                         scrollPadBottom,
                                         cmsShown,
-                                        cmsBelow,
+                                        cmsAboveTabs,
                                         ttHidden,
                                     };
                                 })()""")
@@ -1297,7 +1321,17 @@ class TestStudioBuild(unittest.TestCase):
             self.assertRegex(hm["dealsCntText"], r"до\s*−\d+%", f"Deal discount hidden at {vp_key}: {hm['dealsCntText']!r}")
             self.assertFalse(hm["badgeOverflow"], f".hero-badge clipped at {vp_key}")
             self.assertFalse(hm["storesOverflow"], f".hero-stats-stores clipped at {vp_key}")
+            self.assertIn("IBM Plex Sans", hm["hubSearchFont"], f"Hub search font mismatch at {vp_key}: {hm['hubSearchFont']}")
+            self.assertLessEqual(hm["hubSearchSize"], 14.5, f"Hub search font too large at {vp_key}: {hm['hubSearchSize']}")
+            self.assertFalse(hm["bodyMapMode"], f"Hub must clear body.mobile-map-mode at {vp_key}")
+            self.assertFalse(hm["htmlMapMode"], f"Hub must clear html.mobile-map-mode at {vp_key}")
             self.assertLessEqual(mm4["sw"], mm4["iw"] + 1, f"Monitors overflow at {vp_key}: {mm4}")
+            self.assertLessEqual(mm4["docSH"], mm4["winH"] + 2, f"Mobile map mode must not vertically scroll at {vp_key}: {mm4}")
+            min_canvas_h = 520 if vp_key == "390x844" else 460
+            self.assertGreaterEqual(mm4["canvasH"], min_canvas_h, f"Mobile map canvas too short at {vp_key}: {mm4['canvasH']}")
+            self.assertTrue(mm4["mapModeActive"], f"mobile-map-mode missing in chart view at {vp_key}")
+            self.assertIn("IBM Plex Sans", mm4["mSearchFont"], f"Category search font mismatch at {vp_key}: {mm4['mSearchFont']}")
+            self.assertLessEqual(mm4["mSearchSize"], 14.5, f"Category search font too large at {vp_key}: {mm4['mSearchSize']}")
             self.assertEqual(mm4["tabsPos"], "fixed", f"Bottom tab bar must be fixed at {vp_key}")
             self.assertEqual(mm4["tabsCount"], 3, f"Bottom tab bar must have 3 tabs at {vp_key}")
             self.assertEqual(mm4["tabsRows"], 1, f"Bottom tab bar must be 1 row at {vp_key}")
@@ -1305,7 +1339,7 @@ class TestStudioBuild(unittest.TestCase):
             self.assertFalse(mm4["btnClipped"], f"Bottom tab label clipped at {vp_key}")
             self.assertGreaterEqual(mm4["scrollPadBottom"], 76, f"Missing scroll-padding-bottom at {vp_key}: {mm4['scrollPadBottom']}")
             self.assertTrue(mm4["cmsShown"], f"#chartMobileSelection did not appear on tap at {vp_key}")
-            self.assertTrue(mm4["cmsBelow"], f"#chartMobileSelection must sit below canvas at {vp_key}")
+            self.assertTrue(mm4["cmsAboveTabs"], f"#chartMobileSelection must float cleanly above bottom tabs at {vp_key}")
             self.assertTrue(mm4["ttHidden"], f"Floating .tooltip must stay hidden on mobile at {vp_key}")
 
         # --- Responsive sweep ---
