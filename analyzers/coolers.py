@@ -37,6 +37,69 @@ COOLER_ELITE_RE = re.compile(
     re.I,
 )
 
+CASE_FAN_ACC_RE = re.compile(
+    r"для\s+(?:компьютерного\s+)?корпуса|для\s+кейса|контроллер|\bhub\b|\bхаб\b|"
+    r"термопаст|термопрокладк|креплен|рамк[аи]\s+для|кронштейн|\b[3-9]\s*in\s*1\b|corona\s+frgb",
+    re.I,
+)
+CUSTOM_LOOP_KIT_RE = re.compile(
+    r"hard\s*tube|soft\s*tube|water\s*cooling\s*kit|pacifice?\s*c\d{3}|комплект\s+для\s+сборки\s+сво",
+    re.I,
+)
+REAL_AIO_KEEP_RE = re.compile(r"\baio\b|\bсжо\b|waterforce|galahad|uni\s*fan", re.I)
+AIR_IN_AIO_TITLE_RE = re.compile(
+    r"frozn\s*a[467]20|\bis-[456]\d|peerless\s*assassin|phantom\s*spirit|nh-d15|ak620|ag620|dark\s*rock|\br94\b|\brt500\b",
+    re.I,
+)
+AIO_TITLE_CONFIRM_RE = re.compile(
+    r"жидкост|водян|помпа|радиатор|\baio\b|\bсжо\b|\bсво\b|liquid|kraken|ryujin|capellix|hydro|"
+    r"frozen|mystique|lt\d{2}|ls\d{2}|le\d{2}|(?<!\d)(?:240|280|360|420)(?!\d)|"
+    r"waterforce|coreliquid|galahad|nucleus|h1[0157]0i|masterliquid|mag\s*core|"
+    r"tuf\s*lc|rog\s*strix\s*lc|celsius|lumen|silent\s*loop|pure\s*loop|light\s*loop|"
+    r"water\s*3\.0|floe|helor|aqua|frostflow|zoomflow|dashflow|icue|panorama|hyper\s*vision|"
+    r"hslcd|ghslcd|icechill|gi-cl|nl-lc|cl-w\d|cw-906|rl-kr|acfre00|clc\s*\d|90rc0|levantex|"
+    r"s70\s*rgb|h5\s*sf|th\d{3}|fx\d{2}|l[23]6|a[23]6|z[23]6|ae[23]6|tb120",
+    re.I,
+)
+AIO_SPEC_CONFIRM_RE = re.compile(
+    r"водоблок|помп|жидкост|водян|обслуживаем\w*\s+сжо|длина\s+трубок|материал\s+трубок|"
+    r"\bсжо\b|\bсво\b|радиатор\w*\s+с[жв]о|длина\s+радиатора|ширина\s+радиатора|толщина\s+радиатора|"
+    r"размер\w*\s+радиатора|типоразмер\w*\s+радиатора|монтажный\s+размер\s+радиатора",
+    re.I,
+)
+PASSIVE_COOLER_RE = re.compile(r"fanless|nh-p1|пассивн|без\s+вентилятор", re.I)
+
+
+def _exact_spec(rec: dict, *keys: str) -> str:
+    """Lookup spec strictly by exact key (no substring fallback) to avoid diameter/min-noise collisions."""
+    by_code = rec.get("specs") or {}
+    by_name = rec.get("specs_by_name") or {}
+    for k in keys:
+        if k in by_code and by_code[k]:
+            return str(by_code[k]).strip()
+        if k in by_name and by_name[k]:
+            return str(by_name[k]).strip()
+    low_map = {str(nk or "").lower().replace("ё", "е").strip(): nv for nk, nv in by_name.items()}
+    for k in keys:
+        kl = str(k or "").lower().replace("ё", "е").strip()
+        if kl in low_map and low_map[kl]:
+            return str(low_map[kl]).strip()
+    return ""
+
+
+def _parse_fan_count(val: str) -> int:
+    """Parse confirmed fan count (1..6), rejecting dimensions like 120x120 мм / 92 мм / 4-pin."""
+    if not val:
+        return 0
+    vl = val.lower()
+    if re.search(r"мм|mm|[xх×]|pin|об/мин|rpm|дб|db", vl):
+        return 0
+    n = parse_num(val)
+    if n is None:
+        return 0
+    ni = int(round(n))
+    return ni if 1 <= ni <= 6 and abs(n - ni) < 0.01 else 0
+
 
 def analyze_coolers():
     air_raw = load_raw("air_coolers")
@@ -76,26 +139,93 @@ def analyze_coolers():
         flags = []
         pfx = "cpu liquid cooler*" if raw_kind == "aio" else "cpu air cooler*"
 
-        sock_raw = gspec(r, f"{pfx}socket", "Сокет")
-        tdp_raw = gspec(r, f"{pfx}thermal design power", "Рассеиваемая мощность, TDP", "Рассеиваемая мощность", "Максимальное тепловыделение (TDP)")
-        noise_raw = gspec(r, f"{pfx}maximum noise level", "Максимальный уровень шума")
-        fans_raw = gspec(r, f"{pfx}number of fans in package", "Количество вентиляторов в комплекте", "Количество вентиляторов")
-        fsize_raw = gspec(r, f"{pfx}fan sizes", f"{pfx}included fan sizes", "Размеры комплектных вентиляторов", "Размеры вентиляторов", "Размеры вентилятора")
-        rad_len_raw = gspec(r, f"{pfx}radiator length", "Длина радиатора", "Типоразмер радиатора")
-        h_raw = gspec(r, f"{pfx}cooler height", f"{pfx}height", "Высота кулера", "Высота")
+        naz_raw = gspec(r, "Назначение")
+        sock_raw = gspec(r, f"{pfx}socket", "Сокет", "Поддерживаемые сокеты")
+        tdp_raw = gspec(
+            r,
+            f"{pfx}thermal design power",
+            "Максимальный TDP процессора, Вт",
+            "Максимальный TDP",
+            "Рассеиваемая мощность, TDP",
+            "Рассеиваемая мощность(TDP)",
+            "Рассеиваемая мощность",
+            "Максимальное тепловыделение (TDP)",
+            "Рассеиваемая мощность Intel, Вт",
+            "Рассеиваемая мощность AMD, Вт",
+            "Тепловыделение, Вт",
+        )
+        noise_raw = _exact_spec(
+            r,
+            f"{pfx}maximum noise level",
+            "Максимальный уровень шума, дБ",
+            "Максимальный уровень шума",
+            "Уровень шума, дБ",
+            "Уровень шума",
+        )
+        fans_raw = _exact_spec(
+            r,
+            f"{pfx}number of fans in package",
+            "Количество вентиляторов в комплекте, шт",
+            "Количество вентиляторов в комплекте",
+            "Количество вентиляторов",
+            "Вентиляторов",
+        )
+        fsize_raw = gspec(
+            r,
+            f"{pfx}fan sizes",
+            f"{pfx}included fan sizes",
+            "Размеры комплектных вентиляторов",
+            "Размеры вентиляторов",
+            "Размеры вентилятора, мм",
+            "Размеры вентилятора",
+            "Диаметр вентилятора, мм",
+            "Диаметр вентилятора",
+            "Размер вентилятора",
+        )
+        rad_len_raw = gspec(
+            r,
+            f"{pfx}radiator length",
+            "Длина радиатора",
+            "Размер радиатора СЖО, мм",
+            "Формат радиатора СЖО",
+            "Типоразмер радиатора СВО, мм",
+            "Типоразмер радиатора",
+            "Длина СЖО",
+            "Максимальная длина СЖО",
+        )
+        h_raw = gspec(r, f"{pfx}cooler height", f"{pfx}height", "Высота кулера, мм", "Высота кулера", "Высота, мм", "Высота")
         bear_raw = gspec(r, f"{pfx}fan bearing type", "Тип подшипника вентилятора", "Тип подшипника")
-        conn_raw = gspec(r, f"{pfx}fan connector", "Разъем для подключения вентиляторов", "Разъем подключения")
-        mat_raw = gspec(r, f"{pfx}radiator material", "Материал радиатора")
-        wt_raw = gspec(r, f"{pfx}weight", "Вес")
+        conn_raw = gspec(r, f"{pfx}fan connector", "Разъем для подключения вентиляторов", "Разъем подключения вентиляторов", "Разъем подключения", "Тип коннектора", "Коннектор")
+        if conn_raw and any(k in conn_raw.lower() for k in ("подсвет", "argb", "rgb")):
+            conn_raw = ""
+        mat_raw = gspec(r, f"{pfx}radiator material", "Материал радиатора", "Материал основания", "Материал водоблока", "Материал")
+        wt_raw = gspec(r, f"{pfx}weight", "Вес изделия", "Вес, гр", "Вес")
+        if wt_raw and re.fullmatch(r"\d+(?:[.,]\d+)?", wt_raw.strip()):
+            wt_raw = f"{wt_raw.strip()} г"
         lcd_raw = gspec(r, "LCD дисплей").lower()
         full = f"{title} | {sock_raw} | {fsize_raw} | {rad_len_raw} | {bear_raw} | {mat_raw}".lower()
 
+        specs_all_txt = " ".join(f"{k}:{v}" for k, v in (r.get("specs_by_name") or {}).items())
+        has_aio_evidence = (
+            bool(rad_len_raw)
+            or bool(AIO_TITLE_CONFIRM_RE.search(t_low))
+            or bool(AIO_SPEC_CONFIRM_RE.search(specs_all_txt))
+        )
         # Reclassify AIOs mistakenly placed in air_coolers AND air coolers mistakenly placed in aio_coolers!
         if kind == "air" and re.search(r"waterforce|hslcd|ghslcd|coreliquid|liquid\s*freezer|hydroshift|\baio\b|\bсжо\b|водяного\s*охлажден|жидкостн", t_low):
             kind = "aio"
             flags.append("kind_fixed_aio")
             rec_aud("kind_fixed_aio", title, price, "СЖО найдена в категории воздушных кулеров — переведена в СЖО")
-        elif kind == "aio" and re.search(r"frozn\s*a[467]20|\bis-[456]\d|peerless\s*assassin|phantom\s*spirit|nh-d15|ak620|ag620|dark\s*rock", t_low):
+        elif kind == "aio" and (
+            AIR_IN_AIO_TITLE_RE.search(t_low)
+            or (
+                not has_aio_evidence
+                and (
+                    store != "Kaspi.kz"
+                    or bool(re.search(r"воздушн|теплов\w*\s+трубк|башн", f"{t_low} {specs_all_txt}", re.I))
+                )
+            )
+        ):
             kind = "air"
             flags.append("kind_fixed_air")
             rec_aud("kind_fixed_air", title, price, "Воздушный кулер найден в категории СЖО — переведён в воздушные")
@@ -109,20 +239,30 @@ def analyze_coolers():
         is_custom_loop = (
             b_low in ("bykski", "barrow", "alphacool", "watercool")
             or any(k in t_low for k in ("heatkiller", "watercool"))
+            or bool(CUSTOM_LOOP_KIT_RE.search(t_low))
             or ("водоблок" in t_low and not re.search(r"(?<!\d)(?:240|280|360|420)(?!\d)|\baio\b|\bсжо\b|waterforce", t_low))
             or (b_low == "ekwb" and "aio" not in t_low and "nucleus" not in t_low)
+        )
+        is_case_fan_acc = (not is_server and not is_custom_loop) and (
+            ("корпус" in naz_raw.lower())
+            or (bool(CASE_FAN_ACC_RE.search(t_low)) and not bool(REAL_AIO_KEEP_RE.search(t_low)))
         )
         if is_server:
             rec_aud("server_coolers_separated", title, price, "Серверный кулер (1U/2U/Xeon/EPYC) вынесен")
         elif is_custom_loop:
-            rec_aud("custom_loop_separated", title, price, "Компонент кастомной СЖО (водоблок/помпа/радиатор) вынесен")
+            rec_aud("custom_loop_separated", title, price, "Компонент кастомной СЖО (водоблок/помпа/радиатор/набор) вынесен")
+        elif is_case_fan_acc:
+            flags.append("case_fan_or_accessory")
+            rec_aud("case_fans_separated", title, price, "Корпусной вентилятор / хаб подсветки / аксессуар (не CPU-кулер) вынесен")
 
         # Determine exact cooling class & realistic cooling capacity!
         tdp = parse_num(tdp_raw)
         if tdp and (tdp < 35 or tdp > 600):
             tdp = None
-        fans_n = int(parse_num(fans_raw) or 0)
+        fans_n = _parse_fan_count(fans_raw)
         rad_len = parse_num(rad_len_raw)
+        if rad_len and (rad_len < 100 or rad_len > 600):
+            rad_len = None
         h_mm = parse_num(h_raw)
         if h_mm and (h_mm < 20 or h_mm > 220):
             h_mm = None
@@ -133,14 +273,29 @@ def analyze_coolers():
         is_arctic_lf3 = "liquid freezer" in t_low and ("iii" in t_low or " 3" in t_low)
 
         if kind == "aio":
-            # Detect radiator size: 420 / 360 / 280 / 240 / 120 (match I360, LP360, 360N, SL360, FX280, GHSLCD36!)
-            if re.search(r"(?<!\d)420(?!\d)", t_low) or (rad_len and rad_len >= 430):
+            # Detect radiator size strictly: explicit title size first (never let fans_n/rad_len override 240/280!),
+            # then radiator length (>=340 mm => 360/420), then confirmed fan count (1 <= fans_n <= 6).
+            if re.search(r"(?<!\d)420(?!\d)|nl-lc-42|h170i", t_low):
                 rad_sz, kind_cls, base_cool = 420, "СЖО 360/420", 99.0
-            elif re.search(r"(?<!\d)360(?!\d)|lt720|ls720|le720|hslcd36|iota[\s\-]*l36", t_low) or fans_n >= 3 or (rad_len and rad_len >= 370):
+            elif re.search(r"(?<!\d)360(?!\d)|lt720|ls720|le720|hslcd36|iota[\s\-]*l36|delta[\s\-]*l36|sigma[\s\-]*l36|\b(?:a|z|ae)36\b|royal\s*shield\s*36|ga2[tpl]\w*36|lcd36|lc1-36|h150i", t_low):
                 rad_sz, kind_cls, base_cool = 360, "СЖО 360/420", 95.0
-            elif re.search(r"(?<!\d)280(?!\d)|hslcd28", t_low) or (rad_len and 300 <= rad_len < 370):
+            elif re.search(r"(?<!\d)280(?!\d)|hslcd28|h115i", t_low):
                 rad_sz, kind_cls, base_cool = 280, "СЖО 240/280", 88.0
-            elif re.search(r"(?<!\d)240(?!\d)|lt520|ls520|le520|hslcd24|iota[\s\-]*l24", t_low) or fans_n == 2 or (rad_len and 250 <= rad_len < 300):
+            elif re.search(r"(?<!\d)240(?!\d)|lt520|ls520|le520|hslcd24|iota[\s\-]*l24|delta[\s\-]*l24|sigma[\s\-]*l24|\b(?:a|z|ae)24\b|h100i|cr240|ld240|lp240|cl240|i240|e240|x240", t_low):
+                rad_sz, kind_cls, base_cool = 240, "СЖО 240/280", 82.0
+            elif re.search(r"(?<![a-z])(?:120|140)(?!\d)", t_low) and not re.search(r"uni\s*fan|triple\s*pack", t_low):
+                rad_sz, kind_cls, base_cool = 120, "СЖО 240/280", 60.0
+            elif rad_len and rad_len >= 430:
+                rad_sz, kind_cls, base_cool = 420, "СЖО 360/420", 99.0
+            elif rad_len and rad_len >= 340:
+                rad_sz, kind_cls, base_cool = 360, "СЖО 360/420", 95.0
+            elif rad_len and 300 <= rad_len < 340:
+                rad_sz, kind_cls, base_cool = 280, "СЖО 240/280", 88.0
+            elif rad_len and 250 <= rad_len < 300:
+                rad_sz, kind_cls, base_cool = 240, "СЖО 240/280", 82.0
+            elif fans_n == 3:
+                rad_sz, kind_cls, base_cool = 360, "СЖО 360/420", 95.0
+            elif fans_n == 2:
                 rad_sz, kind_cls, base_cool = 240, "СЖО 240/280", 82.0
             else:
                 rad_sz, kind_cls, base_cool = 120, "СЖО 240/280", 60.0
@@ -203,9 +358,10 @@ def analyze_coolers():
         if b_low not in COOLER_TIER1_BRANDS:
             score_perf = max(25.0, score_perf - 8.0)
 
-        # 2. Acoustics / Noise (dBA) — clamp idle-RPM typos (<22 dB) and apply realistic PWM curve
+        # 2. Acoustics / Noise (dBA) — drop impossible <=10 dB on active coolers & clamp idle-RPM typos (<22 dB)
+        is_passive_cooler = bool(PASSIVE_COOLER_RE.search(f"{t_low} {specs_all_txt}"))
         noise = parse_num(noise_raw)
-        if noise and (noise < 10 or noise > 60):
+        if noise is not None and (noise > 60 or noise <= 0 or noise < 10 or (noise <= 10.0 and not is_passive_cooler)):
             noise = None
         if noise:
             eff_n = max(22.0, noise)
@@ -255,7 +411,7 @@ def analyze_coolers():
         score_brand = 96.0 if b_low in ("noctua", "arctic", "thermalright", "be quiet", "be quiet!", "lian li") else (86.0 if b_low in COOLER_TIER1_BRANDS else 46.0)
 
         # Segment & Group
-        if is_server or is_custom_loop:
+        if is_server or is_custom_loop or is_case_fan_acc:
             seg, grp = "Серверные / Кастом СЖО", "Серверный / Кастом"
         elif kind == "aio" and rad_sz >= 360:
             seg, grp = "СЖО 360 / 420 мм (Топ)", "СЖО 360/420"
@@ -268,12 +424,19 @@ def analyze_coolers():
         else:
             seg, grp = "Компакт / Low-Profile", "Компакт"
 
-        is_main = not (is_server or is_custom_loop)
+        if tdp is None:
+            flags.append("missing_tdp")
+        if noise is None:
+            flags.append("missing_noise")
+        if not wt_raw:
+            flags.append("missing_weight")
+
+        is_main = not (is_server or is_custom_loop or is_case_fan_acc)
         rat = float(r.get("rating") or 0.0)
         rc_raw = r.get("reviews_count")
         rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, COOLER_TIER1_BRANDS)
-        is_susp = is_server or is_custom_loop or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
+        is_susp = is_server or is_custom_loop or is_case_fan_acc or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
         hl_parts = []
         if is_elite:
@@ -376,12 +539,19 @@ def analyze_coolers():
         "flag_text": {
             "tdp_inflated_note": "Маркетингово завышенный TDP для 1-секционной башни — скорректировано",
             "kind_fixed_aio": "СЖО ошибочно попала в раздел воздушных кулеров — переведена в СЖО",
+            "kind_fixed_air": "Воздушный кулер ошибочно попал в раздел СЖО — переведён в воздушные",
+            "case_fan_or_accessory": "Корпусной вентилятор / контроллер подсветки / аксессуар (не кулер CPU) — вынесен",
+            "missing_tdp": "Не указана рассеиваемая мощность (TDP) — оценка по классу",
+            "missing_noise": "Не указан уровень шума (дБ) в карточке",
+            "missing_weight": "Не указан вес кулера в карточке",
         },
         "audit_labels": {
             "tdp_inflated_note": "Завышенных TDP скорректировано",
             "kind_fixed_aio": "СЖО исправлено из категории воздушных кулеров",
+            "kind_fixed_air": "Воздушных кулеров исправлено из раздела СЖО",
             "server_coolers_separated": "Серверных кулеров (1U/2U) вынесено",
-            "custom_loop_separated": "Деталей кастомной СЖО (BYKSKI/EKWB/Watercool) вынесено",
+            "custom_loop_separated": "Деталей кастомной СЖО (BYKSKI/EKWB/Watercool/наборы) вынесено",
+            "case_fans_separated": "Корпусных вентиляторов/хабов/аксессуаров вынесено",
             "duplicates_flagged": "Дублей карточек помечено",
         },
     }

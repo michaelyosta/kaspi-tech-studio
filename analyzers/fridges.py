@@ -16,7 +16,7 @@ from .common import (
     parse_num,
     save_category_outputs,
     load_extra_store_raws,
-    format_store_summary,
+    summarize_availability,
 )
 
 FRIDGE_TIER1 = {"lg", "bosch", "samsung", "liebherr", "siemens", "miele", "hitachi", "toshiba", "panasonic", "sharp"}
@@ -254,19 +254,28 @@ def analyze_fridges() -> None:
             flags.append("non_home_fridge_separated")
             rec_aud("non_home_fridge_separated", title, price, f"Тип «{raw_type}» отделён от бытовых холодильников")
 
-        is_inverter = is_yes(gspec(r, "Инверторный компрессор"))
-        dual_comp = is_yes(gspec(r, "Второй компрессор"))
+        is_inverter = is_yes(gspec(r, "Инверторный компрессор")) or ("инверт" in gspec(r, "Тип компрессора").lower())
+        dual_comp = is_yes(gspec(r, "Второй компрессор")) or (int(round(parse_num(gspec(r, "Количество компрессоров")) or 0)) >= 2)
         eclass = gspec(r, "Класс энергоэффективности", "Класс энергопотребления")
-        kwh_yr = parse_num(gspec(r, "Энергопотребление", "Годовой расход электроэнергии"))
+        kwh_yr = parse_num(gspec(r, "Энергопотребление", "Годовой расход электроэнергии, кВт/год", "Годовой расход электроэнергии", "Энергопотребление в год", "Энергопотребление, кВтч/год"))
 
-        fridge_def = gspec(r, "Размораживание холодильной камеры")
-        freezer_def = gspec(r, "Размораживание морозильной камеры / НТО", "Размораживание морозильной камеры")
-        vol_l = parse_num(gspec(r, "Общий полезный объем", "Полезный общий объем", "Полезный объем холодильника", "Полезный объем", "Общий объем"))
-        vol_f = parse_num(gspec(r, "Полезный объем холодильной камеры", "Объем холодильной камеры"))
-        vol_z = parse_num(gspec(r, "Полезный объем морозильной камеры / НТО", "Полезный объем морозильной камеры", "Объем морозильной камеры"))
+        fridge_def = gspec(r, "Размораживание холодильной камеры", "Система размораживания холодильной камеры")
+        freezer_def = gspec(r, "Размораживание морозильной камеры / НТО", "Размораживание морозильной камеры", "Система размораживания морозильной камеры")
+        shop_nf = gspec(r, "Технология No Frost", "Система разморозки No Frost")
+        if not fridge_def and is_yes(shop_nf):
+            fridge_def = "No Frost"
+        elif not fridge_def and shop_nf.strip().lower() == "нет":
+            fridge_def = "Капельная"
+        if not freezer_def and is_yes(shop_nf):
+            freezer_def = "No Frost"
+        elif not freezer_def and shop_nf.strip().lower() == "нет":
+            freezer_def = "Ручная"
+        vol_l = parse_num(gspec(r, "Полезный общий объем, л", "Полезный объем холодильника, л", "Полезный объем", "Общий полезный объем", "Общий объем"))
+        vol_f = parse_num(gspec(r, "Полезный объем холодильной камеры, л", "Полезный объем холодильной камеры", "Объем холодильной камеры, л", "Объем холодильной камеры"))
+        vol_z = parse_num(gspec(r, "Полезный объем морозильной камеры / НТО", "Полезный объем морозильной камеры, л", "Полезный объем морозильной камеры", "Объем морозильной камеры, л", "Объем морозильной камеры"))
         doors = int(round(parse_num(gspec(r, "Количество дверей")) or 0)) or None
         freezer_pos = gspec(r, "Расположение морозильной камеры / НТО", "Расположение морозильной камеры")
-        noise_db = parse_num(gspec(r, "Уровень шума"))
+        noise_db = parse_num(gspec(r, "Уровень шума, дБ", "Уровень шума"))
 
         zero_zone = is_yes(gspec(r, "Зона свежести (нулевая камера)"))
         zone_type = gspec(r, "Тип зоны свежести (нулевой камеры)")
@@ -287,10 +296,10 @@ def analyze_fridges() -> None:
         ice_gen = gspec(r, "Генератор льда")
         dispenser = is_yes(gspec(r, "Диспенсер для подачи воды"))
 
-        autonomy_h = parse_num(gspec(r, "Автономное сохранение холода"))
-        freeze_kg = parse_num(gspec(r, "Мощность замораживания", "Мощность заморозки"))
-        clim = gspec(r, "Климатические классы")
-        refrig = gspec(r, "Хладагент")
+        autonomy_h = parse_num(gspec(r, "Автономное сохранение холода", "Автономное сохранение холода в морозильной камере, ч", "Автономное сохранение холода, ч"))
+        freeze_kg = parse_num(gspec(r, "Мощность замораживания", "Мощность заморозки", "Охлаждающая способность, кг в cутки", "Мощность заморозки, кг/сут"))
+        clim = gspec(r, "Климатические классы", "Климатический класс холодильника", "Климатический класс")
+        refrig = gspec(r, "Хладагент", "Тип хладагента")
         warranty = gspec(r, "Гарантия продавца", "Гарантия продавца / производителя")
 
         sc_comp = _score_compressor_energy(is_inverter, dual_comp, eclass, kwh_yr)
@@ -347,9 +356,10 @@ def analyze_fridges() -> None:
             ["Зона свежести", f"{zone_type or 'есть'}" if zero_zone else "нет"],
             ["Автономия / заморозка", f"{autonomy_h:g} ч" if autonomy_h else "не указано"],
             ["Мощность заморозки", f"{freeze_kg:g} кг/сутки" if freeze_kg else "не указано"],
-            ["Двери / габариты", f"{doors or '—'} дв. · {gspec(r, 'Ширина') or '—'}×{gspec(r, 'Высота') or '—'}×{gspec(r, 'Глубина') or '—'}"],
-            ["Наличие (DNS)", avail or "не указано"],
+            ["Двери / габариты", f"{doors or '—'} дв. · {gspec(r, 'Ширина') or '—'}×{gspec(r, 'Высота') or '—'}×{gspec(r, 'Глубина, см', 'Глубина') or '—'}"],
         ]
+        if avail:
+            sp.append(["Наличие (DNS)", avail])
 
         rec: dict[str, Any] = {
             "id": str(r["id"]),
@@ -479,11 +489,10 @@ def analyze_fridges() -> None:
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    in_store = sum(1 for r in records if "в наличии" in str(r.get("avail") or "").lower())
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": summarize_availability(records, raw),
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

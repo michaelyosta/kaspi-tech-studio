@@ -17,7 +17,7 @@ from .common import (
     parse_num,
     save_category_outputs,
     load_extra_store_raws,
-    format_store_summary,
+    summarize_availability,
 )
 
 # Brand reliability & mechanical gearbox tier (0..100, price-free).
@@ -226,10 +226,11 @@ def analyze_meat_grinders() -> None:
         cont_min = int(round(cont_val)) if cont_val else None
         prod_val = parse_num(gspec(r, "mg*productivity", "Производительность"))
         prod = round(float(prod_val), 2) if prod_val else None
-        body_raw = gspec(r, "mg*body_material", "Материал корпуса")
+        body_raw = gspec(r, "mg*body_material", "Материал корпуса", "Материал")
         tray_raw = gspec(r, "mg*tray_material", "Материал лотка")
         rev_raw = gspec(r, "Реверс", "mg*reverse", "Система реверса", "Функция реверс").lower()
-        has_reverse = rev_raw in ("true", "есть", "да")
+        feats_mg = gspec(r, "Особенности").lower()
+        has_reverse = (rev_raw in ("true", "есть", "да")) or ("реверс" in feats_mg)
         veg_slicer = gspec(r, "Насадка для нарезки овощей", "Насадка для шинковки").lower() in ("true", "есть", "да")
         juicer = gspec(r, "Насадка-соковыжималка").lower() in ("true", "есть", "да")
         sausage = gspec(r, "Насадка для приготовления колбас\\сосисок", "Насадка для приготовления колбас/сосисок", "Насадка для приготовления колбас").lower() in ("true", "есть", "да")
@@ -342,6 +343,7 @@ def analyze_meat_grinders() -> None:
             "u": str(r.get("url") or ""),
             "p": price,
             "st": store,
+            "avail": avail,
             "main": True,
             "seg": seg,
             "grp": grp,
@@ -474,15 +476,11 @@ def analyze_meat_grinders() -> None:
     total_excluded = int(audit_c.get("out_of_stock_separated", 0))
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    in_store_now = sum(1 for r in records if "в наличии" in str(dict(r["sp"]).get("Наличие (DNS)", "")).lower())
-    to_order = len(records) - in_store_now
+    avail_note = summarize_availability(records, raw)
     audit = {
         "total_models": len(records) + total_excluded,
         "clean_main_models": clean_main,
-        "summary_note": (
-            f"{format_store_summary(raw)}{in_store_now} в магазинах, "
-            f"{to_order} под заказ, {total_excluded} нет в наличии исключено"
-        ),
+        "summary_note": f"{avail_note} · {total_excluded} нет в наличии исключено",
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

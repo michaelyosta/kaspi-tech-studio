@@ -16,7 +16,7 @@ from .common import (
     parse_num,
     save_category_outputs,
     load_extra_store_raws,
-    format_store_summary,
+    summarize_availability,
 )
 
 COFFEE_TIER1 = {"delonghi", "de'longhi", "de’longhi", "jura", "siemens", "bosch", "nivona", "melitta", "philips", "saeco", "krups", "gaggia", "lelit", "sage", "breville", "moccamaster"}
@@ -41,17 +41,19 @@ def _attach_op(rec: dict[str, Any], raw: dict[str, Any], price: int) -> None:
         rec["op"] = op_i
 
 
-def _normalize_subcat(raw_subcat: str, raw_type: str) -> str:
-    txt = f"{raw_subcat} {raw_type}".lower()
-    if "автомат" in txt:
-        return "Автоматическая"
-    if "рожк" in txt:
-        return "Рожковая"
+def _normalize_subcat(raw_subcat: str, raw_type: str, title: str = "") -> str:
+    txt = f"{raw_subcat} {raw_type} {title}".lower()
+    if any(k in txt for k in ("гейзерн", "турк", "френч", "джезв", "кемекс", "пуровер")):
+        return "Гейзерная / Ручные"
     if "капсул" in txt:
         return "Капсульная"
     if "капель" in txt:
         return "Капельная"
-    return "Автоматическая"
+    if "рожк" in txt or "полуавтомат" in txt or "эспрессо" in txt:
+        return "Рожковая"
+    if "автомат" in txt:
+        return "Автоматическая"
+    return "Прочие"
 
 
 def _score_pressure(bar: float | None, subcat: str) -> float:
@@ -240,9 +242,26 @@ def analyze_coffee() -> None:
         avail = str(r.get("avail") or "").strip()
         flags: list[str] = []
 
-        subcat = _normalize_subcat(str(r.get("subcat") or ""), gspec(r, "Тип"))
-        bar = parse_num(gspec(r, "Давление помпы", "Давление насоса", "Давление, Бар", "Давление"))
-        power_w = parse_num(gspec(r, "Мощность", "Потребляемая мощность"))
+        raw_type = gspec(r, "Тип кофеварки", "Тип")
+        raw_sub = str(r.get("subcat") or "")
+        t_low = title.lower()
+        txt_type = f"{t_low} {raw_sub.lower()} {raw_type.lower()}"
+        is_acc = (
+            any(k in txt_type for k in ("средств", "очистк", "декальц", "фильтр для", "таблетк", "чистящ", "аксессуар"))
+            or raw_type.strip().lower() == "капучинатор"
+            or (t_low.startswith("капучинатор") and "кофеварк" not in t_low and "кофемашин" not in t_low)
+        )
+        subcat = _normalize_subcat(raw_sub, raw_type, title)
+        is_main = (not is_acc) and subcat in ("Автоматическая", "Рожковая", "Капсульная", "Капельная")
+        if is_acc:
+            flags.append("coffee_accessory_separated")
+            rec_aud("coffee_accessory_separated", title, price, "Средство очистки / фильтр / отдельный капучинатор отделены")
+        elif not is_main:
+            flags.append("manual_coffee_separated")
+            rec_aud("manual_coffee_separated", title, price, f"Тип «{subcat}» вынесен из основного рейтинга кофемашин")
+
+        bar = parse_num(gspec(r, "Давление помпы", "Давление насоса, бар", "Давление насоса", "Давление, Бар", "Давление"))
+        power_w = parse_num(gspec(r, "Мощность", "Потребляемая мощность", "Мощность, Вт"))
         heater = gspec(r, "Тип нагревателя")
         dual_boiler = is_yes(gspec(r, "Раздельные бойлеры"))
 
@@ -255,8 +274,11 @@ def analyze_coffee() -> None:
         milk_jug = is_yes(gspec(r, "Емкость для молока", "Ёмкость для молока"))
         milk_clean = is_yes(gspec(r, "Автоматическая очистка капучинатора"))
 
-        water_l = parse_num(gspec(r, "Объем резервуара для воды"))
-        beans_g = parse_num(gspec(r, "Емкость контейнера для зерен", "Объем резервуара для зерен"))
+        water_raw = gspec(r, "Объем резервуара для воды", "Объём резервуара для воды, л", "Объем резервуара для воды, л", "Объем резервуара для воды, мл", "Объём резервуара для воды, мл")
+        water_l = parse_num(water_raw)
+        if water_l and ("мл" in water_raw.lower() or "ml" in water_raw.lower() or (20.0 < water_l <= 5000.0)):
+            water_l = round(water_l / 1000.0, 3)
+        beans_g = parse_num(gspec(r, "Емкость контейнера для зерен", "Объем резервуара для зерен", "Объём отсека для зерен, гр"))
         carafe_ml = parse_num(gspec(r, "Объем резервуара для кофе"))
 
         temp_adj = is_yes(gspec(r, "Регулировка температуры кофе"))
@@ -308,11 +330,13 @@ def analyze_coffee() -> None:
             ["Кофемолка", f"{grind_mat or 'есть'} ({int(grind_steps)} ст.)" if (has_grinder and grind_steps) else ("есть" if has_grinder else "нет")],
             ["Капучинатор", capp_grp],
             ["Бак воды", wat_str if wat_str != "—" else "не указано"],
-            ["Капсулы / зёрна", gspec(r, "Используемые капсулы") or (f"зёрна {int(beans_g)} г" if beans_g else gspec(r, "Используемый кофе") or "не указано")],
+            ["Капсулы / зёрна", gspec(r, "Используемые капсулы") or (f"зёрна {int(beans_g)} г" if beans_g else gspec(r, "Используемый кофе", "Тип используемого кофе", "Тип кофе") or "не указано")],
             ["Очистка / уход", f"декальцинация: {'да' if descaling else 'нет'} · съёмные: {removable or '—'}"],
-            ["Наличие (DNS)", avail or "не указано"],
         ]
+        if avail:
+            sp.append(["Наличие (DNS)", avail])
 
+        seg_val = "Аксессуары / Химия" if is_acc else subcat
         rec: dict[str, Any] = {
             "id": str(r["id"]),
             "n": title,
@@ -321,10 +345,10 @@ def analyze_coffee() -> None:
             "p": price,
             "st": store,
             "avail": avail,
-            "subcat": subcat,
-            "main": True,
-            "seg": subcat,
-            "grp": subcat,
+            "subcat": seg_val,
+            "main": is_main,
+            "seg": seg_val,
+            "grp": seg_val,
             "tr": tr,
             "susp": False,
             "dup": False,
@@ -422,9 +446,13 @@ def analyze_coffee() -> None:
             "missing_pressure": "Давление помпы (Бар) не указано в карточке",
             "missing_heater_type": "Тип нагревателя (термоблок/бойлер) не указан",
             "steam_espresso_low_bar": "Паровая рожковая кофеварка низкого давления (3.5–4.5 Бар вместо 9–15 Бар)",
+            "coffee_accessory_separated": "Средство очистки / фильтр / отдельный капучинатор вынесены отдельно",
+            "manual_coffee_separated": "Гейзерная / турка / френч-пресс или неопределённый тип вынесены отдельно",
         },
         "audit_labels": {
             "out_of_stock_separated": "Нет в наличии / аналоги / без цены (исключено)",
+            "coffee_accessory_separated": "Аксессуаров / химии / капучинаторов отделено",
+            "manual_coffee_separated": "Гейзерных / ручных / прочих отделено",
             "missing_pressure": "Без указанного давления помпы",
             "missing_heater_type": "Без типа нагревателя",
             "steam_espresso_low_bar": "Паровые рожковые (≤4.5 Бар)",
@@ -434,11 +462,10 @@ def analyze_coffee() -> None:
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    in_store = sum(1 for r in records if "в наличии" in str(r.get("avail") or "").lower())
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": summarize_availability(records, raw),
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

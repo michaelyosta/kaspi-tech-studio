@@ -16,7 +16,7 @@ from .common import (
     parse_num,
     save_category_outputs,
     load_extra_store_raws,
-    format_store_summary,
+    summarize_availability,
 )
 
 ROBO_TIER1 = {"roborock", "dreame", "ecovacs", "narwal", "xiaomi", "irobot", "eufy"}
@@ -273,18 +273,42 @@ def analyze_robot_vacuums() -> None:
             flags.append("poloter_separated")
             rec_aud("poloter_separated", title, price, "Робот-полотер отделён от роботов-пылесосов")
 
+        extra_text = " | ".join(filter(None, [
+            gspec(r, "Дополнительно"),
+            gspec(r, "Функции и особенности"),
+            gspec(r, "Ключевые особенности"),
+        ]))
         nav = gspec(r, "Тип навигации")
-        has_map = is_yes(gspec(r, "Построение карты помещения"))
+        if not nav and extra_text:
+            el = extra_text.lower()
+            if "lidar" in el or "lds" in el or "лазерн" in el:
+                nav = "LiDAR"
+            elif "vslam" in el or "оптическ" in el:
+                nav = "vSLAM"
+            elif "гироскоп" in el:
+                nav = "Гироскоп"
+        has_map = is_yes(gspec(r, "Построение карты помещения")) or ("картирован" in extra_text.lower())
         save_map = gspec(r, "Сохранение карты помещения")
         zoning = is_yes(gspec(r, "Зонирование помещения на комнаты"))
 
         pa_raw = gspec(r, "Максимальная мощность всасывания", "Мощность всасывания, Па", "Мощность всасывания")
         pa_val = parse_num(pa_raw)
         pa = pa_val if (pa_val and (pa_val >= 300 or "па" in pa_raw.lower() or "pa" in pa_raw.lower())) else None
+        if pa is None and extra_text:
+            m_pa = re.search(r"(\d[\d\s]{2,5})\s*(?:па|pa)\b", extra_text.lower())
+            if m_pa:
+                pa_cand = float(m_pa.group(1).replace(" ", ""))
+                if 500 <= pa_cand <= 40000:
+                    pa = pa_cand
         auto_carpet = is_yes(gspec(r, "Автоматическое увеличение мощности на ковре"))
 
         station_raw = gspec(r, "Станция самоочистки", "Док-станция самоочистки")
         station_purpose = gspec(r, "Назначение станции")
+        if not station_purpose and extra_text:
+            el = extra_text.lower()
+            p_hits = [lbl for lbl, kw in (("опустошение", "самоочист"), ("стирка", "стирк"), ("мойка", "мойк"), ("сушка", "сушк")) if kw in el]
+            if p_hits:
+                station_purpose = ", ".join(p_hits)
         station_feats = gspec(r, "Особенности станции")
         clean_water_ml = parse_num(gspec(r, "Объем резервуара с чистой водой"))
 
@@ -295,18 +319,36 @@ def analyze_robot_vacuums() -> None:
 
         mah = parse_num(gspec(r, "Емкость аккумулятора"))
         run_min = parse_num(gspec(r, "Продолжительность автономной работы", "Время автономной работы", "Время работы, мин", "Время работы"))
-        area_m2 = parse_num(gspec(r, "Площадь уборки на полном заряде элементов питания"))
+        if run_min is None and extra_text:
+            m_min = re.search(r"\b(\d{2,3})\s*мин", extra_text.lower())
+            if m_min:
+                run_min = float(m_min.group(1))
+        area_m2 = parse_num(gspec(r, "Площадь уборки на полном заряде элементов питания", "Площадь уборки на полном заряде, м2", "Площадь уборки"))
         resume = is_yes(gspec(r, "Продолжение уборки после дозарядки"))
 
         sensors = gspec(r, "Типы датчиков и сенсоров")
         thresh_cm = parse_num(gspec(r, "Высота преодоления порога"))
-        height_cm = parse_num(gspec(r, "Высота основного устройства"))
+        _h_raw = gspec(r, "Высота основного устройства", "Высота, см")
+        if not _h_raw:
+            _sbn_rv = r.get("specs_by_name") or {}
+            _h_exact = _sbn_rv.get("Высота")
+            if _h_exact:
+                _h_raw = str(_h_exact)
+        height_cm = parse_num(_h_raw)
+        if height_cm and ("мм" in _h_raw.lower() or "mm" in _h_raw.lower() or height_cm > 25):
+            height_cm = round(height_cm / 10.0, 1)
         main_brush = gspec(r, "Основная щетка")
 
-        dust_l = parse_num(gspec(r, "Объем пылесборника"))
-        water_l = parse_num(gspec(r, "Объем резервуара для воды / моющего средства"))
-        filt = gspec(r, "Фильтр")
-        noise_db = parse_num(gspec(r, "Уровень шума"))
+        dust_raw = gspec(r, "Объем пылесборника, л", "Объем пылесборника")
+        dust_l = parse_num(dust_raw)
+        if dust_l and ("мл" in dust_raw.lower() or "ml" in dust_raw.lower() or dust_l > 5):
+            dust_l = round(dust_l / 1000.0, 3)
+        water_raw = gspec(r, "Объем резервуара для воды / моющего средства", "Объем резервуара для воды, л", "Резервуар для воды, л", "Объем резервуара для воды")
+        water_l = parse_num(water_raw)
+        if water_l and ("мл" in water_raw.lower() or "ml" in water_raw.lower() or water_l > 5):
+            water_l = round(water_l / 1000.0, 3)
+        filt = gspec(r, "Фильтр", "Фильтрация")
+        noise_db = parse_num(gspec(r, "Уровень шума, дБ", "Уровень шума"))
 
         app = gspec(r, "Приложение для управления")
         eco = gspec(r, "Экосистема умного дома")
@@ -359,10 +401,11 @@ def analyze_robot_vacuums() -> None:
             ["Аккумулятор / время", f"{bat_str} · {int(run_min)} мин" if (mah and run_min) else (bat_str if mah else "не указано")],
             ["Контейнеры", f"пыль {dust_l:g} л / вода {water_l:g} л" if (dust_l and water_l) else (f"пыль {dust_l:g} л" if dust_l else "не указано")],
             ["Фильтр / щетка", f"{filt or '—'} · {main_brush or '—'}"],
-            ["Высота / порог", f"{height_cm:g} см / {thresh_cm:g} см" if (height_cm and thresh_cm) else "не указано"],
+            ["Высота / порог", f"{height_cm:g} см / {thresh_cm:g} см" if (height_cm and thresh_cm) else (f"высота {height_cm:g} см" if height_cm else "не указано")],
             ["Приложение", app or "не указано"],
-            ["Наличие (DNS)", avail or "не указано"],
         ]
+        if avail:
+            sp.append(["Наличие (DNS)", avail])
 
         rec: dict[str, Any] = {
             "id": str(r["id"]),
@@ -489,11 +532,10 @@ def analyze_robot_vacuums() -> None:
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    in_store = sum(1 for r in records if "в наличии" in str(r.get("avail") or "").lower())
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": summarize_availability(records, raw),
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

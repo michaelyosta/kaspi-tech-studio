@@ -162,14 +162,31 @@ def analyze_gpus():
         vram_raw = gspec(r, "videocards*gpu memory capacity", "Объем видеопамяти", "Видеопамять")
         mtype_raw = gspec(r, "videocards*gpu memory type", "Тип памяти", "Тип видеопамяти")
         bus_raw = gspec(r, "videocards*gpu memory bus", "Разрядность шины памяти", "Разрядность шины видеопамяти", "Разрядность шины")
-        fans_raw = gspec(r, "videocards*number of fans", "Количество вентиляторов")
-        cool_raw = gspec(r, "videocards*cooling", "Тип охлаждения", "Охлаждение")
+        fans_raw = gspec(r, "videocards*number of fans", "Количество вентиляторов", "Тип и количество установленных вентиляторов")
+        cool_raw = gspec(r, "videocards*cooling", "Тип охлаждения", "Охлаждение видеокарты", "Охлаждение")
         slots_raw = gspec(r, "videocards*occupied slots", "Количество занимаемых слотов расширения", "Количество занимаемых слотов")
-        psu_raw = gspec(r, "videocards*recommended power supply", "Рекомендуемый блок питания", "Рекомендуемая мощность")
+        psu_raw = gspec(r, "videocards*recommended power supply", "Рекомендуемый блок питания", "Рекомендуемый блок питания компьютера, Вт", "Минимальная мощность блока питания, не менее, Вт", "Рекомендуемая мощность")
+        if psu_raw and re.fullmatch(r"\d+(?:[.,]\d+)?", psu_raw.strip()):
+            psu_raw = f"{psu_raw.strip()} Вт"
         iface_raw = gspec(r, "videocards*interface", "Интерфейс подключения", "Интерфейс")
-        outputs_raw = gspec(r, "videocards*outputs", "Видеоразъемы", "Разъемы")
-        size_raw = gspec(r, "videocards*size", "Длина видеокарты", "Размер")
-        freq_raw = gspec(r, "videocards*gpu frequency", "Штатная частота работы видеочипа", "Турбочастота", "Частота графического процессора")
+        outputs_raw = gspec(r, "videocards*outputs", "Видеоразъемы", "Порты", "Разъемы")
+        size_raw = gspec(r, "videocards*size", "Длина видеокарты, мм", "Длина видеокарты", "Длина, мм", "Размер")
+        if size_raw and re.fullmatch(r"\d+(?:[.,]\d+)?", size_raw.strip()):
+            size_raw = f"{size_raw.strip()} мм"
+        freq_raw = gspec(
+            r,
+            "videocards*gpu frequency",
+            "Штатная частота работы видеочипа",
+            "Турбочастота",
+            "Частота графического процессора",
+            "Базовая частота GPU, МГц",
+            "Базовая частота GPU",
+            "Макс. частота GPU в режиме GPU Boost, МГц",
+            "Частота GPU в режиме Boost",
+            "Частота видеопроцессора (GPU)",
+            "Частота видеопроцессора Gaming Mode",
+            "Частота видеопроцессора OC Mode",
+        )
         full = re.sub(r"[®™]", "", f"{title} | {chip_raw} | {series_raw} | {gpu_mfg_raw} | {mtype_raw} | {cool_raw}").lower()
 
         # Catch non-GPU items (Novastar / Huidu LED screen receiving cards!)
@@ -243,6 +260,10 @@ def analyze_gpus():
 
         # Cooling & Execution score (3 fans / liquid / flagship AIB vs 2 fans vs 1 fan; separate Custom Loop WB!)
         fans = int(parse_num(fans_raw)) if parse_num(fans_raw) is not None else None
+        if fans is None and cool_raw:
+            m_cf = re.search(r"(\d+)\s*(?:вентил|кулер|осев)", cool_raw.lower())
+            if m_cf:
+                fans = int(m_cf.group(1))
         occupied_slots = parse_num(slots_raw)
         is_liquid = any(k in full for k in ("жидкостн", "водян", "liquid", "waterforce", "suprim liquid", "aio")) or bool(re.search(r"\blc\b", t_low))
         is_waterblock = (not is_non_gpu) and (not is_egpu) and (
@@ -266,7 +287,13 @@ def analyze_gpus():
                   else (f"{fans} вент." if (fans and fans > 0)
                         else ("Пассивное" if (fans == 0 or "пассив" in cool_raw.lower()) else "Активное")))
         )
-        cool_bucket = "Водоблок (WB)" if is_waterblock else ("3 вент. / СЖО" if (is_liquid or (fans and fans >= 3)) else ("2 вентилятора" if fans == 2 else "1 вент. / пассив"))
+        cool_bucket = (
+            "Водоблок (WB)" if is_waterblock
+            else ("3 вент. / СЖО" if (is_liquid or (fans and fans >= 3))
+                  else ("2 вентилятора" if fans == 2
+                        else ("1 вент. / пассив" if (fans in (0, 1) or "пассив" in cool_raw.lower())
+                              else "Не указано")))
+        )
 
         if is_waterblock:
             score_cool = 70.0
@@ -356,6 +383,11 @@ def analyze_gpus():
             seg, grp = "Бюджетные (3050–4060 / 5050 / RX 6600)", "Бюджет"
         else:
             seg, grp = "Затычки / Офисные (GT / ≤4 ГБ)", "Офис / Затычка"
+
+        if not freq_raw:
+            flags.append("missing_freq")
+        if fans is None and not is_waterblock and not is_liquid:
+            flags.append("missing_fans")
 
         is_main = (not is_non_gpu) and (not is_waterblock) and (not is_workstation) and (not is_egpu)
         rat = float(r.get("rating") or 0.0)
@@ -472,6 +504,7 @@ def analyze_gpus():
             ["2 вентилятора", "2 вентилятора"],
             ["1 вент. / пассив", "1 вент. / компакт"],
             ["Водоблок (WB)", "Водоблок (Custom Loop)"],
+            ["Не указано", "Не указано"],
         ],
         "b1_label": "VRAM ≥ 12 ГБ", "b2_label": "NVIDIA (DLSS/CUDA)",
         "grp_label": "Класс", "diamond_group": "4K Флагман",
@@ -489,6 +522,8 @@ def analyze_gpus():
             "vram_cut_bus_note": "Урезанная шина памяти относительно старшей версии (12 ГБ / 8 ГБ)",
             "vram_type_corrected": "Тип памяти исправлен: GT 710/730 (D3) не поддерживают GDDR6 — это DDR3",
             "budget_aib_note": "Бюджетный AIB-вендор — часто встречаются восстановленные чипы, проверяйте гарантию",
+            "missing_freq": "В карточке не указана частота видеочипа (GPU)",
+            "missing_fans": "В карточке не указано количество вентиляторов",
         },
         "audit_labels": {
             "chip_rescued": "Чипов распознано из названия",

@@ -16,7 +16,7 @@ from .common import (
     parse_num,
     save_category_outputs,
     load_extra_store_raws,
-    format_store_summary,
+    summarize_availability,
 )
 
 WASHER_TIER1 = {"lg", "bosch", "samsung", "miele", "siemens", "aeg", "electrolux", "asko"}
@@ -237,24 +237,65 @@ def analyze_washers() -> None:
         avail = str(r.get("avail") or "").strip()
         flags: list[str] = []
 
-        raw_type = gspec(r, "Тип")
+        raw_type = gspec(r, "Тип стиральной машины", "Тип")
+        motor_raw = gspec(r, "Тип мотора").lower()
+        t_low = title.lower()
+        rt_low = raw_type.lower()
         load_type = gspec(r, "Тип загрузки")
-        is_combo = "сушильн" in raw_type.lower() or is_yes(gspec(r, "Сушка", "Функция сушки"))
-        subcat = "С сушкой" if is_combo else ("Вертикальная" if "вертикал" in load_type.lower() else "Фронтальная")
 
-        is_inverter = is_yes(gspec(r, "Инверторный двигатель"))
-        direct_drive = is_yes(gspec(r, "Прямой привод"))
-        eclass = gspec(r, "Класс энергоэффективности")
-        load_kg = parse_num(gspec(r, "Загрузка белья для стирки и отжима", "Максимальная загрузка белья (стирка)", "Максимальная загрузка белья", "Максимальная загрузка"))
-        dry_kg = parse_num(gspec(r, "Загрузка для сушки", "Максимальная загрузка белья при сушке", "Максимальная загрузка белья (сушка)"))
-        depth_cm = parse_num(gspec(r, "Глубина"))
+        is_bundle = t_low.startswith("комплект ") or ("комплект" in t_low and ("+" in t_low or "сушил" in t_low or "stacking" in t_low))
+        is_dryer_only = (
+            ("сушильн" in t_low or "сушильн" in rt_low)
+            and "стиральн" not in t_low
+            and "стирально" not in t_low
+            and "стирально" not in rt_low
+            and "стирка" not in rt_low
+        )
+        is_semi_auto = (
+            any(k in rt_low for k in ("полуавтомат", "активатор"))
+            or any(k in t_low for k in ("полуавтомат", "активатор", "мини стиральная", "мини-стиральная", "портативн", "складн", "центрифуг"))
+            or bool(re.search(r"\bмини\b", t_low))
+        )
+        is_main = not (is_bundle or is_dryer_only or is_semi_auto)
+
+        if is_semi_auto or is_dryer_only or is_bundle:
+            is_combo = False
+        else:
+            is_combo = (
+                ("сушильн" in rt_low and "стира" in rt_low)
+                or "с сушкой" in rt_low
+                or "с сушкой" in t_low
+                or "стирально-сушильн" in t_low
+                or is_yes(gspec(r, "Сушка", "Функция сушки"))
+            )
+        if is_bundle:
+            subcat = "Комплект"
+            flags.append("washer_bundle_separated")
+            rec_aud("washer_bundle_separated", title, price, "Комплект вынесен из основного рейтинга стиральных машин")
+        elif is_dryer_only:
+            subcat = "Сушильная машина"
+            flags.append("dryer_only_separated")
+            rec_aud("dryer_only_separated", title, price, "Отдельная сушильная машина вынесена из рейтинга стиральных")
+        elif is_semi_auto:
+            subcat = "Полуавтомат"
+            flags.append("semi_auto_separated")
+            rec_aud("semi_auto_separated", title, price, "Полуавтомат / активаторная / мини вынесена из рейтинга автоматов")
+        else:
+            subcat = "С сушкой" if is_combo else ("Вертикальная" if "вертикал" in load_type.lower() else "Фронтальная")
+
+        is_inverter = is_yes(gspec(r, "Инверторный двигатель")) or ("инверт" in motor_raw)
+        direct_drive = is_yes(gspec(r, "Прямой привод")) or ("прям" in motor_raw)
+        eclass = gspec(r, "Класс энергоэффективности", "Класс энергопотребления")
+        load_kg = parse_num(gspec(r, "Загрузка белья для стирки и отжима", "Максимальная загрузка белья (стирка)", "Максимальная загрузка белья, кг", "Максимальная загрузка белья", "Максимальная загрузка, кг", "Максимальная загрузка"))
+        dry_kg = parse_num(gspec(r, "Загрузка для сушки", "Максимальная загрузка белья при сушке, кг", "Максимальная загрузка белья при сушке", "Максимальная загрузка белья (сушка)"))
+        depth_cm = parse_num(gspec(r, "Глубина, см", "Глубина"))
         drum_l = parse_num(gspec(r, "Объем барабана"))
-        rpm_val = parse_num(gspec(r, "Максимальная скорость отжима", "Максимальная скорость вращения при отжиме", "Макс. скорость отжима"))
+        rpm_val = parse_num(gspec(r, "Максимальная скорость отжима, об./мин", "Максимальная скорость вращения при отжиме, об/мин", "Максимальная скорость отжима", "Максимальная скорость вращения при отжиме", "Макс. скорость отжима"))
         rpm = int(round(rpm_val)) if rpm_val else None
         spin_cls = gspec(r, "Класс отжима", "Класс эффективности отжима")
 
-        wash_db = parse_num(gspec(r, "Уровень шума при стирке", "Уровень шума во время стирки"))
-        spin_db = parse_num(gspec(r, "Уровень шума при отжиме", "Уровень шума во время отжима"))
+        wash_db = parse_num(gspec(r, "Уровень шума при стирке, ДБ", "Уровень шума при стирке", "Уровень шума во время стирки, дБ", "Уровень шума во время стирки"))
+        spin_db = parse_num(gspec(r, "Уровень шума при отжиме, ДБ", "Уровень шума при отжиме", "Уровень шума во время отжима, дБ", "Уровень шума во время отжима"))
         feats = gspec(r, "Функциональные особенности")
         if is_yes(gspec(r, "Обработка паром", "Функция пара")):
             feats = (feats + " обработка паром").strip()
@@ -263,6 +304,10 @@ def analyze_washers() -> None:
         auto_weigh = is_yes(gspec(r, "Автовзвешивание"))
 
         leak = gspec(r, "Защита от протечек")
+        if not leak:
+            _safety_txt = f"{gspec(r, 'Безопасность')} {gspec(r, 'Функции и особенности')} {feats}".lower()
+            if re.search(r"защит\w*\s+от\s+протеч|aquastop|aquaprotect|aqua\s*stop", _safety_txt):
+                leak = "есть"
         foam = is_yes(gspec(r, "Контроль пенообразования"))
         balance = is_yes(gspec(r, "Автобаланс"))
         child = is_yes(gspec(r, "Блокировка от детей"))
@@ -296,7 +341,16 @@ def analyze_washers() -> None:
             flags.append("missing_spin_class")
             rec_aud("missing_spin_class", title, price, "Класс отжима не указан")
 
-        if is_combo:
+        if is_bundle:
+            seg = "Комплекты"
+            grp = "Комплект"
+        elif is_dryer_only:
+            seg = "Сушильные машины"
+            grp = "Сушилка"
+        elif is_semi_auto:
+            seg = "Полуавтоматы / Мини"
+            grp = "Полуавтомат"
+        elif is_combo:
             seg = "Стирально-сушильные"
             grp = "С сушкой"
         elif is_inverter and direct_drive:
@@ -326,8 +380,9 @@ def analyze_washers() -> None:
             ["Пар / особенности", feats or ("обработка паром" if has_steam else "база")],
             ["Защита от протечек", leak or "не указано"],
             ["Разборный бак", "есть" if split_tank else "нет / не указано"],
-            ["Наличие (DNS)", avail or "не указано"],
         ]
+        if avail:
+            sp.append(["Наличие (DNS)", avail])
 
         rec: dict[str, Any] = {
             "id": str(r["id"]),
@@ -338,7 +393,7 @@ def analyze_washers() -> None:
             "st": store,
             "avail": avail,
             "subcat": subcat,
-            "main": True,
+            "main": is_main,
             "seg": seg,
             "grp": grp,
             "tr": tr,
@@ -441,9 +496,15 @@ def analyze_washers() -> None:
             "missing_noise": "Уровень шума стирки и отжима не указан",
             "missing_leak_prot": "Наличие защиты от протечек не указано",
             "missing_spin_class": "Класс отжима не указан",
+            "washer_bundle_separated": "Комплект (стиралка + сушилка / аксессуар) отделён от одиночных машин",
+            "dryer_only_separated": "Отдельная сушильная машина отделена от стиральных машин",
+            "semi_auto_separated": "Полуавтомат / активаторная / мини-машина отделена от автоматов",
         },
         "audit_labels": {
             "out_of_stock_separated": "Нет в наличии / аналоги / без цены (исключено)",
+            "washer_bundle_separated": "Комплектов отделено",
+            "dryer_only_separated": "Отдельных сушилок отделено",
+            "semi_auto_separated": "Полуавтоматов / мини отделено",
             "missing_noise": "Без указанного шума",
             "missing_leak_prot": "Без данных по защите от протечек",
             "missing_spin_class": "Без класса отжима",
@@ -453,11 +514,10 @@ def analyze_washers() -> None:
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    in_store = sum(1 for r in records if "в наличии" in str(r.get("avail") or "").lower())
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": summarize_availability(records, raw),
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

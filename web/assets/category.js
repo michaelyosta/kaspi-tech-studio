@@ -36,6 +36,39 @@ function fmtPrice(p) {
   return String(fmtKzt(n)).replace(/\s*₸\s*$/u, "");
 }
 
+function pluralModels(n) {
+  const m100 = Math.abs(n) % 100;
+  const m10 = m100 % 10;
+  if (m100 >= 11 && m100 <= 14) return "моделей";
+  if (m10 === 1) return "модель";
+  if (m10 >= 2 && m10 <= 4) return "модели";
+  return "моделей";
+}
+
+function formatBumpHeader(rawLabel) {
+  let s = cleanText(rawLabel || "").replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s{2,}/g, " ").trim();
+  if (!s) s = cleanText(rawLabel || "");
+  if (s.length <= 16) return [s];
+  const words = s.split(/\s+/);
+  if (words.length >= 2) {
+    let line1 = "";
+    let line2 = "";
+    for (const w of words) {
+      if (!line1 || (!line2 && line1.length + 1 + w.length <= 15)) {
+        line1 = line1 ? `${line1} ${w}` : w;
+      } else {
+        line2 = line2 ? `${line2} ${w}` : w;
+      }
+    }
+    if (line1 && line2) {
+      if (line1.length > 16) line1 = line1.slice(0, 15).trim() + "…";
+      if (line2.length > 16) line2 = line2.slice(0, 15).trim() + "…";
+      return [line1, line2];
+    }
+  }
+  return [s.slice(0, 15).trim() + "…"];
+}
+
 function fmtShortKzt(p) {
   const n = Number(p);
   if (!Number.isFinite(n)) return "—";
@@ -45,6 +78,65 @@ function fmtShortKzt(p) {
 }
 
 const GENERIC_NOUN_RE = /^(?:Видеокарта|Монитор|Холодильник|Ноутбук|Телевизор|Стиральная машина|Пылесос|Робот-пылесос|Кофемашина|Кофеварка|Электрочайник|Мясорубка)\s+/i;
+
+const COMMON_FLAG_TEXT = {
+  missing_brightness: "Не указана яркость (кд/м²)",
+  missing_diag: "Не указана диагональ экрана",
+  missing_hz: "Не указана частота обновления (Гц)",
+  missing_res: "Не указано разрешение экрана",
+  missing_response_time: "Не указано время отклика",
+  missing_tdp: "Не указан TDP (Вт)",
+  missing_noise: "Не указан уровень шума (дБ)",
+  missing_weight: "Не указан вес",
+  missing_freq: "Не указана частота",
+  missing_speed: "Не указана скорость",
+  missing_nand: "Не указан тип памяти NAND",
+  missing_audio: "Не указан аудиокодек",
+  missing_sata: "Не указано число портов SATA",
+  missing_connectors: "Не указаны разъёмы",
+  missing_protections: "Не указаны защиты БП",
+  missing_cooling: "Не указана система охлаждения",
+  missing_process: "Не указан техпроцесс",
+  missing_year: "Не указан год выпуска",
+  missing_fans: "Не указано число вентиляторов",
+  raw_sku_nobrand: "Название без бренда (сырой SKU)",
+  soc_estimated: "Производительность чипсета оценена приближённо",
+  anc_rescued: "Наличие ANC восстановлено из названия/описания",
+  kind_fixed_air: "Тип кулера исправлен на воздушный",
+  socket_normalized: "Сокет нормализован по названию модели",
+  datasheet_corrected: "Параметры уточнены по спецификации производителя",
+  cl_rescued: "Тайминги CL восстановлены из названия/SKU",
+  psu_inferred_spec: "Параметры БП определены по косвенным признакам",
+  spam_listing_detected: "Признаки спам-листинга или искажённого названия",
+  battery_outlier_ignored: "Некорректная автономность в карточке (мАч / ожидание / >200 ч) — отброшено",
+};
+
+function humanizeFlag(flag, flagTextMap) {
+  const key = String(flag || "").trim();
+  if (!key) return "";
+  const direct = (flagTextMap && flagTextMap[key]) || COMMON_FLAG_TEXT[key];
+  if (direct) return cleanText(direct);
+  if (key.startsWith("missing_")) {
+    return `Не указан параметр: ${key.slice(8).replace(/_/g, " ")}`;
+  }
+  return cleanText(key.replace(/_/g, " "));
+}
+
+function niceAxisStep(rawStep) {
+  if (!Number.isFinite(rawStep) || rawStep <= 0) return 1;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  if (norm <= 1) return 1 * mag;
+  if (norm <= 2) return 2 * mag;
+  if (norm <= 2.5) return 2.5 * mag;
+  if (norm <= 5) return 5 * mag;
+  return 10 * mag;
+}
+
+function fmtAxisTick(val, step) {
+  if (step >= 1 && Math.abs(val - Math.round(val)) < 1e-6) return String(Math.round(val));
+  return Number(val.toFixed(1)).toString();
+}
 
 function fmtNum(n) {
   if (n == null || n === "") return "0";
@@ -238,11 +330,11 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
 
     <div class="view-switcher-row">
       <div class="mobile-view-tabs" id="mobileViewTabs" role="tablist" aria-label="Режим просмотра">
-        <button type="button" class="vt-btn active" data-mobile-view="ladder" role="tab" aria-selected="true">${uiSvg("ladder", 14)} <span>Выбор</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="deals" role="tab" aria-selected="false">${uiSvg("radar", 14)} <span>Находки</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="chart" role="tab" aria-selected="false">${uiSvg("chart", 14)} <span>Парето</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="specs" role="tab" aria-selected="false">${uiSvg("layers", 14)} <span>Параметры</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="catalog" role="tab" aria-selected="false">${uiSvg("list", 14)} <span>Каталог</span></button>
+        <button type="button" class="vt-btn active" data-mobile-view="ladder" role="tab" aria-selected="true">${uiSvg("ladder", 15)} <span>Выбор</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="deals" role="tab" aria-selected="false">${uiSvg("radar", 15)} <span>Находки</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="chart" role="tab" aria-selected="false">${uiSvg("chart", 15)} <span>Парето</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="specs" role="tab" aria-selected="false" aria-label="Параметры">${uiSvg("layers", 15)} <span>Парам.</span></button>
+        <button type="button" class="vt-btn" data-mobile-view="catalog" role="tab" aria-selected="false">${uiSvg("list", 15)} <span>Каталог</span></button>
       </div>
       <div class="desktop-view-tabs" id="desktopViewTabs" role="tablist" aria-label="Вид анализа">
         <button type="button" class="vt-btn active" data-desktop-view="chart" role="tab" aria-selected="true">${uiSvg("chart", 14)} <span>Карта Парето</span></button>
@@ -251,6 +343,65 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
         <button type="button" class="vt-btn" data-desktop-view="ladder" role="tab" aria-selected="false">${uiSvg("ladder", 14)} <span>Лестница</span></button>
       </div>
     </div>
+
+    <section class="card chart-card" id="chartSection">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Карта Парето: качество и цена</div>
+          <div class="card-subtitle">Выше — лучше, левее — дешевле. Выделите область мышью или щипком для приближения</div>
+        </div>
+        <div class="card-tools" id="chartToolsBar">
+          <div class="chart-tools-primary">
+            <div class="fg">
+              <label for="fYAxis">Ось Y:</label>
+              <select id="fYAxis"></select>
+            </div>
+            <div class="chart-zoom-group" role="group" aria-label="Масштаб графика">
+              <button type="button" class="btn-sm chart-ico-btn zoom-btn" id="btnZoomIn" title="Приблизить" aria-label="Приблизить">+</button>
+              <button type="button" class="btn-sm chart-ico-btn zoom-btn" id="btnZoomOut" title="Отдалить" aria-label="Отдалить">−</button>
+              <button type="button" class="pill-btn" id="btnFocusSweet" title="Приблизить к точке оптимального баланса"><span>Фокус<span class="btn-focus-long">: Выгодная зона</span></span></button>
+              <button type="button" class="pill-btn accent-active" id="btnResetZoom" hidden><span>Сбросить<span class="btn-reset-long"> масштаб</span></span></button>
+            </div>
+            <button type="button" class="pill-btn" id="btnOnlyPareto" title="Показывать на графике только точки границы Парето (каталог не фильтруется)"><span><span class="only-pareto-prefix">Только </span>Парето</span></button>
+            <button type="button" class="btn-sm chart-tools-toggle" id="btnChartToolsToggle" aria-expanded="false" aria-controls="chartToolsExtra">${uiSvg("sliders", 14)} <span>Опции</span></button>
+          </div>
+          <div class="chart-tools-extra" id="chartToolsExtra">
+            <button type="button" class="pill-btn" id="btnStoreLines" aria-pressed="false" style="display:none;">Кривые магазинов</button>
+            <button type="button" class="pill-btn accent-active" id="btnLogScale">Лог. цена</button>
+            <button type="button" class="pill-btn accent-active" id="btnShowLabels">Подписи</button>
+            <button type="button" class="btn-sm chart-ico-btn" id="btnParetoHelp" title="Что такое линия Парето?" aria-label="Что такое линия Парето?" aria-expanded="false">${uiSvg("help", 14)}</button>
+            <button type="button" class="btn-sm chart-ico-btn" id="btnChartPng" title="Скачать PNG графика" aria-label="Скачать PNG графика">${uiSvg("image", 14)}</button>
+            <button type="button" class="btn-sm chart-ico-btn" id="btnChartShare" title="Скопировать ссылку с фильтрами" aria-label="Скопировать ссылку">${uiSvg("link", 14)}</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pareto-help-box" id="paretoHelpBox" hidden>
+        <strong>Что такое линия Парето?</strong> Это подборка моделей, для которых нет варианта одновременно <em>и лучше, и дешевле</em>. Зелёная «Выгодная зона» строится динамически вокруг точки оптимального баланса (Sweet Spot) и показывает, сколько моделей реально попадает в этот сектор. Выделите область мышью (или 2 пальцами на телефоне), чтобы приблизить кластер; после приближения перетаскивайте полотно (Shift+перетаскивание выделяет новую область, Ctrl/Cmd+колесо масштабирует к курсору).
+      </div>
+
+      <div class="filter-box" id="filterBox">
+        <div class="filter-row" id="budgetRow"></div>
+        <div class="filter-row" id="extraFilterRow"></div>
+      </div>
+
+      <div class="chart-wrap">
+        <canvas id="paretoCanvas"></canvas>
+        <div class="tooltip" id="tooltip"></div>
+      </div>
+
+      <div class="chart-mobile-selection" id="chartMobileSelection" hidden></div>
+
+      <div class="chart-price-slice" id="chartPriceSlice">
+        <span class="slice-lbl">Срез цены:</span>
+        <input type="number" id="chartMinPrice" placeholder="От ₸" step="5000" aria-label="Минимальная цена на графике" />
+        <span class="slice-sep">—</span>
+        <input type="number" id="chartMaxPrice" placeholder="До ₸" step="5000" aria-label="Максимальная цена на графике" />
+        <button type="button" class="btn-sm slice-clear" id="btnClearPriceSlice" hidden aria-label="Сбросить срез цены">${uiSvg("x", 13)}</button>
+      </div>
+
+      <div class="legend" id="chartLegend"></div>
+    </section>
 
     <div class="picks-grid" id="picksGrid"></div>
 
@@ -310,53 +461,8 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
           <div class="card-subtitle">Как меняются места топ-8 моделей при переключении приоритетов — наведите для подсветки</div>
         </div>
       </div>
+      <div class="bump-swipe-hint" id="bumpSwipeHint" hidden>Свайпните график влево-вправо →</div>
       <div class="bump-wrap" id="bumpChartWrap"></div>
-    </section>
-
-    <section class="card chart-card" id="chartSection">
-      <div class="card-header">
-        <div>
-          <div class="card-title">Карта Парето: качество и цена</div>
-          <div class="card-subtitle">Выше — лучше, левее — дешевле. Клик по точке открывает разбор и альтернативы</div>
-        </div>
-        <div class="card-tools">
-          <div class="fg">
-            <label for="fYAxis">Ось Y:</label>
-            <select id="fYAxis"></select>
-          </div>
-          <button type="button" class="pill-btn accent-active" id="btnStoreLines" style="display:none;">Кривые магазинов</button>
-          <button type="button" class="pill-btn accent-active" id="btnLogScale">Лог. цена</button>
-          <button type="button" class="pill-btn accent-active" id="btnShowLabels">Подписи</button>
-          <button type="button" class="pill-btn" id="btnOnlyPareto" title="Показывать на графике только точки границы Парето (каталог не фильтруется)">Только Парето</button>
-          <button type="button" class="btn-sm chart-ico-btn" id="btnParetoHelp" title="Что такое линия Парето?" aria-label="Что такое линия Парето?" aria-expanded="false">${uiSvg("help", 14)}</button>
-          <button type="button" class="btn-sm chart-ico-btn" id="btnChartPng" title="Скачать PNG графика" aria-label="Скачать PNG графика">${uiSvg("image", 14)}</button>
-          <button type="button" class="btn-sm chart-ico-btn" id="btnChartShare" title="Скопировать ссылку с фильтрами" aria-label="Скопировать ссылку">${uiSvg("link", 14)}</button>
-        </div>
-      </div>
-
-      <div class="pareto-help-box" id="paretoHelpBox" hidden>
-        <strong>Что такое линия Парето?</strong> Это подборка моделей, для которых нет варианта одновременно <em>и лучше, и дешевле</em>. Зелёная зона слева сверху — самые выгодные покупки; каждая точка правее дороже, но реально превосходит все более дешёвые аналоги.
-      </div>
-
-      <div class="filter-box" id="filterBox">
-        <div class="filter-row" id="budgetRow"></div>
-        <div class="filter-row" id="extraFilterRow"></div>
-      </div>
-
-      <div class="chart-wrap">
-        <canvas id="paretoCanvas"></canvas>
-        <div class="tooltip" id="tooltip"></div>
-      </div>
-
-      <div class="chart-price-slice" id="chartPriceSlice">
-        <span class="slice-lbl">Срез цены:</span>
-        <input type="number" id="chartMinPrice" placeholder="От ₸" step="5000" aria-label="Минимальная цена на графике" />
-        <span class="slice-sep">—</span>
-        <input type="number" id="chartMaxPrice" placeholder="До ₸" step="5000" aria-label="Максимальная цена на графике" />
-        <button type="button" class="btn-sm slice-clear" id="btnClearPriceSlice" hidden aria-label="Сбросить срез цены">${uiSvg("x", 13)}</button>
-      </div>
-
-      <div class="legend" id="chartLegend"></div>
     </section>
 
     <section class="card catalog-card" id="catalogSection">
@@ -527,7 +633,11 @@ export function mountCategory(root, { slug, payload, methodology }) {
     yAxis: yAxes[0].id,
     logScale: true,
     showLabels: true,
-    showStoreLines: true,
+    showStoreLines: false,
+    highlightStore: null,
+    zoomBox: null,
+    hoverLadderId: null,
+    mobileSelectedId: null,
     onlyPareto: isInitialMobile,
     onlyFav: false,
     onlyTrusted: false,
@@ -560,9 +670,179 @@ export function mountCategory(root, { slug, payload, methodology }) {
   let sweetSpotItem = null;
   let plottedPoints = [];
   let hoveredPoint = null;
+  let hoverCursor = null;
+  let hoverLegStore = null;
+  let lastChartBounds = null;
+  let chartRafId = null;
+  let dragBoxRect = null;
   let lastPointerType = "mouse";
   let budgetMinP = 0;
   let budgetMaxP = 0;
+
+  function scheduleChartRender() {
+    if (disposed || chartRafId !== null) return;
+    chartRafId = requestAnimationFrame(() => {
+      chartRafId = null;
+      if (!disposed) renderChart();
+    });
+  }
+
+  function isTouchOrCompact() {
+    return window.innerWidth <= 680 || lastPointerType === "touch" || Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  }
+
+  function setZoomBox(nextBox) {
+    state.zoomBox = nextBox || null;
+    syncZoomUI();
+    scheduleChartRender();
+  }
+
+  function syncZoomUI() {
+    const rb = $("btnResetZoom");
+    if (rb) rb.hidden = !state.zoomBox;
+    const cv = $("paretoCanvas");
+    if (cv) {
+      cv.classList.toggle("is-zoomed", Boolean(state.zoomBox));
+      cv.dataset.zoomed = state.zoomBox ? "true" : "false";
+    }
+  }
+
+  function txPrice(p) {
+    const v = Math.max(10, Number(p) || 10);
+    return state.logScale ? Math.log10(v) : v;
+  }
+
+  function itxPrice(u) {
+    return state.logScale ? Math.pow(10, u) : u;
+  }
+
+  function clampZoomBox(box, raw) {
+    if (!box || !raw) return null;
+    const uMin = txPrice(raw.rawMinP);
+    const uMax = txPrice(raw.rawMaxP);
+    const uFull = Math.max(1e-6, uMax - uMin);
+    const vMin = raw.rawMinY;
+    const vMax = raw.rawMaxY;
+    const vFull = Math.max(1e-6, vMax - vMin);
+    const bMinU = txPrice(Math.min(box.minP, box.maxP));
+    const bMaxU = txPrice(Math.max(box.minP, box.maxP));
+    const bMinV = Math.min(box.minY, box.maxY);
+    const bMaxV = Math.max(box.minY, box.maxY);
+    const spanU = Math.min(uFull, Math.max(uFull * 0.04, bMaxU - bMinU));
+    const spanV = Math.min(vFull, Math.max(vFull * 0.05, bMaxV - bMinV));
+    if (spanU >= uFull * 0.992 && spanV >= vFull * 0.992) return null;
+    const startU = Math.max(uMin, Math.min(uMax - spanU, bMinU));
+    const startV = Math.max(vMin, Math.min(vMax - spanV, bMinV));
+    return {
+      minP: itxPrice(startU),
+      maxP: itxPrice(startU + spanU),
+      minY: startV,
+      maxY: startV + spanV,
+    };
+  }
+
+  function zoomAroundPoint(factor, normX = 0.5, normY = 0.5) {
+    if (!lastChartBounds) return;
+    const b = lastChartBounds;
+    const curMinU = txPrice(b.minP);
+    const curMaxU = txPrice(b.maxP);
+    const curSpanU = Math.max(1e-6, curMaxU - curMinU);
+    const curMinV = b.minY;
+    const curMaxV = b.maxY;
+    const curSpanV = Math.max(1e-6, curMaxV - curMinV);
+    const nx = Math.max(0, Math.min(1, normX));
+    const ny = Math.max(0, Math.min(1, normY));
+    const anchorU = curMinU + nx * curSpanU;
+    const anchorV = curMinV + ny * curSpanV;
+    const nextSpanU = curSpanU * factor;
+    const nextSpanV = curSpanV * factor;
+    const nextMinU = anchorU - nx * nextSpanU;
+    const nextMinV = anchorV - ny * nextSpanV;
+    const next = clampZoomBox({
+      minP: itxPrice(nextMinU),
+      maxP: itxPrice(nextMinU + nextSpanU),
+      minY: nextMinV,
+      maxY: nextMinV + nextSpanV,
+    }, b);
+    setZoomBox(next);
+  }
+
+  function focusSweetZone() {
+    if (!lastChartBounds || !filtered.length) return;
+    const b = lastChartBounds;
+    if (!paretoList.length) {
+      zoomAroundPoint(0.6, 0.25, 0.72);
+      return;
+    }
+    const anchor = sweetSpotItem || paretoList[Math.floor(paretoList.length / 2)];
+    const sIdx = paretoList.findIndex((x) => x.id === anchor.id);
+    const loIdx = Math.max(0, (sIdx >= 0 ? sIdx : 0) - 2);
+    const hiIdx = Math.min(paretoList.length - 1, (sIdx >= 0 ? sIdx : paretoList.length - 1) + 3);
+    let cluster = paretoList.slice(loIdx, hiIdx + 1).filter((d) =>
+      d.p >= anchor.p * 0.2 && d.p <= anchor.p * 2.5
+    );
+    if (cluster.length < 2) cluster = [anchor];
+    const pMin = Math.min(...cluster.map((d) => d.p));
+    const pMax = Math.max(...cluster.map((d) => d.p));
+    const yValsCluster = cluster.map(getYVal);
+    const yMinC = Math.min(...yValsCluster);
+    const yMaxC = Math.max(...yValsCluster);
+    const padP = state.logScale ? 0.16 : Math.max(1000, (pMax - pMin) * 0.22);
+    const minP = state.logScale ? Math.pow(10, Math.log10(Math.max(10, pMin)) - padP) : Math.max(50, pMin - padP);
+    const maxP = state.logScale ? Math.pow(10, Math.log10(Math.max(10, pMax)) + padP) : pMax + padP;
+    const ySpan = Math.max(10, yMaxC - yMinC);
+    const minY = Math.max(b.rawMinY, yMinC - ySpan * 0.45);
+    const maxY = Math.min(b.rawMaxY, yMaxC + ySpan * 0.35);
+    const next = clampZoomBox({ minP, maxP, minY, maxY }, b);
+    setZoomBox(next);
+  }
+
+  function renderMobileChartSelection() {
+    const box = $("chartMobileSelection");
+    if (!box) return;
+    if (!state.mobileSelectedId) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    const d = filtered.find((x) => x.id === state.mobileSelectedId);
+    if (!d) {
+      state.mobileSelectedId = null;
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    const v = computePeerVerdict(d, filtered, scoreLabels);
+    const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
+    const pct = discountPct(d);
+    box.hidden = false;
+    box.innerHTML = `
+      <div class="cms-head">
+        <div class="cms-title-wrap">
+          <div class="cms-badges">
+            ${storeBadge(d)}
+            ${isSweet ? `<span class="tag tag-sweet"><span class="sdot" style="background:var(--gold);"></span>Sweet Spot</span>` : ""}
+            ${d.pareto ? `<span class="tag tag-pareto"><span class="sdot" style="background:var(--pareto);"></span>Парето</span>` : ""}
+            <span class="verdict-pill is-${esc(v.tier || "mid")}">${esc(v.badgeLabel)}</span>
+          </div>
+          <div class="cms-title">${esc(d.n)}</div>
+        </div>
+        <button type="button" class="close-x cms-close" id="btnCloseCms" aria-label="Скрыть карточку">${uiSvg("x", 13)}</button>
+      </div>
+      <div class="cms-foot">
+        <div class="cms-metrics">
+          <span class="cms-price mono">${fmtPrice(d.p)}\u00a0₸${pct ? ` <span class="discount-badge">−${pct}%</span>` : ""}</span>
+          <span class="cms-idx mono">${d.idx.toFixed(1)}<span class="den">/100</span></span>
+        </div>
+        <button type="button" class="btn-primary cms-open-btn" id="btnCmsOpenInspector">Разбор →</button>
+      </div>`;
+    $("btnCloseCms")?.addEventListener("click", () => {
+      state.mobileSelectedId = null;
+      renderMobileChartSelection();
+      scheduleChartRender();
+    });
+    $("btnCmsOpenInspector")?.addEventListener("click", () => openInspector(d.id));
+  }
 
   const AVAILABLE_STORES = [...new Set(RAW_DATA.map((d) => d.st).filter(Boolean))];
   const HAS_MULTI_STORES = AVAILABLE_STORES.length > 1;
@@ -966,6 +1246,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
     togglePair(["btnFavFilter", "sbtnOnlyFav"], "gold-active", state.onlyFav);
     togglePair(["btnOnlyPareto"], "red-active", state.onlyPareto);
     togglePair(["btnStoreLines"], "accent-active", state.showStoreLines);
+    const bsl = $("btnStoreLines");
+    if (bsl) bsl.setAttribute("aria-pressed", String(Boolean(state.showStoreLines)));
 
     const cnt = countActiveSecondaryFilters();
     const badge = $("mobileFilterBadge");
@@ -1065,6 +1347,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
         if (!pr) return;
         state.preset = pr.id;
         state.weights = [...pr.w];
+        state.zoomBox = null;
         syncPresetButtons();
         if (pr.constraints && state.segment !== "ALL_MAIN") {
           const hasAnyInSeg = computed.some(
@@ -1085,19 +1368,36 @@ export function mountCategory(root, { slug, payload, methodology }) {
     fy.innerHTML = yAxes.map((y) => `<option value="${esc(y.id)}">${esc(cleanText(y.label))}</option>`).join("");
     fy.addEventListener("change", (e) => {
       state.yAxis = e.target.value;
+      state.zoomBox = null;
+      syncZoomUI();
       renderChart();
     });
 
     const btnStoreLines = $("btnStoreLines");
     if (btnStoreLines) {
       btnStoreLines.style.display = HAS_MULTI_STORES ? "" : "none";
+      btnStoreLines.classList.toggle("accent-active", state.showStoreLines);
+      btnStoreLines.setAttribute("aria-pressed", String(Boolean(state.showStoreLines)));
       btnStoreLines.addEventListener("click", () => {
         state.showStoreLines = !state.showStoreLines;
         btnStoreLines.classList.toggle("accent-active", state.showStoreLines);
+        btnStoreLines.setAttribute("aria-pressed", String(Boolean(state.showStoreLines)));
         renderChart();
         renderChartLegend();
       });
     }
+
+    $("btnZoomIn")?.addEventListener("click", () => zoomAroundPoint(0.6, 0.5, 0.5));
+    $("btnZoomOut")?.addEventListener("click", () => zoomAroundPoint(1.65, 0.5, 0.5));
+    $("btnFocusSweet")?.addEventListener("click", focusSweetZone);
+    $("btnResetZoom")?.addEventListener("click", () => setZoomBox(null));
+    $("btnChartToolsToggle")?.addEventListener("click", (e) => {
+      const bar = $("chartToolsExtra");
+      if (!bar) return;
+      const open = bar.classList.toggle("open");
+      e.currentTarget.setAttribute("aria-expanded", String(open));
+      e.currentTarget.classList.toggle("accent-active", open);
+    });
 
     const searchPlaceholder = cleanText(CFG.search_placeholder || "Поиск по модели, бренду или характеристикам");
     const br = $("budgetRow");
@@ -1281,6 +1581,9 @@ export function mountCategory(root, { slug, payload, methodology }) {
     state.maxPrice = null;
     state.search = "";
     state.decisionBudget = null;
+    state.zoomBox = null;
+    state.highlightStore = null;
+    state.mobileSelectedId = null;
     applyFiltersAndRender();
   }
 
@@ -1368,6 +1671,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
       btn.addEventListener("click", () => {
         state.store = btn.dataset.store;
         state.ladderStore = "ALL";
+        state.highlightStore = null;
+        state.zoomBox = null;
         applyFiltersAndRender();
       });
     });
@@ -1400,6 +1705,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     bar.querySelectorAll(".seg-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.segment = btn.dataset.seg;
+        state.zoomBox = null;
         applyFiltersAndRender();
       });
     });
@@ -1688,6 +1994,18 @@ export function mountCategory(root, { slug, payload, methodology }) {
 
     listEl.querySelectorAll(".ladder-step[data-open]").forEach((el) => {
       el.addEventListener("click", () => openInspector(el.dataset.open));
+      el.addEventListener("mouseenter", () => {
+        state.hoverLadderId = el.dataset.open;
+        const cv = $("paretoCanvas");
+        if (cv && cv.getBoundingClientRect().width > 0) scheduleChartRender();
+      });
+      el.addEventListener("mouseleave", () => {
+        if (state.hoverLadderId === el.dataset.open) {
+          state.hoverLadderId = null;
+          const cv = $("paretoCanvas");
+          if (cv && cv.getBoundingClientRect().width > 0) scheduleChartRender();
+        }
+      });
       el.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -1701,14 +2019,26 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const lg = $("chartLegend");
     if (!lg) return;
     const avail = storeParetos.stores || [];
+    const activeSt = state.highlightStore;
     const parts = [];
-    if (avail.length >= 2 && state.showStoreLines) {
+    if (avail.length >= 2) {
       avail.forEach((st, idx) => {
         const m = getStoreMeta(st, idx);
-        const cnt = (storeParetos.byStore[st] || []).length;
-        parts.push(`<div class="legend-item"><span class="line-sample" style="background:${cssStoreVar(st, idx)};"></span> ${esc(m.short)} · ${cnt}</div>`);
+        const cnt = state.showStoreLines
+          ? (storeParetos.byStore[st] || []).length
+          : paretoList.filter((d) => (d.st || "Kaspi.kz") === st).length;
+        const isAct = activeSt === st;
+        const isDim = Boolean(activeSt && activeSt !== st);
+        const swatch = state.showStoreLines
+          ? `<span class="line-sample" style="background:${cssStoreVar(st, idx)};"></span>`
+          : `<span class="dot" style="background:${cssStoreVar(st, idx)};"></span>`;
+        parts.push(`<button type="button" class="legend-item legend-store-btn${isAct ? " is-active" : ""}${isDim ? " is-dim" : ""}" data-leg-store="${esc(st)}" aria-pressed="${isAct}" title="Выделить магазин ${esc(m.name)} (повторный клик снимает)">${swatch} ${esc(m.short)} · ${cnt}</button>`);
       });
-      parts.push(`<div class="legend-item"><span class="line-sample dashed"></span> Общая граница · ${paretoList.length}</div>`);
+      if (state.showStoreLines) {
+        parts.push(`<div class="legend-item"><span class="line-sample dashed"></span> Общая граница · ${paretoList.length}</div>`);
+      } else {
+        parts.push(`<div class="legend-item"><span class="line-sample"></span> Граница Парето · ${paretoList.length}</div>`);
+      }
     } else if (avail.length === 1) {
       const m = getStoreMeta(avail[0], 0);
       parts.push(`<div class="legend-item"><span class="line-sample" style="background:${cssStoreVar(avail[0], 0)};"></span> ${esc(m.short)} · ${paretoList.length}</div>`);
@@ -1724,6 +2054,27 @@ export function mountCategory(root, { slug, payload, methodology }) {
       parts.push(`<div class="legend-item">${shape} ${esc(cleanText(k))}</div>`);
     }
     lg.innerHTML = parts.join("");
+    lg.querySelectorAll("[data-leg-store]").forEach((btn) => {
+      const st = btn.dataset.legStore;
+      btn.addEventListener("click", () => {
+        state.highlightStore = state.highlightStore === st ? null : st;
+        hoverLegStore = null;
+        renderChartLegend();
+        scheduleChartRender();
+      });
+      btn.addEventListener("mouseenter", () => {
+        if (!state.highlightStore) {
+          hoverLegStore = st;
+          scheduleChartRender();
+        }
+      });
+      btn.addEventListener("mouseleave", () => {
+        if (!state.highlightStore && hoverLegStore === st) {
+          hoverLegStore = null;
+          scheduleChartRender();
+        }
+      });
+    });
   }
 
   function applyFiltersAndRender() {
@@ -1812,6 +2163,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     subEl.title = subTxt;
 
     syncFilterControlsUI();
+    syncZoomUI();
     renderBudgetSliderUI();
     renderPicks();
     renderDealRadar();
@@ -1820,6 +2172,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     renderSmallMultiples();
     renderBumpChart();
     renderChartLegend();
+    renderMobileChartSelection();
     renderChart();
     renderTable();
     renderCompareTray();
@@ -2066,8 +2419,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const W = 960;
     const padL = 68;
     const padR = 192;
-    const padT = 34;
-    const padB = 18;
+    const padT = 46;
+    const padB = 32;
     const rowGap = 34;
     const H = padT + padB + Math.max(1, nRows - 1) * rowGap;
     const colW = (W - padL - padR) / Math.max(1, nCols - 1);
@@ -2076,8 +2429,12 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const yAt = (rank) => padT + (rank - 1) * rowGap;
 
     const colHeaders = scenarios.map((sc, ci) => {
-      const lbl = sc.label.length > 16 ? sc.label.slice(0, 15) + "…" : sc.label;
-      return `<text x="${xAt(ci).toFixed(1)}" y="16" text-anchor="middle" fill="var(--text-2)" font-size="11.5" font-weight="500">${esc(lbl)}</text>`;
+      const lines = formatBumpHeader(sc.label);
+      const x = xAt(ci).toFixed(1);
+      if (lines.length === 2) {
+        return `<text x="${x}" y="14" text-anchor="middle" fill="var(--text-2)" font-size="11.5" font-weight="500"><title>${esc(sc.label)}</title><tspan x="${x}" dy="0">${esc(lines[0])}</tspan><tspan x="${x}" dy="13">${esc(lines[1])}</tspan></text>`;
+      }
+      return `<text x="${x}" y="22" text-anchor="middle" fill="var(--text-2)" font-size="11.5" font-weight="500"><title>${esc(sc.label)}</title>${esc(lines[0])}</text>`;
     }).join("");
 
     const seriesSvg = models.map((m, mi) => {
@@ -2098,13 +2455,14 @@ export function mountCategory(root, { slug, payload, methodology }) {
           pathD += ` C ${mx.toFixed(1)} ${py.toFixed(1)}, ${mx.toFixed(1)} ${y.toFixed(1)}, ${x.toFixed(1)} ${y.toFixed(1)}`;
         }
         nodesSvg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="10.5" fill="var(--card)" stroke="${col}" stroke-width="2"/>` +
-          `<text x="${x.toFixed(1)}" y="${(y + 3.8).toFixed(1)}" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">${rk}</text>`;
+          `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="middle" fill="var(--text)" font-size="11" font-weight="600" font-family="var(--font-mono)">${rk}</text>`;
       });
       const lastRank = scenarios[nCols - 1].rankById[m.id] || nRows;
       const ly = yAt(lastRank);
       const lbl = shortModelLabel(m.n, 21);
       return `
         <g class="bump-series" data-open="${esc(m.id)}" data-mid="${esc(m.id)}" tabindex="0" role="button" aria-label="${esc(m.n)}">
+          <path d="${pathD}" fill="none" stroke="transparent" stroke-width="14" stroke-linecap="round" class="bump-hit"/>
           <path d="${pathD}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round"/>
           ${nodesSvg}
           <text x="${(xAt(nCols - 1) + 18).toFixed(1)}" y="${(ly + 4).toFixed(1)}" fill="var(--text)" font-size="11.5" font-weight="500">${esc(lbl)}</text>
@@ -2112,6 +2470,13 @@ export function mountCategory(root, { slug, payload, methodology }) {
     }).join("");
 
     wrap.innerHTML = `<svg class="bump-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Рейтинг топ-моделей по сценариям">${colHeaders}${seriesSvg}</svg>`;
+    const hintEl = $("bumpSwipeHint");
+    if (hintEl) {
+      const updateHint = () => {
+        if (!disposed) hintEl.hidden = !(wrap.scrollWidth > wrap.clientWidth + 2);
+      };
+      requestAnimationFrame(updateHint);
+    }
     const allGroups = wrap.querySelectorAll(".bump-series");
     allGroups.forEach((g) => {
       const mid = g.dataset.mid;
@@ -2204,8 +2569,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const W = rect.width;
     const H = rect.height;
     const isNarrow = W < 520;
-    const frontierDotR = W <= 640 ? 6.5 : 5;
-    const pad = isNarrow ? { l: 42, r: 12, t: 16, b: 36 } : { l: 58, r: 24, t: 20, b: 42 };
+    const frontierDotR = W <= 640 ? 6.5 : 5.5;
+    const pad = isNarrow ? { l: 42, r: 12, t: 16, b: 44 } : { l: 58, r: 24, t: 20, b: 42 };
     const plotW = W - pad.l - pad.r;
     const plotH = H - pad.t - pad.b;
 
@@ -2215,12 +2580,15 @@ export function mountCategory(root, { slug, payload, methodology }) {
       ctx.font = `500 13px ${tv.fontSans}`;
       ctx.textAlign = "center";
       ctx.fillText("По текущим фильтрам моделей нет — ослабьте условия или нажмите «Сброс»", W / 2, H / 2);
+      canvas.dataset.sweetCount = "0";
       plottedPoints = [];
+      lastChartBounds = null;
       return;
     }
 
     const availStores = storeParetos.stores || [];
     const useStoreCurves = Boolean(state.showStoreLines && availStores.length >= 2);
+    const activeHlStore = state.highlightStore || hoverLegStore || null;
     const storeFrontierIds = new Set();
     if (useStoreCurves) {
       for (const st of availStores) {
@@ -2233,46 +2601,114 @@ export function mountCategory(root, { slug, payload, methodology }) {
       ? filtered.filter((d) => anyFrontierIds.has(d.id))
       : filtered;
 
-    const prices = scaleSrc.map((d) => d.p);
-    const minP = Math.max(1000, Math.min(...prices) * 0.88);
-    const maxP = Math.max(minP * 1.15, Math.max(...prices) * 1.12);
-    const yVals = scaleSrc.map(getYVal);
-    let minY = Math.min(...yVals);
-    let maxY = Math.max(...yVals);
+    const prices = scaleSrc.map((d) => Number(d.p)).filter((p) => Number.isFinite(p) && p > 0);
+    const rawMinP = prices.length ? Math.max(100, Math.min(...prices) * 0.88) : 100;
+    const rawMaxP = prices.length ? Math.max(rawMinP * 1.15, Math.max(...prices) * 1.12) : 1000;
+    const yVals = scaleSrc.map(getYVal).filter((v) => Number.isFinite(v));
+    let rawMinY = yVals.length ? Math.min(...yVals) : 0;
+    let rawMaxY = yVals.length ? Math.max(...yVals) : 100;
     if (state.yAxis === "idx" || state.yAxis === "tr") {
-      minY = Math.max(0, Math.floor((minY - 6) / 10) * 10);
-      maxY = Math.min(100, Math.ceil((maxY + 8) / 10) * 10);
+      rawMinY = Math.max(0, Math.floor((rawMinY - 4) / 5) * 5);
+      rawMaxY = Math.min(100, Math.ceil((rawMaxY + 4) / 5) * 5);
     } else {
-      const sp = Math.max(5, maxY - minY);
-      minY = Math.max(0, minY - sp * 0.08);
-      maxY = maxY + sp * 0.12;
+      const sp = Math.max(5, rawMaxY - rawMinY);
+      const niceSp = niceAxisStep(sp / (isNarrow ? 4 : 6));
+      rawMinY = Math.max(0, Math.floor((rawMinY - sp * 0.06) / niceSp) * niceSp);
+      rawMaxY = Math.ceil((rawMaxY + sp * 0.1) / niceSp) * niceSp;
     }
-    if (maxY <= minY) maxY = minY + 10;
+    if (rawMaxY <= rawMinY) rawMaxY = rawMinY + 10;
 
+    const minP = state.zoomBox ? Math.max(50, Math.min(state.zoomBox.minP, state.zoomBox.maxP * 0.98)) : rawMinP;
+    const maxP = state.zoomBox ? Math.max(minP * 1.02, state.zoomBox.maxP) : rawMaxP;
+    const minY = state.zoomBox ? state.zoomBox.minY : rawMinY;
+    const maxY = state.zoomBox ? Math.max(minY + 1, state.zoomBox.maxY) : rawMaxY;
+
+    const logMinP = Math.log10(Math.max(1, minP));
+    const logMaxP = Math.log10(Math.max(minP + 1, maxP));
     const xScale = (p) => state.logScale
-      ? pad.l + ((Math.log10(Math.max(1, p)) - Math.log10(minP)) / (Math.log10(maxP) - Math.log10(minP))) * plotW
+      ? pad.l + ((Math.log10(Math.max(1, p)) - logMinP) / (logMaxP - logMinP)) * plotW
       : pad.l + ((p - minP) / (maxP - minP)) * plotW;
+    const xUnscale = (px) => {
+      const t = Math.max(0, Math.min(1, (px - pad.l) / plotW));
+      return state.logScale
+        ? Math.pow(10, logMinP + t * (logMaxP - logMinP))
+        : minP + t * (maxP - minP);
+    };
     const yScale = (y) => pad.t + plotH - ((y - minY) / (maxY - minY)) * plotH;
+    const yUnscale = (py) => {
+      const t = Math.max(0, Math.min(1, (pad.t + plotH - py) / plotH));
+      return minY + t * (maxY - minY);
+    };
 
-    // Shaded friendly emerald "Выгодная зона" (upper-left: higher quality + lower price)
-    ctx.save();
-    const zw = plotW * 0.36;
-    const zh = plotH * 0.36;
-    ctx.beginPath();
-    ctx.moveTo(pad.l, pad.t);
-    ctx.lineTo(pad.l + zw, pad.t);
-    ctx.quadraticCurveTo(pad.l + zw * 0.85, pad.t + zh * 0.85, pad.l, pad.t + zh);
-    ctx.closePath();
-    ctx.fillStyle = tv.sweetZone;
-    ctx.fill();
-    ctx.strokeStyle = tv.sweetZoneBorder;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = tv.sweetZoneInk;
-    ctx.font = `600 ${isNarrow ? 10 : 11}px ${tv.fontSans}`;
-    ctx.textAlign = "left";
-    ctx.fillText("Выгодная зона", pad.l + 8, pad.t + (isNarrow ? 14 : 18));
-    ctx.restore();
+    lastChartBounds = {
+      pad, plotW, plotH, W, H, minP, maxP, minY, maxY,
+      rawMinP, rawMaxP, rawMinY, rawMaxY, xScale, yScale, xUnscale, yUnscale,
+    };
+
+    // Data-driven "Выгодная зона" (strictly when yAxis === "idx")
+    let sweetZoneCount = 0;
+    let sweetLabelRect = null;
+    if (state.yAxis === "idx") {
+      let zoneAnchor = null;
+      if (sweetSpotItem) {
+        const sx = xScale(sweetSpotItem.p);
+        const sy = yScale(getYVal(sweetSpotItem));
+        if (sx >= pad.l && sx <= pad.l + plotW && sy >= pad.t && sy <= pad.t + plotH) {
+          zoneAnchor = { x: sx, y: sy };
+        }
+      }
+      if (!zoneAnchor && paretoList.length) {
+        const visPareto = paretoList
+          .map((d) => ({ x: xScale(d.p), y: yScale(getYVal(d)) }))
+          .filter((pt) => pt.x >= pad.l && pt.x <= pad.l + plotW && pt.y >= pad.t && pt.y <= pad.t + plotH);
+        if (visPareto.length) {
+          zoneAnchor = visPareto[Math.floor(visPareto.length / 2)];
+        }
+      }
+      if (zoneAnchor) {
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        let zx = clamp(zoneAnchor.x + Math.max(28, plotW * 0.08), pad.l + plotW * 0.24, pad.l + plotW * 0.72);
+        let zy = clamp(zoneAnchor.y + Math.max(24, plotH * 0.08), pad.t + plotH * 0.24, pad.t + plotH * 0.68);
+        if (zoneAnchor.x + 14 > zx && zoneAnchor.x < pad.l + plotW - 6) {
+          zx = Math.min(pad.l + plotW - 2, Math.max(zx, zoneAnchor.x + 18));
+        }
+        if (zoneAnchor.y + 14 > zy && zoneAnchor.y < pad.t + plotH - 6) {
+          zy = Math.min(pad.t + plotH - 2, Math.max(zy, zoneAnchor.y + 18));
+        }
+        const zw = Math.max(10, zx - pad.l);
+        const zh = Math.max(10, zy - pad.t);
+        const cr = Math.min(20, zw * 0.16, zh * 0.16);
+        for (const d of filtered) {
+          const dx = xScale(d.p);
+          const dy = yScale(getYVal(d));
+          if (dx >= pad.l && dx <= zx && dy >= pad.t && dy <= zy) {
+            sweetZoneCount++;
+          }
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pad.l, pad.t);
+        ctx.lineTo(zx, pad.t);
+        ctx.lineTo(zx, zy - cr);
+        ctx.quadraticCurveTo(zx, zy, zx - cr, zy);
+        ctx.lineTo(pad.l, zy);
+        ctx.closePath();
+        ctx.fillStyle = tv.sweetZone;
+        ctx.fill();
+        ctx.strokeStyle = tv.sweetZoneBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = tv.sweetZoneInk;
+        ctx.font = `600 ${isNarrow ? 10.5 : 11}px ${tv.fontSans}`;
+        ctx.textAlign = "left";
+        const zLbl = `Выгодная зона · ${sweetZoneCount} ${pluralModels(sweetZoneCount)}`;
+        const zTw = ctx.measureText(zLbl).width;
+        sweetLabelRect = { bx: pad.l + 4, by: pad.t + 2, tw: zTw + 12, th: isNarrow ? 18 : 22 };
+        ctx.fillText(zLbl, pad.l + 8, pad.t + (isNarrow ? 14 : 18));
+        ctx.restore();
+      }
+    }
+    canvas.dataset.sweetCount = String(sweetZoneCount);
 
     // Grid Y
     ctx.strokeStyle = tv.chartGrid;
@@ -2281,20 +2717,46 @@ export function mountCategory(root, { slug, payload, methodology }) {
     ctx.font = `400 11px ${tv.fontMono}`;
     ctx.textAlign = "right";
     const yTickSteps = isNarrow ? 4 : 6;
-    for (let i = 0; i <= yTickSteps; i++) {
-      const yv = minY + (maxY - minY) * (i / yTickSteps);
-      const py = Math.round(yScale(yv)) + 0.5;
-      ctx.beginPath();
-      ctx.moveTo(pad.l, py);
-      ctx.lineTo(W - pad.r, py);
-      ctx.stroke();
-      ctx.fillText(Math.round(yv).toString(), pad.l - (isNarrow ? 6 : 10), py + 4);
+    if (state.yAxis === "idx" || state.yAxis === "tr") {
+      for (let i = 0; i <= yTickSteps; i++) {
+        const yv = minY + (maxY - minY) * (i / yTickSteps);
+        const py = Math.round(yScale(yv)) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(pad.l, py);
+        ctx.lineTo(W - pad.r, py);
+        ctx.stroke();
+        ctx.fillText(Math.round(yv).toString(), pad.l - (isNarrow ? 6 : 10), py + 4);
+      }
+    } else {
+      const yStep = niceAxisStep((maxY - minY) / yTickSteps);
+      const firstTick = Math.ceil((minY - 1e-9) / yStep) * yStep;
+      const yTicks = [];
+      for (let yv = firstTick; yv <= maxY + 1e-9; yv += yStep) {
+        yTicks.push(yv);
+      }
+      if (yTicks.length < 2) {
+        for (let i = 0; i <= yTickSteps; i++) yTicks.push(minY + (maxY - minY) * (i / yTickSteps));
+      }
+      for (const yv of yTicks) {
+        const py = Math.round(yScale(yv)) + 0.5;
+        if (py < pad.t - 1 || py > pad.t + plotH + 1) continue;
+        ctx.beginPath();
+        ctx.moveTo(pad.l, py);
+        ctx.lineTo(W - pad.r, py);
+        ctx.stroke();
+        ctx.fillText(fmtAxisTick(yv, yStep), pad.l - (isNarrow ? 6 : 10), py + 4);
+      }
     }
 
-    // Grid X
-    const allTicks = [3000, 5000, 10000, 15000, 25000, 40000, 60000, 100000, 150000, 250000, 400000, 600000, 1000000, 1500000, 2500000, 4000000];
+    // Grid X (supports sub-1000 ₸ categories like headphones/mice)
+    const allTicks = [300, 500, 1000, 1500, 2000, 3000, 5000, 10000, 15000, 25000, 40000, 60000, 100000, 150000, 250000, 400000, 600000, 1000000, 1500000, 2500000, 4000000];
+    const fmtTick = (t) => {
+      if (t >= 1_000_000) return (t / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
+      if (t >= 1_000) return Math.round(t / 1_000) + "k";
+      return String(Math.round(t));
+    };
     let ticks = state.logScale
-      ? allTicks.filter((t) => t >= minP * 0.95 && t <= maxP * 1.04)
+      ? allTicks.filter((t) => t >= minP * 0.96 && t <= maxP * 1.04)
       : Array.from({ length: isNarrow ? 4 : 6 }, (_, i) => Math.round(minP + (maxP - minP) * (i / (isNarrow ? 3 : 5))));
     if (ticks.length < 3) {
       ticks = Array.from({ length: isNarrow ? 4 : 5 }, (_, i) => Math.round(minP * Math.pow(maxP / minP, i / (isNarrow ? 3 : 4))));
@@ -2303,26 +2765,43 @@ export function mountCategory(root, { slug, payload, methodology }) {
     let lastTickX = -999;
     for (const t of ticks) {
       const px = Math.round(xScale(t)) + 0.5;
-      if (isNarrow && px - lastTickX < 48) continue;
+      if (px < pad.l + 4 || px > W - pad.r - 4) continue;
+      if (px - lastTickX < (isNarrow ? 48 : 54)) continue;
       lastTickX = px;
       ctx.beginPath();
       ctx.moveTo(px, pad.t);
       ctx.lineTo(px, H - pad.b);
       ctx.stroke();
-      const lbl = t >= 1_000_000 ? (t / 1_000_000).toFixed(1) + "M" : Math.round(t / 1_000) + "k";
-      ctx.fillText(lbl + (isNarrow ? "" : " ₸"), px, H - pad.b + 16);
+      ctx.fillText(fmtTick(t) + (isNarrow ? "" : " ₸"), px, H - pad.b + 15);
     }
+
+    // Plot area border axes (subtle left & bottom hairline so clipped points stay sharply framed)
+    ctx.strokeStyle = tv.chartGrid;
+    ctx.beginPath();
+    ctx.moveTo(pad.l + 0.5, pad.t);
+    ctx.lineTo(pad.l + 0.5, pad.t + plotH + 0.5);
+    ctx.lineTo(pad.l + plotW, pad.t + plotH + 0.5);
+    ctx.stroke();
 
     // Axis Titles
     const yOpt = yAxes.find((y) => y.id === state.yAxis) || yAxes[0];
     ctx.fillStyle = tv.muted;
     ctx.font = `500 ${isNarrow ? 11 : 12}px ${tv.fontSans}`;
-    ctx.fillText("Цена (₸)", pad.l + plotW / 2, H - 8);
+    ctx.fillText("Цена (₸)", pad.l + plotW / 2, H - 7);
     ctx.save();
     ctx.translate(isNarrow ? 11 : 14, pad.t + plotH / 2);
     ctx.rotate(-Math.PI / 2);
     ctx.fillText(cleanText(yOpt.label), 0, 0);
     ctx.restore();
+
+    plottedPoints = [];
+    const cmpSet = new Set(state.compare);
+
+    // Clip ALL points, curves, budget line, and rings strictly inside plot area
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad.l, pad.t, plotW, plotH);
+    ctx.clip();
 
     // Optional vertical budget slider line
     if (state.decisionBudget != null && state.decisionBudget >= minP && state.decisionBudget <= maxP) {
@@ -2339,32 +2818,45 @@ export function mountCategory(root, { slug, payload, methodology }) {
       ctx.restore();
     }
 
-    plottedPoints = [];
-    const cmpSet = new Set(state.compare);
-
-    // Non-frontier scatter dots
+    // Adaptive background cloud + 4×4px spatial grid-culling
     if (!state.onlyPareto) {
+      const nFilt = filtered.length;
+      const bgR = nFilt > 1500 ? 2.0 : (nFilt > 500 ? 2.4 : 3.0);
+      const bgAlpha = nFilt > 1500 ? 0.12 : (nFilt > 500 ? 0.18 : 0.28);
+      const occupied = new Set();
+
       for (const d of filtered) {
         if (anyFrontierIds.has(d.id)) continue;
         const x = xScale(d.p);
         const y = yScale(getYVal(d));
-        plottedPoints.push({ x, y, d, r: 5 });
-        const col = safeHexColor(colorMap[d.grp], tv.muted);
+        if (x < pad.l - 2 || x > pad.l + plotW + 2 || y < pad.t - 2 || y > pad.t + plotH + 2) continue;
+        plottedPoints.push({ x, y, d, r: bgR + 2, isFrontier: false });
+
+        const st = d.st || "Kaspi.kz";
+        const isSpecial = cmpSet.has(d.id) || state.favorites.has(d.id) || d.id === state.activeId || d.id === state.hoverLadderId || d.id === state.mobileSelectedId;
+        const isDimStore = Boolean(activeHlStore && st !== activeHlStore);
+        const isMatchStore = Boolean(activeHlStore && st === activeHlStore);
+        const cellKey = `${Math.round(x / 4)}:${Math.round(y / 4)}`;
+        if (!isSpecial && !isMatchStore && occupied.has(cellKey)) continue;
+        occupied.add(cellKey);
+
+        const col = activeHlStore
+          ? canvasStoreColor(st, 0, tv)
+          : safeHexColor(colorMap[d.grp], tv.muted);
+        const alpha = isSpecial
+          ? 0.9
+          : (isDimStore ? Math.min(0.08, bgAlpha * 0.5) : (isMatchStore ? Math.min(0.62, bgAlpha * 2.2) : bgAlpha));
         ctx.save();
         if (d.grp === CFG.diamond_group) {
           ctx.translate(x, y);
           ctx.rotate(Math.PI / 4);
-          ctx.globalAlpha = 0.85;
+          ctx.globalAlpha = Math.max(alpha, isSpecial ? 0.9 : 0.16);
           ctx.fillStyle = col;
-          ctx.fillRect(-3.8, -3.8, 7.6, 7.6);
-          ctx.globalAlpha = 1;
-          ctx.strokeStyle = tv.card;
-          ctx.lineWidth = 0.9;
-          ctx.strokeRect(-3.8, -3.8, 7.6, 7.6);
+          ctx.fillRect(-bgR, -bgR, bgR * 2, bgR * 2);
         } else {
           ctx.beginPath();
-          ctx.arc(x, y, 3.6, 0, Math.PI * 2);
-          ctx.globalAlpha = 0.44;
+          ctx.arc(x, y, bgR, 0, Math.PI * 2);
+          ctx.globalAlpha = alpha;
           ctx.fillStyle = col;
           ctx.fill();
         }
@@ -2391,46 +2883,54 @@ export function mountCategory(root, { slug, payload, methodology }) {
       ctx.restore();
     };
 
+    const drawHighlightRing = (x, y, color, radius, alpha = 0.24) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+    };
+
     if (useStoreCurves) {
       availStores.forEach((st, idx) => {
         const col = canvasStoreColor(st, idx, tv);
+        const isDim = Boolean(activeHlStore && activeHlStore !== st);
+        const isAct = Boolean(activeHlStore && activeHlStore === st);
         drawCurve(storeParetos.byStore[st] || [], col, {
           dashed: state.yAxis !== "idx",
-          lineWidth: 2,
-          alpha: state.yAxis === "idx" ? 0.95 : 0.58,
+          lineWidth: isAct ? 2.8 : 2,
+          alpha: isDim ? 0.14 : (state.yAxis === "idx" ? 0.95 : 0.62),
         });
       });
-      // Combined dashed envelope is drawn ON TOP so it stays visible over overlapping solid store curves
       drawCurve(paretoList, tv.text, {
         dashed: true,
         lineWidth: 1.5,
-        alpha: state.yAxis === "idx" ? 0.85 : 0.6,
+        alpha: activeHlStore ? 0.22 : (state.yAxis === "idx" ? 0.85 : 0.6),
       });
 
       const dotDrawn = new Set();
       availStores.forEach((st, idx) => {
         const col = canvasStoreColor(st, idx, tv);
+        const isDim = Boolean(activeHlStore && activeHlStore !== st);
         for (const d of storeParetos.byStore[st] || []) {
           if (dotDrawn.has(d.id)) continue;
           dotDrawn.add(d.id);
           const x = xScale(d.p);
           const y = yScale(getYVal(d));
-          plottedPoints.push({ x, y, d, r: frontierDotR + 3 });
+          if (x < pad.l - 4 || x > pad.l + plotW + 4 || y < pad.t - 4 || y > pad.t + plotH + 4) continue;
+          plottedPoints.push({ x, y, d, r: frontierDotR + 3, isFrontier: true });
           const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
-          const isFocalActive = state.activeId && d.id === state.activeId;
-          if (isSweet || isFocalActive) {
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(x, y, frontierDotR + 6.5, 0, Math.PI * 2);
-            ctx.globalAlpha = 0.22;
-            ctx.fillStyle = isFocalActive ? tv.targetRing : tv.gold;
-            ctx.fill();
-            ctx.globalAlpha = 1;
-            ctx.strokeStyle = isFocalActive ? tv.targetRing : tv.gold;
-            ctx.lineWidth = 1.8;
-            ctx.stroke();
-            ctx.restore();
-          }
+          const isFocalActive = d.id === state.activeId || d.id === state.hoverLadderId || d.id === state.mobileSelectedId || (hoveredPoint && d.id === hoveredPoint.d.id);
+          ctx.save();
+          ctx.globalAlpha = isDim ? 0.14 : 1;
+          if (isSweet) drawHighlightRing(x, y, tv.gold, frontierDotR + 6.5, 0.22);
+          if (isFocalActive) drawHighlightRing(x, y, tv.targetRing, frontierDotR + 7.5, 0.2);
           ctx.beginPath();
           ctx.arc(x, y, frontierDotR, 0, Math.PI * 2);
           ctx.fillStyle = col;
@@ -2438,53 +2938,134 @@ export function mountCategory(root, { slug, payload, methodology }) {
           ctx.strokeStyle = tv.card;
           ctx.lineWidth = combinedFrontierIds.has(d.id) ? 1.8 : 1.2;
           ctx.stroke();
+          ctx.restore();
         }
       });
     } else {
-      const singleColor = availStores.length === 1 ? canvasStoreColor(availStores[0], 0, tv) : tv.pareto;
-      drawCurve(paretoList, singleColor, {
+      // Clean default: 1 combined curve + legible store-colored leader dots + golden Sweet Spot halo
+      const curveColor = availStores.length === 1 ? canvasStoreColor(availStores[0], 0, tv) : tv.pareto;
+      drawCurve(paretoList, curveColor, {
         dashed: state.yAxis !== "idx",
-        lineWidth: state.yAxis === "idx" ? 2 : 1.5,
-        alpha: state.yAxis === "idx" ? 1 : 0.55,
+        lineWidth: state.yAxis === "idx" ? 2.2 : 1.6,
+        alpha: activeHlStore ? 0.35 : (state.yAxis === "idx" ? 0.92 : 0.6),
       });
       for (const d of paretoList) {
         const x = xScale(d.p);
         const y = yScale(getYVal(d));
-        plottedPoints.push({ x, y, d, r: frontierDotR + 3 });
+        if (x < pad.l - 4 || x > pad.l + plotW + 4 || y < pad.t - 4 || y > pad.t + plotH + 4) continue;
+        plottedPoints.push({ x, y, d, r: frontierDotR + 3, isFrontier: true });
+        const st = d.st || "Kaspi.kz";
+        const isDim = Boolean(activeHlStore && activeHlStore !== st);
+        const dotCol = availStores.length >= 2 ? canvasStoreColor(st, 0, tv) : curveColor;
         const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
-        if (isSweet) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(x, y, frontierDotR + 5.5, 0, Math.PI * 2);
-          ctx.globalAlpha = 0.20;
-          ctx.fillStyle = tv.gold;
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          ctx.strokeStyle = tv.gold;
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.restore();
-        }
+        const isFocalActive = d.id === state.activeId || d.id === state.hoverLadderId || d.id === state.mobileSelectedId || (hoveredPoint && d.id === hoveredPoint.d.id);
+        ctx.save();
+        ctx.globalAlpha = isDim ? 0.14 : 1;
+        if (isSweet) drawHighlightRing(x, y, tv.gold, frontierDotR + 6.5, 0.24);
+        if (isFocalActive) drawHighlightRing(x, y, tv.targetRing, frontierDotR + 7.5, 0.22);
         ctx.beginPath();
         ctx.arc(x, y, frontierDotR, 0, Math.PI * 2);
-        ctx.fillStyle = isSweet ? tv.gold : singleColor;
+        ctx.fillStyle = dotCol;
         ctx.fill();
         ctx.strokeStyle = tv.card;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.8;
         ctx.stroke();
+        ctx.restore();
       }
     }
 
+    // Favorites / Compare / Active / Hover-Ladder rings
     const ringSrc = state.onlyPareto ? scaleSrc : filtered;
     for (const d of ringSrc) {
-      if (cmpSet.has(d.id) || state.favorites.has(d.id)) {
+      const isCmp = cmpSet.has(d.id);
+      const isFav = state.favorites.has(d.id);
+      const isLadder = d.id === state.hoverLadderId || d.id === state.mobileSelectedId || (hoveredPoint && !anyFrontierIds.has(d.id) && d.id === hoveredPoint.d.id);
+      if (isCmp || isFav || isLadder) {
         const x = xScale(d.p);
         const y = yScale(getYVal(d));
+        if (x < pad.l - 4 || x > pad.l + plotW + 4 || y < pad.t - 4 || y > pad.t + plotH + 4) continue;
+        if (isLadder) {
+          drawHighlightRing(x, y, tv.targetRing, frontierDotR + 6.5, 0.22);
+        } else {
+          ctx.beginPath();
+          ctx.arc(x, y, frontierDotR + 3.5, 0, Math.PI * 2);
+          ctx.strokeStyle = isCmp ? tv.text : tv.gold;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Crosshair lines inside clip area (desktop hover only)
+    const crossPt = hoveredPoint || hoverCursor;
+    if (crossPt && !dragBoxRect && !isTouchOrCompact()) {
+      const cx = crossPt.x;
+      const cy = crossPt.y;
+      if (cx >= pad.l && cx <= pad.l + plotW && cy >= pad.t && cy <= pad.t + plotH) {
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = tv.muted;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(x, y, frontierDotR + 3.5, 0, Math.PI * 2);
-        ctx.strokeStyle = cmpSet.has(d.id) ? tv.text : tv.gold;
-        ctx.lineWidth = 2;
+        ctx.moveTo(cx, pad.t);
+        ctx.lineTo(cx, pad.t + plotH);
+        ctx.moveTo(pad.l, cy);
+        ctx.lineTo(pad.l + plotW, cy);
         ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Drag-to-zoom selection box
+    if (dragBoxRect) {
+      ctx.save();
+      ctx.fillStyle = tv.accent;
+      ctx.globalAlpha = 0.14;
+      ctx.fillRect(dragBoxRect.x, dragBoxRect.y, dragBoxRect.w, dragBoxRect.h);
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = tv.accent;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(dragBoxRect.x, dragBoxRect.y, dragBoxRect.w, dragBoxRect.h);
+      ctx.restore();
+    }
+
+    ctx.restore(); // end plot clip
+
+    // Crosshair axis value pills (drawn outside clip so they sit cleanly on axes)
+    if (crossPt && !dragBoxRect && !isTouchOrCompact()) {
+      const cx = crossPt.x;
+      const cy = crossPt.y;
+      if (cx >= pad.l && cx <= pad.l + plotW && cy >= pad.t && cy <= pad.t + plotH) {
+        const xVal = hoveredPoint ? hoveredPoint.d.p : xUnscale(cx);
+        const yVal = hoveredPoint ? getYVal(hoveredPoint.d) : yUnscale(cy);
+        const xLbl = `${fmtShortKzt(xVal)} ₸`;
+        const yLbl = state.yAxis === "idx" ? yVal.toFixed(1) : String(Math.round(yVal));
+        ctx.save();
+        ctx.font = `500 10.5px ${tv.fontMono}`;
+        const xTw = ctx.measureText(xLbl).width + 10;
+        const bx = Math.max(pad.l, Math.min(pad.l + plotW - xTw, cx - xTw / 2));
+        ctx.fillStyle = tv.text;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(bx, pad.t + plotH + 3, xTw, 18, 4);
+        else ctx.rect(bx, pad.t + plotH + 3, xTw, 18);
+        ctx.fill();
+        ctx.fillStyle = tv.card;
+        ctx.textAlign = "center";
+        ctx.fillText(xLbl, bx + xTw / 2, pad.t + plotH + 15);
+
+        const yTw = ctx.measureText(yLbl).width + 8;
+        const by = Math.max(pad.t, Math.min(pad.t + plotH - 18, cy - 9));
+        ctx.fillStyle = tv.text;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(pad.l - yTw - 4, by, yTw, 18, 4);
+        else ctx.rect(pad.l - yTw - 4, by, yTw, 18);
+        ctx.fill();
+        ctx.fillStyle = tv.card;
+        ctx.textAlign = "center";
+        ctx.fillText(yLbl, pad.l - yTw / 2 - 4, by + 12.5);
+        ctx.restore();
       }
     }
 
@@ -2504,14 +3085,17 @@ export function mountCategory(root, { slug, payload, methodology }) {
         seen.add(d.id);
         const x = xScale(d.p);
         const y = yScale(getYVal(d));
+        if (x < pad.l + 4 || x > pad.l + plotW - 4 || y < pad.t + 4 || y > pad.t + plotH - 4) continue;
+        const st = d.st || "Kaspi.kz";
+        if (activeHlStore && st !== activeHlStore) continue;
         const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
-        const minCoordDist = isNarrow ? 72 : 42;
+        const minCoordDist = isNarrow ? 80 : 46;
         if (!isSweet && labeledCoords.some((c) => Math.hypot(c.x - x, c.y - y) < minCoordDist)) continue;
         let shortN = d.n.replace(GENERIC_NOUN_RE, "").trim();
         shortN = shortN.replace(/\s*(черный|белый|серый|серебристый|синий|розовый|золотой|зеленый|фиолетовый|оранжевый|красный)\b/gi, "").trim();
-        const maxLen = isNarrow ? 14 : 23;
+        const maxLen = isNarrow ? 13 : 23;
         if (shortN.length > maxLen) shortN = shortN.slice(0, maxLen - 1) + "…";
-        const txt = `${shortN} · ${Math.round(d.p / 1000)}k`;
+        const txt = `${shortN} · ${fmtTick(d.p)}`;
         const tw = ctx.measureText(txt).width + 12;
         const th = 20;
         const cands = [
@@ -2523,15 +3107,16 @@ export function mountCategory(root, { slug, payload, methodology }) {
           { bx: x - tw / 2, by: y + 14 },
         ];
         let chosen = null;
-        const boxGap = isNarrow ? 12 : 10;
+        const boxGap = isNarrow ? 14 : 10;
+        const obstacles = sweetLabelRect ? [sweetLabelRect, ...placedBoxes] : placedBoxes;
         for (const c of cands) {
           if (c.bx < pad.l + 6 || c.bx + tw > W - pad.r - 4 || c.by < pad.t + 4 || c.by + th > H - pad.b - 4) continue;
-          if (!placedBoxes.some((b) => !(c.bx + tw + boxGap < b.bx || c.bx > b.bx + b.tw + boxGap || c.by + th + 8 < b.by || c.by > b.by + b.th + 8))) {
+          if (!obstacles.some((b) => !(c.bx + tw + boxGap < b.bx || c.bx > b.bx + b.tw + boxGap || c.by + th + 8 < b.by || c.by > b.by + b.th + 8))) {
             chosen = c;
             break;
           }
         }
-        if (!chosen || placedBoxes.length >= (isNarrow ? 4 : 9)) continue;
+        if (!chosen || placedBoxes.length >= (isNarrow ? 3 : 9)) continue;
         placedBoxes.push({ ...chosen, tw, th });
         labeledCoords.push({ x, y });
 
@@ -2571,90 +3156,373 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const mx = clientX - rect.left;
     const my = clientY - rect.top;
     const isMobileHit = rect.width < 640 || isTouch;
-    const hitRadius = isMobileHit ? 26 : 12;
-    const paretoPriorityRadius = isMobileHit ? 28 : 13;
+    const frontierRadius = isMobileHit ? 28 : 15;
+    const bgRadius = isMobileHit ? 22 : 10;
+
+    // Step 1: prioritize ALL frontier points (store + combined)
     let best = null;
-    let bestDist = hitRadius;
+    let bestDist = frontierRadius;
     for (const pt of plottedPoints) {
+      if (!pt.isFrontier) continue;
       const dist = Math.hypot(pt.x - mx, pt.y - my);
-      if (dist < bestDist || (pt.d.pareto && dist < paretoPriorityRadius && (!best || !best.d.pareto))) {
+      if (dist <= bestDist) {
         bestDist = dist;
         best = pt;
       }
     }
-    return { best, rect };
+    // Step 2: fallback to background points only if no frontier hit
+    if (!best) {
+      bestDist = bgRadius;
+      for (const pt of plottedPoints) {
+        if (pt.isFrontier) continue;
+        const dist = Math.hypot(pt.x - mx, pt.y - my);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          best = pt;
+        }
+      }
+    }
+    let nearbyCount = 0;
+    if (best) {
+      for (const pt of plottedPoints) {
+        if (pt.d.id === best.d.id) continue;
+        if (Math.hypot(pt.x - best.x, pt.y - best.y) <= 10) nearbyCount++;
+      }
+    }
+    return { best, nearbyCount, rect };
   }
 
   function bindChartEvents() {
     const canvasEl = $("paretoCanvas");
     const tooltipEl = $("tooltip");
+    const activeTouchPointers = new Map();
+    let dragMode = null; // "box" | "pan" | null
+    let dragStart = null;
+    let panStartBox = null;
+    let didDrag = false;
+    let suppressClick = false;
+    let pinchStartDist = 0;
+    let pinchStartMid = null;
+    let pinchStartBox = null;
+    let lastTapTs = 0;
+    let lastTapPos = null;
+
+    const currentViewBox = () => {
+      if (!lastChartBounds) return null;
+      return state.zoomBox
+        ? { ...state.zoomBox }
+        : { minP: lastChartBounds.rawMinP, maxP: lastChartBounds.rawMaxP, minY: lastChartBounds.rawMinY, maxY: lastChartBounds.rawMaxY };
+    };
+
+    const panFromBox = (startBox, dxPx, dyPx) => {
+      if (!startBox || !lastChartBounds) return null;
+      const b = lastChartBounds;
+      const spanU = txPrice(startBox.maxP) - txPrice(startBox.minP);
+      const spanV = startBox.maxY - startBox.minY;
+      const dU = -(dxPx / Math.max(1, b.plotW)) * spanU;
+      const dV = (dyPx / Math.max(1, b.plotH)) * spanV;
+      const nextMinU = txPrice(startBox.minP) + dU;
+      const nextMinV = startBox.minY + dV;
+      return clampZoomBox({
+        minP: itxPrice(nextMinU),
+        maxP: itxPrice(nextMinU + spanU),
+        minY: nextMinV,
+        maxY: nextMinV + spanV,
+      }, b);
+    };
+
+    const showTooltip = (best, nearbyCount, rect) => {
+      const d = best.d;
+      const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
+      let badges = "";
+      if (HAS_MULTI_STORES && d.st) badges += `<span class="tt-badge"><span class="sdot" style="background:${cssStoreVar(d.st)};"></span>${esc(d.st)}</span>`;
+      if (isSweet) badges += `<span class="tt-badge"><span class="sdot" style="background:var(--gold);"></span>Sweet Spot</span>`;
+      if (d.pareto) badges += `<span class="tt-badge"><span class="sdot" style="background:var(--pareto);"></span>Парето</span>`;
+      badges += `<span class="tt-badge"><span class="sdot" style="background:${safeHexColor(colorMap[d.grp])};"></span>${esc(cleanText(d.grp))}</span>`;
+      if (d.hl) badges += `<span class="tt-badge">${esc(cleanText(d.hl))}</span>`;
+      const psuRow = d.psu
+        ? `<span>Блок питания:</span><strong>${d.psu === "встроенный" ? "Встроенный" : (d.psu === "внешний" ? "Внешний" : "Не указано")}${d.psus && d.psu !== "не указано" ? " (" + esc(cleanText(d.psus)) + ")" : ""}</strong>`
+        : "";
+      const cm = confMeta(d);
+      const pct = discountPct(d);
+      const priceStr = pct ? `${fmtPrice(d.p)}\u00a0₸ (−${pct}%, было ${fmtPrice(d.op)}\u00a0₸)` : `${fmtPrice(d.p)}\u00a0₸`;
+      const clusterHint = nearbyCount >= 1
+        ? `<div class="tt-cluster">Рядом ещё ${nearbyCount} — выделите область на графике для приближения</div>`
+        : "";
+      tooltipEl.innerHTML = `
+        <div class="tt-badges">${badges}</div>
+        <div class="tt-title">${esc(d.n)}</div>
+        <div class="tt-grid">
+          <span>Цена:</span><strong class="mono">${priceStr}</strong>
+          <span>Индекс:</span><strong class="mono">${d.idx.toFixed(1)} / 100 ${d.pareto ? "(лидер)" : `(−${d.deltaP} до Парето)`}</strong>
+          <span>${esc(cleanText(cols[0]))}:</span><strong>${esc(cleanText(d.c1) || "—")}</strong>
+          <span>${esc(cleanText(cols[1]))}:</span><strong>${esc(cleanText(d.c2) || "—")}</strong>
+          <span>${esc(cleanText(cols[2]))}:</span><strong>${esc(cleanText(d.c3) || "—")}</strong>
+          <span>${esc(cleanText(cols[3]))}:</span><strong>${esc(cleanText(d.c4) || "—")}</strong>
+          ${psuRow}
+          <span>Достоверность:</span><strong><span class="sdot" style="background:${cm.dot};margin-right:6px;"></span>${esc(cm.label)}</strong>
+          <span>Отзывы:</span><strong class="mono">${(Number(d.rev) || 0) > 0 ? (Number(d.rat) || 0).toFixed(1) + " (" + fmtInt(Number(d.rev) || 0) + " отз.)" : "нет"} · доверие ${fmtTrust(d.tr)}</strong>
+        </div>
+        ${clusterHint}
+        <div class="tt-hint">Клик для подробного разбора →</div>`;
+      let tx = best.x + 14;
+      let ty = best.y - 24;
+      if (tx + 328 > rect.width) tx = best.x - 334;
+      if (tx < 4) tx = 4;
+      if (ty + 250 > rect.height) ty = rect.height - 254;
+      if (ty < 4) ty = 4;
+      tooltipEl.style.left = tx + "px";
+      tooltipEl.style.top = ty + "px";
+      tooltipEl.classList.add("visible");
+    };
+
+    // Touch scroll vs pinch-to-zoom (1-finger pan when zoomed is gated by CSS touch-action: none)
+    canvasEl.addEventListener("touchmove", (e) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+      }
+    }, { passive: false });
+
+    // Opt-in Ctrl/Meta + wheel zoom (normal wheel scrolls the page normally)
+    canvasEl.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      if (!lastChartBounds) return;
+      e.preventDefault();
+      const rect = canvasEl.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const b = lastChartBounds;
+      const nx = (mx - b.pad.l) / Math.max(1, b.plotW);
+      const ny = (b.pad.t + b.plotH - my) / Math.max(1, b.plotH);
+      const factor = e.deltaY < 0 ? 0.82 : 1.22;
+      zoomAroundPoint(factor, nx, ny);
+    }, { passive: false });
+
     canvasEl.addEventListener("pointerdown", (e) => {
       lastPointerType = e.pointerType || "mouse";
-    });
-    canvasEl.addEventListener("pointermove", (e) => {
+      const rect = canvasEl.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+
       if (e.pointerType === "touch") {
-        hoveredPoint = null;
         tooltipEl.classList.remove("visible");
+        activeTouchPointers.set(e.pointerId, { x: mx, y: my });
+        if (activeTouchPointers.size === 2) {
+          const pts = [...activeTouchPointers.values()];
+          pinchStartDist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+          pinchStartMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+          pinchStartBox = currentViewBox();
+          dragMode = "pinch";
+          didDrag = true;
+          canvasEl.style.touchAction = "none";
+        } else if (activeTouchPointers.size === 1) {
+          dragStart = { x: mx, y: my };
+          didDrag = false;
+          if (state.zoomBox != null) {
+            dragMode = "pan";
+            panStartBox = { ...state.zoomBox };
+          } else {
+            dragMode = null;
+          }
+        }
         return;
       }
-      lastPointerType = e.pointerType || "mouse";
-      const { best, rect } = findChartPoint(e.clientX, e.clientY, false);
-      hoveredPoint = best;
-      if (best) {
-        canvasEl.style.cursor = "pointer";
-        const d = best.d;
-        const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
-        let badges = "";
-        if (HAS_MULTI_STORES && d.st) badges += `<span class="tt-badge"><span class="sdot" style="background:${cssStoreVar(d.st)};"></span>${esc(d.st)}</span>`;
-        if (isSweet) badges += `<span class="tt-badge"><span class="sdot" style="background:var(--gold);"></span>Sweet Spot</span>`;
-        if (d.pareto) badges += `<span class="tt-badge"><span class="sdot" style="background:var(--pareto);"></span>Парето</span>`;
-        badges += `<span class="tt-badge"><span class="sdot" style="background:${safeHexColor(colorMap[d.grp])};"></span>${esc(cleanText(d.grp))}</span>`;
-        if (d.hl) badges += `<span class="tt-badge">${esc(cleanText(d.hl))}</span>`;
-        const psuRow = d.psu
-          ? `<span>Блок питания:</span><strong>${d.psu === "встроенный" ? "Встроенный" : (d.psu === "внешний" ? "Внешний" : "Не указано")}${d.psus && d.psu !== "не указано" ? " (" + esc(cleanText(d.psus)) + ")" : ""}</strong>`
-          : "";
-        const cm = confMeta(d);
-        const pct = discountPct(d);
-        const priceStr = pct ? `${fmtPrice(d.p)}\u00a0₸ (−${pct}%, было ${fmtPrice(d.op)}\u00a0₸)` : `${fmtPrice(d.p)}\u00a0₸`;
-        tooltipEl.innerHTML = `
-          <div class="tt-badges">${badges}</div>
-          <div class="tt-title">${esc(d.n)}</div>
-          <div class="tt-grid">
-            <span>Цена:</span><strong class="mono">${priceStr}</strong>
-            <span>Индекс:</span><strong class="mono">${d.idx.toFixed(1)} / 100 ${d.pareto ? "(лидер)" : `(−${d.deltaP} до Парето)`}</strong>
-            <span>${esc(cleanText(cols[0]))}:</span><strong>${esc(cleanText(d.c1) || "—")}</strong>
-            <span>${esc(cleanText(cols[1]))}:</span><strong>${esc(cleanText(d.c2) || "—")}</strong>
-            <span>${esc(cleanText(cols[2]))}:</span><strong>${esc(cleanText(d.c3) || "—")}</strong>
-            <span>${esc(cleanText(cols[3]))}:</span><strong>${esc(cleanText(d.c4) || "—")}</strong>
-            ${psuRow}
-            <span>Достоверность:</span><strong><span class="sdot" style="background:${cm.dot};margin-right:6px;"></span>${esc(cm.label)}</strong>
-            <span>Отзывы:</span><strong class="mono">${(Number(d.rev) || 0) > 0 ? (Number(d.rat) || 0).toFixed(1) + " (" + fmtInt(Number(d.rev) || 0) + " отз.)" : "нет"} · доверие ${fmtTrust(d.tr)}</strong>
-          </div>
-          <div class="tt-hint">Клик для подробного разбора →</div>`;
-        let tx = best.x + 14;
-        let ty = best.y - 24;
-        if (tx + 328 > rect.width) tx = best.x - 334;
-        if (tx < 4) tx = 4;
-        if (ty + 240 > rect.height) ty = rect.height - 244;
-        if (ty < 4) ty = 4;
-        tooltipEl.style.left = tx + "px";
-        tooltipEl.style.top = ty + "px";
-        tooltipEl.classList.add("visible");
+
+      if (e.button !== 0 || !lastChartBounds) return;
+      const b = lastChartBounds;
+      if (mx < b.pad.l || mx > b.pad.l + b.plotW || my < b.pad.t || my > b.pad.t + b.plotH) return;
+      dragStart = { x: mx, y: my };
+      didDrag = false;
+      if (state.zoomBox != null && !e.shiftKey) {
+        dragMode = "pan";
+        panStartBox = { ...state.zoomBox };
+        canvasEl.classList.add("is-panning");
       } else {
-        canvasEl.style.cursor = "crosshair";
+        dragMode = "box";
+        dragBoxRect = null;
+      }
+      try { canvasEl.setPointerCapture(e.pointerId); } catch {}
+    });
+
+    canvasEl.addEventListener("pointermove", (e) => {
+      const rect = canvasEl.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+
+      if (e.pointerType === "touch") {
+        tooltipEl.classList.remove("visible");
+        if (activeTouchPointers.has(e.pointerId)) {
+          activeTouchPointers.set(e.pointerId, { x: mx, y: my });
+        }
+        if (dragMode === "pinch" && activeTouchPointers.size >= 2 && pinchStartBox && lastChartBounds) {
+          const pts = [...activeTouchPointers.values()];
+          const curDist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+          const curMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+          const ratio = pinchStartDist / curDist;
+          const b = lastChartBounds;
+          const startMinU = txPrice(pinchStartBox.minP);
+          const startSpanU = Math.max(1e-6, txPrice(pinchStartBox.maxP) - startMinU);
+          const startMinV = pinchStartBox.minY;
+          const startSpanV = Math.max(1e-6, pinchStartBox.maxY - startMinV);
+          const nx = Math.max(0, Math.min(1, (pinchStartMid.x - b.pad.l) / Math.max(1, b.plotW)));
+          const ny = Math.max(0, Math.min(1, (b.pad.t + b.plotH - pinchStartMid.y) / Math.max(1, b.plotH)));
+          const anchorU = startMinU + nx * startSpanU;
+          const anchorV = startMinV + ny * startSpanV;
+          const nextSpanU = startSpanU * ratio;
+          const nextSpanV = startSpanV * ratio;
+          const shiftU = -((curMid.x - pinchStartMid.x) / Math.max(1, b.plotW)) * nextSpanU;
+          const shiftV = ((curMid.y - pinchStartMid.y) / Math.max(1, b.plotH)) * nextSpanV;
+          const nextMinU = anchorU - nx * nextSpanU + shiftU;
+          const nextMinV = anchorV - ny * nextSpanV + shiftV;
+          setZoomBox(clampZoomBox({
+            minP: itxPrice(nextMinU),
+            maxP: itxPrice(nextMinU + nextSpanU),
+            minY: nextMinV,
+            maxY: nextMinV + nextSpanV,
+          }, b));
+        } else if (dragMode === "pan" && dragStart && panStartBox && activeTouchPointers.size === 1) {
+          const dx = mx - dragStart.x;
+          const dy = my - dragStart.y;
+          if (Math.hypot(dx, dy) > 6) didDrag = true;
+          if (didDrag) setZoomBox(panFromBox(panStartBox, dx, dy));
+        } else if (dragStart && Math.hypot(mx - dragStart.x, my - dragStart.y) > 6) {
+          didDrag = true;
+        }
+        return;
+      }
+
+      lastPointerType = e.pointerType || "mouse";
+      if (dragMode === "pan" && dragStart && panStartBox) {
+        const dx = mx - dragStart.x;
+        const dy = my - dragStart.y;
+        if (Math.hypot(dx, dy) > 4) {
+          didDrag = true;
+          tooltipEl.classList.remove("visible");
+          setZoomBox(panFromBox(panStartBox, dx, dy));
+        }
+        return;
+      }
+      if (dragMode === "box" && dragStart && lastChartBounds) {
+        const b = lastChartBounds;
+        const cx = Math.max(b.pad.l, Math.min(b.pad.l + b.plotW, mx));
+        const cy = Math.max(b.pad.t, Math.min(b.pad.t + b.plotH, my));
+        const dx = cx - dragStart.x;
+        const dy = cy - dragStart.y;
+        if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+          didDrag = true;
+          tooltipEl.classList.remove("visible");
+          dragBoxRect = {
+            x: Math.min(dragStart.x, cx),
+            y: Math.min(dragStart.y, cy),
+            w: Math.abs(dx),
+            h: Math.abs(dy),
+          };
+          scheduleChartRender();
+        }
+        return;
+      }
+
+      const { best, nearbyCount, rect: r } = findChartPoint(e.clientX, e.clientY, false);
+      hoveredPoint = best;
+      hoverCursor = { x: mx, y: my };
+      if (best && !isTouchOrCompact()) {
+        canvasEl.style.cursor = "pointer";
+        showTooltip(best, nearbyCount, r);
+      } else {
+        canvasEl.style.cursor = state.zoomBox ? (e.shiftKey ? "crosshair" : "grab") : "crosshair";
         tooltipEl.classList.remove("visible");
       }
+      scheduleChartRender();
     });
+
+    const endPointer = (e) => {
+      if (e.pointerType === "touch") {
+        activeTouchPointers.delete(e.pointerId);
+        if (activeTouchPointers.size < 2) {
+          canvasEl.style.touchAction = "";
+          if (dragMode === "pinch") {
+            dragMode = null;
+            pinchStartBox = null;
+            suppressClick = true;
+          }
+        }
+        if (activeTouchPointers.size === 0) {
+          if (dragMode === "pan" && didDrag) suppressClick = true;
+          else if (!didDrag) {
+            const now = Date.now();
+            const rect = canvasEl.getBoundingClientRect();
+            const tx = e.clientX - rect.left;
+            const ty = e.clientY - rect.top;
+            if (state.zoomBox && lastTapTs && now - lastTapTs < 320 && lastTapPos && Math.hypot(tx - lastTapPos.x, ty - lastTapPos.y) < 28) {
+              setZoomBox(null);
+              lastTapTs = 0;
+              suppressClick = true;
+            } else {
+              lastTapTs = now;
+              lastTapPos = { x: tx, y: ty };
+            }
+          }
+          dragMode = null;
+          dragStart = null;
+          panStartBox = null;
+        }
+        return;
+      }
+
+      if (dragMode === "box" && dragBoxRect && lastChartBounds) {
+        if (dragBoxRect.w > 18 && dragBoxRect.h > 18) {
+          const b = lastChartBounds;
+          const minP = b.xUnscale(dragBoxRect.x);
+          const maxP = b.xUnscale(dragBoxRect.x + dragBoxRect.w);
+          const maxY = b.yUnscale(dragBoxRect.y);
+          const minY = b.yUnscale(dragBoxRect.y + dragBoxRect.h);
+          setZoomBox(clampZoomBox({ minP, maxP, minY, maxY }, b));
+          suppressClick = true;
+        }
+      } else if (dragMode === "pan" && didDrag) {
+        suppressClick = true;
+      }
+      dragMode = null;
+      dragStart = null;
+      panStartBox = null;
+      dragBoxRect = null;
+      canvasEl.classList.remove("is-panning");
+      try { canvasEl.releasePointerCapture(e.pointerId); } catch {}
+      scheduleChartRender();
+    };
+
+    canvasEl.addEventListener("pointerup", endPointer);
+    canvasEl.addEventListener("pointercancel", endPointer);
+
     canvasEl.addEventListener("pointerleave", () => {
       hoveredPoint = null;
+      hoverCursor = null;
       tooltipEl.classList.remove("visible");
+      scheduleChartRender();
     });
+
+    canvasEl.addEventListener("dblclick", () => {
+      if (state.zoomBox != null) setZoomBox(null);
+    });
+
     canvasEl.addEventListener("click", (e) => {
-      const isTouch = lastPointerType === "touch";
+      if (suppressClick) {
+        suppressClick = false;
+        return;
+      }
+      const isTouch = isTouchOrCompact();
       if (isTouch) tooltipEl.classList.remove("visible");
       const { best } = findChartPoint(e.clientX, e.clientY, isTouch);
+      if (isTouch) {
+        if (best) {
+          state.mobileSelectedId = best.d.id;
+          renderMobileChartSelection();
+          scheduleChartRender();
+        }
+        return;
+      }
       if (best) openInspector(best.d.id);
-      else if (hoveredPoint && !isTouch) openInspector(hoveredPoint.d.id);
+      else if (hoveredPoint) openInspector(hoveredPoint.d.id);
     });
   }
 
@@ -2803,7 +3671,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if (d.fl && d.fl.length) {
       const isWarn = d.fl.some((f) => f.includes("scam") || f.includes("fake") || f.includes("fixed") || f.includes("mismatch"));
       alerts += `<div class="alert-box ${isWarn ? "" : "info"}"><strong>Заметки очистки данных</strong>` +
-        d.fl.map((f) => `<div>• ${esc(cleanText(flagText[f] || f))}</div>`).join("") + `</div>`;
+        d.fl.map((f) => `<div>• ${esc(humanizeFlag(f, flagText))}</div>`).join("") + `</div>`;
     }
     if (d.dup && d.twp) {
       alerts += `<div class="alert-box"><div><strong>Есть карточка этой модели дешевле: ${fmtPrice(d.twp)}\u00a0₸</strong> (экономия ${fmtPrice(d.p - d.twp)}\u00a0₸)</div></div>`;
@@ -3063,18 +3931,18 @@ export function mountCategory(root, { slug, payload, methodology }) {
         const entries = Object.entries(bb[bk] || {});
         if (!entries.length) continue;
         detailGrid += `<div class="audit-sec-title">${esc(title)}</div><div class="audit-grid">` +
-          entries.map(([k, v]) => `<div class="audit-stat ${cls}"><div class="av">${esc(fmtNum(v))}</div><div class="al">${esc(cleanText(auditLabels[k] || flagText[k] || k))}</div></div>`).join("") +
+          entries.map(([k, v]) => `<div class="audit-stat ${cls}"><div class="av">${esc(fmtNum(v))}</div><div class="al">${esc(cleanText(auditLabels[k]) || humanizeFlag(k, flagText))}</div></div>`).join("") +
           `</div>`;
       }
     } else {
       detailGrid = `<div class="audit-grid">` + Object.entries(c).map(([k, v]) =>
-        `<div class="audit-stat"><div class="av">${esc(fmtNum(v))}</div><div class="al">${esc(cleanText(auditLabels[k] || flagText[k] || k))}</div></div>`
+        `<div class="audit-stat"><div class="av">${esc(fmtNum(v))}</div><div class="al">${esc(cleanText(auditLabels[k]) || humanizeFlag(k, flagText))}</div></div>`
       ).join("") + `</div>`;
     }
 
     const exHtml = Object.entries(AUDIT.examples || {}).filter(([, arr]) => arr && arr.length).map(([k, arr]) => `
       <div style="margin-bottom:12px;">
-        <div style="font-weight:600;font-size:12.5px;margin-bottom:8px;">${esc(cleanText(flagText[k] || auditLabels[k] || k))} <span class="num" style="color:var(--muted);">(${esc(fmtNum(c[k] || arr.length))})</span></div>
+        <div style="font-weight:600;font-size:12.5px;margin-bottom:8px;">${esc(humanizeFlag(k, { ...auditLabels, ...flagText }))} <span class="num" style="color:var(--muted);">(${esc(fmtNum(c[k] || arr.length))})</span></div>
         <div style="display:flex;flex-direction:column;gap:4px;">
           ${arr.slice(0, 6).map((e) => `<div class="audit-ex-row">
             <span><strong style="font-weight:500;">${esc(e.name)}</strong> — <span style="color:var(--muted);">${esc(cleanText(e.detail))}</span></span>
@@ -3274,7 +4142,12 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if (disposed || rafId !== null) return;
     rafId = requestAnimationFrame(() => {
       rafId = null;
-      if (!disposed) renderChart();
+      if (!disposed) {
+        renderChart();
+        const hintEl = $("bumpSwipeHint");
+        const bWrap = $("bumpChartWrap");
+        if (hintEl && bWrap) hintEl.hidden = !(bWrap.scrollWidth > bWrap.clientWidth + 2);
+      }
     });
   });
   onGlobal(window, "kts:themechange", () => {
@@ -3298,6 +4171,9 @@ export function mountCategory(root, { slug, payload, methodology }) {
     openFilterSheet,
     closeFilterSheet,
     setBudgetSlider: setDecisionBudget,
+    focusSweetZone,
+    setZoomBox,
+    getChartBounds: () => lastChartBounds,
     safeUrl,
     csvCell,
   };
@@ -3334,6 +4210,10 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
+    }
+    if (chartRafId !== null) {
+      cancelAnimationFrame(chartRafId);
+      chartRafId = null;
     }
     for (const [timer, blobUrl] of pendingBlobs) {
       clearTimeout(timer);

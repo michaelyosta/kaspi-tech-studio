@@ -807,6 +807,227 @@ class TestStudioBuild(unittest.TestCase):
                                 st.compare = [];
                                 return { dealCards, smPanels, bumpSeries, bumpNodes, hasVerdict, hasStandout, hasRadar };
                             })()""")
+
+                            # --- 8c. Wave 4 checks: sweet zone, store legend highlight, zoom+pan, clipping, contrast, mobile fixed bar / carousel / tap preview ---
+                            await set_vp(1440, 900, dpr=1, mobile=False)
+                            w4_desktop = {}
+                            for w4_slug in ("monitors", "gpus", "laptops", "washers", "headphones", "mice"):
+                                await spa_nav(f"/{w4_slug}", f"window.__STUDIO_DEBUG__?.slug === {w4_slug!r} && window.__STUDIO_DEBUG__.getFiltered().length > 0")
+                                await set_theme("dark")
+                                w4_desktop[w4_slug] = await ev("""(async () => {
+                                    const dbg = window.__STUDIO_DEBUG__;
+                                    dbg.setDesktopView('chart');
+                                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                    const cv = document.getElementById('paretoCanvas');
+                                    const cvRect = cv.getBoundingClientRect();
+                                    const b = dbg.getChartBounds();
+                                    return {
+                                        sweetCount: Number(cv.dataset.sweetCount || '0'),
+                                        showStoreLinesDefault: dbg.getState().showStoreLines,
+                                        canvasTop: Math.round(cvRect.top),
+                                        rawMinP: b ? b.rawMinP : null,
+                                        minP: b ? b.minP : null,
+                                    };
+                                })()""")
+
+                            # Interactive legend highlight, focus sweet zone, drag-pan & dblclick reset on /monitors
+                            await spa_nav("/monitors", "window.__STUDIO_DEBUG__?.slug === 'monitors' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
+                            await set_theme("light")
+                            w4_interact = await ev("""(async () => {
+                                const dbg = window.__STUDIO_DEBUG__;
+                                const st = dbg.getState();
+                                dbg.setDesktopView('chart');
+                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                const btnSL = document.getElementById('btnStoreLines');
+                                const slInit = st.showStoreLines;
+                                const slAriaInit = btnSL.getAttribute('aria-pressed');
+                                btnSL.click();
+                                const slAfter = st.showStoreLines;
+                                const slAriaAfter = btnSL.getAttribute('aria-pressed');
+                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                const legBtn = document.querySelector('#chartLegend [data-leg-store]');
+                                const legStore = legBtn ? legBtn.dataset.legStore : null;
+                                if (legBtn) legBtn.click();
+                                const hlAfterClick = st.highlightStore;
+                                if (legBtn) legBtn.click();
+                                const hlAfterToggle = st.highlightStore;
+                                btnSL.click(); // restore default false
+                                const slAriaRestore = btnSL.getAttribute('aria-pressed');
+
+                                // Focus sweet zone -> zoomBox active, reset button visible
+                                const btnFocus = document.getElementById('btnFocusSweet');
+                                const btnReset = document.getElementById('btnResetZoom');
+                                const resetHiddenInit = btnReset.hidden && getComputedStyle(btnReset).display === 'none';
+                                btnFocus.click();
+                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                const z1 = st.zoomBox ? { ...st.zoomBox } : null;
+                                const resetVisibleZoomed = !btnReset.hidden;
+
+                                // Drag-pan canvas while zoomed (simulate mouse pointerdown -> move -> up)
+                                const cv = document.getElementById('paretoCanvas');
+                                const cr = cv.getBoundingClientRect();
+                                const sx = cr.left + cr.width * 0.5;
+                                const sy = cr.top + cr.height * 0.5;
+                                cv.dispatchEvent(new PointerEvent('pointerdown', { clientX: sx, clientY: sy, button: 0, pointerType: 'mouse', pointerId: 1, bubbles: true }));
+                                cv.dispatchEvent(new PointerEvent('pointermove', { clientX: sx - 120, clientY: sy + 30, button: 0, pointerType: 'mouse', pointerId: 1, bubbles: true }));
+                                cv.dispatchEvent(new PointerEvent('pointerup', { clientX: sx - 120, clientY: sy + 30, button: 0, pointerType: 'mouse', pointerId: 1, bubbles: true }));
+                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                const z2 = st.zoomBox ? { ...st.zoomBox } : null;
+
+                                // Double-click resets zoomBox to null
+                                cv.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                const zAfterDbl = st.zoomBox;
+                                const resetHiddenAfterDbl = btnReset.hidden;
+
+                                // WCAG AA contrast checks in Light theme
+                                const parseRgb = (str) => {
+                                    const m = String(str || '').match(/rgba?\\(([^)]+)\\)/);
+                                    if (!m) {
+                                        const h = String(str || '').trim().replace('#', '');
+                                        if (h.length === 6) return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16), 1];
+                                        return [0,0,0,1];
+                                    }
+                                    const p = m[1].split(',').map(s => parseFloat(s.trim()));
+                                    return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+                                };
+                                const blend = (fg, bg) => {
+                                    const a = fg[3];
+                                    return [fg[0]*a + bg[0]*(1-a), fg[1]*a + bg[1]*(1-a), fg[2]*a + bg[2]*(1-a), 1];
+                                };
+                                const lum = ([r,g,b]) => {
+                                    const c = [r,g,b].map(v => { v /= 255; return v <= 0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055, 2.4); });
+                                    return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2];
+                                };
+                                const ratio = (a, b) => {
+                                    const l1 = lum(a), l2 = lum(b);
+                                    return (Math.max(l1,l2) + 0.05) / (Math.min(l1,l2) + 0.05);
+                                };
+                                const cs = getComputedStyle(document.documentElement);
+                                const cardSoft = parseRgb(cs.getPropertyValue('--card-soft'));
+                                const ttBg = blend(parseRgb(cs.getPropertyValue('--tooltip-bg')), parseRgb(cs.getPropertyValue('--card')));
+                                const ttAcc = parseRgb(cs.getPropertyValue('--tooltip-accent'));
+                                const greenInk = parseRgb(cs.getPropertyValue('--green-ink'));
+                                const greenBg = blend(parseRgb(cs.getPropertyValue('--green-soft')), cardSoft);
+                                const amberInk = parseRgb(cs.getPropertyValue('--amber-ink'));
+                                const goldBg = blend(parseRgb(cs.getPropertyValue('--gold-soft')), cardSoft);
+                                const techLine = parseRgb(cs.getPropertyValue('--technodom'));
+                                const white = [255,255,255,1];
+                                const probe = document.createElement('a');
+                                probe.className = 'btn-primary store-shopkz';
+                                probe.textContent = 'Shop.kz';
+                                document.querySelector('.view-cat').appendChild(probe);
+                                const pCs = getComputedStyle(probe);
+                                const shopkzBtnContrast = Number(ratio(parseRgb(pCs.color), parseRgb(pCs.backgroundColor)).toFixed(2));
+                                probe.remove();
+
+                                return {
+                                    slInit, slAfter, slAriaInit, slAriaAfter, slAriaRestore,
+                                    legStore, hlAfterClick, hlAfterToggle,
+                                    resetHiddenInit, z1, resetVisibleZoomed, z2, zAfterDbl, resetHiddenAfterDbl,
+                                    ttHintContrast: Number(ratio(ttAcc, ttBg).toFixed(2)),
+                                    greenSoftContrast: Number(ratio(greenInk, greenBg).toFixed(2)),
+                                    amberSoftContrast: Number(ratio(amberInk, goldBg).toFixed(2)),
+                                    technodomLineContrast: Number(ratio(techLine, white).toFixed(2)),
+                                    shopkzBtnContrast,
+                                };
+                            })()""")
+
+                            # Mobile 390x844 & 360x780 Wave 4 checks
+                            w4_mobile = {}
+                            for vp_key, (mw, mh) in (("390x844", (390, 844)), ("360x780", (360, 780))):
+                                await set_vp(mw, mh, dpr=2, mobile=True)
+                                await set_theme("dark" if vp_key == "390x844" else "light")
+                                await spa_nav("/", "document.querySelectorAll('.cat-card').length === 25")
+                                hub_m = await ev("""(() => {
+                                    const tracks = [...document.querySelectorAll('#hubDealsSection .dr-track')].map(el => Math.round(el.getBoundingClientRect().width));
+                                    const heroH = Math.round(document.querySelector('.hero').getBoundingClientRect().height);
+                                    const coreLabels = [...document.querySelectorAll('.hs-core .l')];
+                                    const coreTruncated = coreLabels.some(el => el.scrollWidth > el.clientWidth + 1 || getComputedStyle(el).textOverflow === 'ellipsis');
+                                    const dealsCnt = document.querySelector('.hub-deals-section .hub-section-cnt');
+                                    const dealsCntText = dealsCnt ? dealsCnt.textContent.trim() : '';
+                                    const dealsCntTruncated = dealsCnt ? (dealsCnt.scrollWidth > dealsCnt.clientWidth + 1 || getComputedStyle(dealsCnt).textOverflow === 'ellipsis') : false;
+                                    const badge = document.querySelector('.hero-badge');
+                                    const badgeOverflow = badge ? badge.scrollWidth > badge.clientWidth + 1 : false;
+                                    const storesStrip = document.querySelector('.hero-stats-stores');
+                                    const storesOverflow = storesStrip ? storesStrip.scrollWidth > storesStrip.clientWidth + 1 : false;
+                                    return {
+                                        sw: document.documentElement.scrollWidth,
+                                        iw: window.innerWidth,
+                                        dealCards: document.querySelectorAll('#hubDealsSection .deal-radar-card').length,
+                                        minDrTrack: tracks.length ? Math.min(...tracks) : 0,
+                                        heroH,
+                                        coreTruncated,
+                                        dealsCntText,
+                                        dealsCntTruncated,
+                                        badgeOverflow,
+                                        storesOverflow,
+                                    };
+                                })()""")
+                                await spa_nav("/monitors", "window.__STUDIO_DEBUG__?.slug === 'monitors' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
+                                mon_m = await ev("""(async () => {
+                                    const dbg = window.__STUDIO_DEBUG__;
+                                    const tabs = document.getElementById('mobileViewTabs');
+                                    const tcs = getComputedStyle(tabs);
+                                    const btns = [...tabs.querySelectorAll('.vt-btn')];
+                                    const btnTops = new Set(btns.map(b => Math.round(b.getBoundingClientRect().top)));
+                                    const btnClipped = btns.some(b => {
+                                        const sp = b.querySelector('span');
+                                        return sp && sp.scrollWidth > sp.clientWidth + 1;
+                                    });
+                                    // Small Multiples 1-row check + Bump Chart 1:1 readability check
+                                    dbg.setMobileView('specs');
+                                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                    const firstSm = document.querySelector('#smallMultiplesGrid .sm-bars');
+                                    const smCols = firstSm ? [...firstSm.querySelectorAll('.sm-col')] : [];
+                                    const smRows = new Set(smCols.map(c => Math.round(c.getBoundingClientRect().top))).size;
+                                    const bumpSvg = document.querySelector('#bumpChartWrap .bump-svg');
+                                    const bumpMinW = bumpSvg ? getComputedStyle(bumpSvg).minWidth : '';
+                                    const bumpRectW = bumpSvg ? bumpSvg.getBoundingClientRect().width : 0;
+                                    const bumpVbW = bumpSvg ? (bumpSvg.viewBox.baseVal.width || 960) : 960;
+                                    const bumpScale = bumpRectW / bumpVbW;
+                                    const bumpTextSizes = bumpSvg ? [...bumpSvg.querySelectorAll('text')].map(t => parseFloat(t.getAttribute('font-size') || '0') * bumpScale).filter(n => n > 0) : [];
+                                    const bumpMinFs = bumpTextSizes.length ? Number(Math.min(...bumpTextSizes).toFixed(2)) : 0;
+                                    const bumpHint = document.getElementById('bumpSwipeHint');
+                                    const bumpHintVisible = Boolean(bumpHint && !bumpHint.hidden && getComputedStyle(bumpHint).display !== 'none');
+                                    const scrollPadBottom = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom || '0');
+                                    // Pareto chart tap -> #chartMobileSelection visible below canvas
+                                    dbg.setMobileView('chart');
+                                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                    const cv = document.getElementById('paretoCanvas');
+                                    const cr = cv.getBoundingClientRect();
+                                    const b = dbg.getChartBounds();
+                                    const p0 = dbg.getStoreParetos().combined[0];
+                                    const tapX = cr.left + b.xScale(p0.p);
+                                    const tapY = cr.top + b.yScale(p0.idx);
+                                    cv.dispatchEvent(new PointerEvent('pointerdown', { clientX: tapX, clientY: tapY, pointerType: 'touch', pointerId: 2, bubbles: true }));
+                                    cv.dispatchEvent(new PointerEvent('pointerup', { clientX: tapX, clientY: tapY, pointerType: 'touch', pointerId: 2, bubbles: true }));
+                                    cv.dispatchEvent(new MouseEvent('click', { clientX: tapX, clientY: tapY, bubbles: true }));
+                                    await new Promise(r => requestAnimationFrame(r));
+                                    const cms = document.getElementById('chartMobileSelection');
+                                    const cmsShown = Boolean(cms && !cms.hidden && cms.textContent.trim().length > 0);
+                                    const cmsBelow = cmsShown ? cms.getBoundingClientRect().top >= cr.bottom - 1 : false;
+                                    const ttHidden = getComputedStyle(document.getElementById('tooltip')).display === 'none';
+                                    dbg.setMobileView('ladder');
+                                    return {
+                                        sw: document.documentElement.scrollWidth,
+                                        iw: window.innerWidth,
+                                        tabsPos: tcs.position,
+                                        tabsRows: btnTops.size,
+                                        btnClipped,
+                                        smColCount: smCols.length,
+                                        smRows,
+                                        bumpMinW,
+                                        bumpMinFs,
+                                        bumpHintVisible,
+                                        scrollPadBottom,
+                                        cmsShown,
+                                        cmsBelow,
+                                        ttHidden,
+                                    };
+                                })()""")
+                                w4_mobile[vp_key] = {"hub": hub_m, "mon": mon_m}
+                            results["w4"] = {"desktop": w4_desktop, "interact": w4_interact, "mobile": w4_mobile}
                             await set_vp(390, 844, dpr=2, mobile=True)
                             v3_mob_tabs = await ev("""(() => {
                                 const dbg = window.__STUDIO_DEBUG__;
@@ -991,7 +1212,7 @@ class TestStudioBuild(unittest.TestCase):
         self.assertTrue(v3["hub"]["hasBrandFavicon"], "Missing Logo #3 SVG favicon")
         self.assertIn("Pareto", v3["hub"]["hubTitle"])
         self.assertIn("переплата", v3["hub"]["h1"])
-        self.assertGreaterEqual(v3["hub"]["hubDealCards"], 4, "Hub Deal Radar should show >= 4 cross-store deals")
+        self.assertGreaterEqual(v3["hub"]["hubDealCards"], 12, "Hub Deal Radar should show all 12 cross-store deals")
         self.assertGreaterEqual(v3["mon"]["dealCards"], 2, "Monitors Deal Radar should show >= 2 deals")
         self.assertEqual(v3["mon"]["smPanels"], 4, "Small Multiples should render 4 real-unit panels")
         self.assertGreaterEqual(v3["mon"]["bumpSeries"], 2, "Bump Chart should render model series")
@@ -1000,6 +1221,65 @@ class TestStudioBuild(unittest.TestCase):
         self.assertTrue(v3["mon"]["hasRadar"], "Compare modal missing 8-axis Radar SVG")
         for tab, m in v3["mob_tabs"].items():
             self.assertLessEqual(m["sw"], m["iw"] + 1, f"Mobile tab {tab!r} overflowed: {m}")
+
+        # --- Wave 4 assertions ---
+        w4 = res["w4"]
+        for slug in ("monitors", "gpus", "laptops", "washers"):
+            d = w4["desktop"][slug]
+            self.assertGreaterEqual(d["sweetCount"], 1, f"{slug} sweet zone must contain >= 1 model")
+            self.assertFalse(d["showStoreLinesDefault"], f"{slug} showStoreLines default must be false")
+        for slug in ("monitors", "gpus"):
+            self.assertLess(w4["desktop"][slug]["canvasTop"], 620, f"{slug} canvas should sit above the fold on 1440x900")
+        for slug in ("headphones", "mice"):
+            self.assertLess(w4["desktop"][slug]["rawMinP"], 1000, f"{slug} minP must allow < 1000 KZT items without clipping")
+
+        wi = w4["interact"]
+        self.assertFalse(wi["slInit"])
+        self.assertTrue(wi["slAfter"])
+        self.assertEqual(wi["slAriaInit"], "false")
+        self.assertEqual(wi["slAriaAfter"], "true")
+        self.assertEqual(wi["slAriaRestore"], "false")
+        self.assertIsNotNone(wi["legStore"])
+        self.assertEqual(wi["hlAfterClick"], wi["legStore"])
+        self.assertIsNone(wi["hlAfterToggle"])
+        self.assertTrue(wi["resetHiddenInit"])
+        self.assertIsNotNone(wi["z1"], "Focus sweet zone must activate zoomBox")
+        self.assertTrue(wi["resetVisibleZoomed"])
+        self.assertIsNotNone(wi["z2"], "Pan must preserve zoomBox")
+        self.assertGreater(wi["z2"]["minP"], wi["z1"]["minP"], "Drag-pan left must shift minP higher")
+        self.assertIsNone(wi["zAfterDbl"], "Double-click must reset zoomBox to null")
+        self.assertTrue(wi["resetHiddenAfterDbl"])
+        self.assertGreaterEqual(wi["ttHintContrast"], 4.5, f".tt-hint light contrast failed: {wi['ttHintContrast']}")
+        self.assertGreaterEqual(wi["greenSoftContrast"], 4.5, f"--green-ink on --card-soft light failed: {wi['greenSoftContrast']}")
+        self.assertGreaterEqual(wi["amberSoftContrast"], 4.5, f"--amber-ink on --card-soft light failed: {wi['amberSoftContrast']}")
+        self.assertGreaterEqual(wi["technodomLineContrast"], 4.5, f"--technodom light line contrast failed: {wi['technodomLineContrast']}")
+        self.assertGreaterEqual(wi["shopkzBtnContrast"], 4.5, f".btn-primary.store-shopkz light contrast failed: {wi['shopkzBtnContrast']}")
+
+        for vp_key, wm in w4["mobile"].items():
+            hm = wm["hub"]
+            mm4 = wm["mon"]
+            self.assertLessEqual(hm["sw"], hm["iw"] + 1, f"Hub overflow at {vp_key}: {hm}")
+            self.assertGreaterEqual(hm["dealCards"], 12, f"Hub deals missing at {vp_key}")
+            self.assertGreaterEqual(hm["minDrTrack"], 100, f"Hub .dr-track too narrow at {vp_key}: {hm['minDrTrack']}")
+            self.assertLessEqual(hm["heroH"], 310, f"Mobile hub hero too tall at {vp_key}: {hm['heroH']}")
+            self.assertFalse(hm["coreTruncated"], f".hs-core .l truncated at {vp_key}")
+            self.assertFalse(hm["dealsCntTruncated"], f".hub-deals-section .hub-section-cnt truncated at {vp_key}: {hm['dealsCntText']!r}")
+            self.assertRegex(hm["dealsCntText"], r"до\s*−\d+%", f"Deal discount hidden at {vp_key}: {hm['dealsCntText']!r}")
+            self.assertFalse(hm["badgeOverflow"], f".hero-badge clipped at {vp_key}")
+            self.assertFalse(hm["storesOverflow"], f".hero-stats-stores clipped at {vp_key}")
+            self.assertLessEqual(mm4["sw"], mm4["iw"] + 1, f"Monitors overflow at {vp_key}: {mm4}")
+            self.assertEqual(mm4["tabsPos"], "fixed", f"Bottom tab bar must be fixed at {vp_key}")
+            self.assertEqual(mm4["tabsRows"], 1, f"Bottom tab bar must be 1 row at {vp_key}")
+            self.assertFalse(mm4["btnClipped"], f"Bottom tab label clipped at {vp_key}")
+            self.assertEqual(mm4["smColCount"], 8, f"Small Multiples should have 8 columns at {vp_key}")
+            self.assertEqual(mm4["smRows"], 1, f"Small Multiples 8 bars must stay in 1 row at {vp_key}")
+            self.assertEqual(mm4["bumpMinW"], "960px", f"Mobile Bump Chart must stay 1:1 (960px) at {vp_key}: {mm4['bumpMinW']}")
+            self.assertGreaterEqual(mm4["bumpMinFs"], 11.0, f"Mobile Bump Chart effective font size < 11px at {vp_key}: {mm4['bumpMinFs']}")
+            self.assertTrue(mm4["bumpHintVisible"], f"Mobile Bump Chart swipe hint missing at {vp_key}")
+            self.assertGreaterEqual(mm4["scrollPadBottom"], 76, f"Missing scroll-padding-bottom at {vp_key}: {mm4['scrollPadBottom']}")
+            self.assertTrue(mm4["cmsShown"], f"#chartMobileSelection did not appear on tap at {vp_key}")
+            self.assertTrue(mm4["cmsBelow"], f"#chartMobileSelection must sit below canvas at {vp_key}")
+            self.assertTrue(mm4["ttHidden"], f"Floating .tooltip must stay hidden on mobile at {vp_key}")
 
         # --- Responsive sweep ---
         for route_path, pr in res["responsive"].items():

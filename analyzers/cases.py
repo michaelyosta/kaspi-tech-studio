@@ -56,33 +56,68 @@ def analyze_cases():
         b_low = brand.lower()
         flags = []
 
-        ff_raw = gspec(r, "computer cases*form-factor", "Форм-фактор совместимых плат", "Форм-фактор")
-        sz_raw = gspec(r, "computer cases*standard size", "Типоразмер корпуса", "Типоразмер")
+        ff_raw = gspec(r, "computer cases*form-factor", "Форм-фактор совместимых плат", "Форм-фактор плат", "Форм-фактор")
+        sz_raw = gspec(r, "computer cases*standard size", "Типоразмер корпуса", "Типоразмер", "Форм-фактор корпуса", "Тип")
         psu_loc = gspec(r, "computer cases*power supply location", "Размещение блока питания", "Расположение блока питания").lower()
-        gpu_len_raw = gspec(r, "computer cases*maximum videocard length", "Максимальная длина устанавливаемой видеокарты", "Максимальная длина видеокарты")
-        cool_h_raw = gspec(r, "computer cases*maximum cpu cooler height", "Максимальная высота процессорного кулера")
-        fans_raw = gspec(r, "computer cases*built-in fans", "Вентиляторы в комплекте", "Встроенные вентиляторы")
+        gpu_len_raw = gspec(
+            r,
+            "computer cases*maximum videocard length",
+            "Максимальная длина устанавливаемой видеокарты",
+            "Максимальная длина видеокарты, мм",
+            "Максимальная длина видеокарты",
+            "Макс. длина видеокарты, мм",
+        )
+        cool_h_raw = gspec(
+            r,
+            "computer cases*maximum cpu cooler height",
+            "Максимальная высота процессорного кулера, мм",
+            "Максимальная высота процессорного кулера",
+            "Макс. высота процессорного кулера, мм",
+        )
+        fans_raw = gspec(
+            r,
+            "computer cases*built-in fans",
+            "Вентиляторы в комплекте",
+            "Встроенные вентиляторы",
+            "Установленное охлаждение",
+            "Охлаждение корпуса в комплекте",
+            "Количество встроенных вентиляторов",
+            "Вентиляторы",
+        )
         ext_fans = " | ".join(filter(None, [
-            gspec(r, "computer cases*ext. fans space", "Места для доп. вентиляторов"),
+            gspec(r, "computer cases*ext. fans space", "Места для доп. вентиляторов", "Поддержка установки вентиляторов"),
             gspec(r, "Верхний монтажный размер радиатора СЖО"),
             gspec(r, "Фронтальный монтажный размер радиатора СЖО"),
             gspec(r, "Боковой монтажный размер радиатора СЖО"),
             gspec(r, "Поддержка верхних вентиляторов"),
             gspec(r, "Поддержка тыловых вентиляторов"),
+            gspec(r, "Поддерживаемые размеры СЖО, мм"),
+            gspec(r, "Максимальная длина радиатора СЖО, мм"),
+            gspec(r, "Места для монтажа радиатора СЖО"),
         ]))
         front_raw = " | ".join(filter(None, [
-            gspec(r, "computer cases*connectors on front panel", "Разъемы на лицевой панели", "Интерфейсы"),
+            gspec(r, "computer cases*connectors on front panel", "Разъемы на лицевой панели", "Дополнительные разъемы", "USB", "Интерфейсы"),
+            gspec(r, "Аудио разъемы"),
             ("USB Type-C: " + gspec(r, "Порты USB Type-C")) if gspec(r, "Порты USB Type-C") and gspec(r, "Порты USB Type-C").lower() not in ("нет", "false", "0") else "",
         ]))
         filt_raw = gspec(r, "computer cases*particle filter", "Пылевой фильтр", "Противопылевой фильтр").lower()
-        aio_raw = gspec(r, "computer cases*liquid cooling system installation", "Возможность установки системы жидкостного охлаждения", "Возможность установки СЖО").lower()
+        aio_raw = gspec(
+            r,
+            "computer cases*liquid cooling system installation",
+            "Возможность установки системы жидкостного охлаждения",
+            "Возможность установки СЖО",
+            "Поддержка жидкостного охлаждения",
+            "Место для установки СЖО",
+            "Максимальная длина радиатора СЖО, мм",
+        ).lower()
         win_raw = gspec(r, "computer cases*side wall window", "Материал боковой стенки", "Окно на боковой стенке").lower()
-        wt_raw = gspec(r, "computer cases*weight", "Вес")
-        mat_raw = gspec(r, "computer cases*case material", "Материал корпуса")
+        wt_raw = gspec(r, "computer cases*weight", "Вес изделия", "Вес, кг", "Вес")
+        mat_raw = gspec(r, "computer cases*case material", "Материал корпуса", "Материал")
         full = f"{title} | {ff_raw} | {sz_raw} | {fans_raw} | {ext_fans} | {front_raw} | {filt_raw}".lower()
 
-        # Filter server racks (1U/2U/4U) and massive no-brand auto-import spam!
-        is_server = sz_raw in ("1U", "2U", "3U", "4U") or any(k in t_low for k in ("rackmount", "19\"", "2u ", "4u ", "серверн"))
+        # Filter server racks (1U/2U/3U/4U) — NEVER treat model USB-suffix like "-3U" (2E Basis RD860-3U) as rackmount!
+        is_rack_title = bool(re.search(r"rackmount|19\"|серверн|(?<![a-z0-9\-])[1234]u\s", t_low))
+        is_server = sz_raw.strip().upper() in ("1U", "2U", "3U", "4U") or is_rack_title
         if is_server:
             rec_aud("server_cases_separated", title, price, f"Формат {sz_raw or 'серверный'} вынесен из десктопных корпусов")
 
@@ -121,16 +156,16 @@ def analyze_cases():
                     inc_fans = 0
             else:
                 no_paren = re.sub(r"\([^)]*\)", " ", fl_low)
-                m_out = re.findall(r"(\d+)\s*(?:x|х|×|\*|шт)", no_paren)
+                m_out = re.findall(r"(\d+)\s*(?:x|х|×|\*|шт|вентил)", no_paren)
                 if m_out:
                     inc_fans = sum(int(x) for x in m_out if int(x) <= 8)
                 else:
-                    m_in = re.findall(r"(\d+)\s*(?:x|х|×|\*|шт)", fl_low)
+                    m_in = re.findall(r"(\d+)\s*(?:x|х|×|\*|шт|вентил)", fl_low)
                     if m_in:
                         inc_fans = sum(int(x) for x in m_in if int(x) <= 8)
                     elif re.fullmatch(r"\d+", fl_low.strip()):
                         inc_fans = int(fl_low.strip())
-                    elif "120" in fl_low or "140" in fl_low or "argb" in fl_low or "rgb" in fl_low:
+                    elif fl_low.strip() in ("да", "есть", "true") or "120" in fl_low or "140" in fl_low or "argb" in fl_low or "rgb" in fl_low:
                         inc_fans = 1
         if inc_fans == 0:
             m_xf = re.search(r"(?:^|[\s\-_/])([2-6])f(?=$|[\s\-_/,+])", t_low)
@@ -156,24 +191,27 @@ def analyze_cases():
         has_filter = bool(filt_raw and filt_raw not in ("нет", "false"))
         supports_360 = (
             "360" in ext_fans.lower()
-            or ("360" in full and sz_raw not in ("Mini-Tower", "Micro-Tower", "Mini-ITX", "SFF"))
-            or (aio_raw in ("true", "есть", "да") and sz_raw in ("Midi-Tower", "Mid-Tower", "Full-Tower", "Ultra Tower", "Super-Tower") and (gpu_mm or 0) >= 360)
+            or (parse_num(aio_raw) or 0) >= 360
+            or ("360" in full and sz_raw not in ("Mini-Tower", "Mini Tower", "Micro-Tower", "Micro Tower", "Mini-ITX", "SFF"))
+            or (aio_raw in ("true", "есть", "да") and sz_raw in ("Midi-Tower", "Mid-Tower", "Mid Tower", "Full-Tower", "Full Tower", "Ultra Tower", "Super-Tower") and (gpu_mm or 0) >= 360)
         )
 
-        # Motherboard format support
+        # Motherboard format support (handle DNS "Micro-ATX, Mini-ITX, Standard-ATX"!)
         ff_up = ff_raw.upper()
-        if "E-ATX" in ff_up or "EATX" in ff_up or sz_raw in ("Full-Tower", "Ultra Tower", "Super-Tower"):
+        if "E-ATX" in ff_up or "EATX" in ff_up or sz_raw in ("Full-Tower", "Full Tower", "Ultra Tower", "Super-Tower"):
             mb_fmt = "E-ATX / ATX"
+        elif "STANDARD-ATX" in ff_up or "STANDARD ATX" in ff_up:
+            mb_fmt = "ATX"
         elif "ATX" in ff_up and "MICRO" not in ff_up and "MATX" not in ff_up and "MINI" not in ff_up:
             mb_fmt = "ATX"
         elif re.search(r"(?:^|,\s*)ATX\b", ff_up):
             mb_fmt = "ATX"
         elif "MINI-ITX" in ff_up and "MATX" not in ff_up and "MICRO" not in ff_up:
             mb_fmt = "Mini-ITX"
-        elif "MATX" in ff_up or "MICRO" in ff_up or sz_raw in ("Mini-Tower", "Micro-Tower"):
+        elif "MATX" in ff_up or "MICRO" in ff_up or sz_raw in ("Mini-Tower", "Mini Tower", "Micro-Tower", "Micro Tower"):
             mb_fmt = "microATX"
         else:
-            mb_fmt = "ATX" if sz_raw == "Midi-Tower" else "microATX"
+            mb_fmt = "ATX" if sz_raw in ("Midi-Tower", "Mid-Tower", "Mid Tower") else "microATX"
 
         # 8 orthogonal sub-scores (0..100)
         # 1. Airflow & Cooling Potential
@@ -210,6 +248,13 @@ def analyze_cases():
             seg, grp = "microATX (Компактные башни)", "microATX"
         else:
             seg, grp = "ATX (Классические)", "ATX Классик"
+
+        if gpu_mm is None:
+            flags.append("missing_gpu_len")
+        if cool_mm is None:
+            flags.append("missing_cooler_h")
+        if wt_kg is None:
+            flags.append("missing_weight")
 
         is_main = not is_server
         rat = float(r.get("rating") or 0.0)
@@ -322,6 +367,9 @@ def analyze_cases():
         "flag_text": {
             "nobrand_spam_case": "Безбрендовая спам-карточка с 0 отзывами (автоимпорт) — отсеяна",
             "case_spec_typo": "Нереалистичная высота кулера (>215 мм) в карточке — скорректировано",
+            "missing_gpu_len": "Не указана максимальная длина видеокарты в карточке",
+            "missing_cooler_h": "Не указана максимальная высота кулера CPU в карточке",
+            "missing_weight": "Не указан вес корпуса в карточке",
         },
         "audit_labels": {
             "nobrand_spam_case": "Спам-карточек «Без бренда» отсеяно",

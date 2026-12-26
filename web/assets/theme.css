@@ -27,11 +27,11 @@
   --pareto-soft: rgba(220,38,38,0.08);
   --pareto-border: rgba(220,38,38,0.24);
   --gold: #b45309;
-  --gold-ink: #b45309;
+  --gold-ink: #92400e;
   --gold-soft: rgba(180,83,9,0.08);
   --gold-border: rgba(180,83,9,0.24);
   --green: #16a34a;
-  --green-ink: #15803d;
+  --green-ink: #166534;
   --green-soft: rgba(22,163,74,0.08);
   --green-border: rgba(22,163,74,0.24);
   --purple: #6d28d9;
@@ -42,12 +42,12 @@
   --kaspi-border: rgba(220,38,38,0.24);
   --kaspi-ink: #b91c1c;
   --pareto-ink: #b91c1c;
-  --amber-ink: #b45309;
+  --amber-ink: #92400e;
   --dns: #2563eb;
   --dns-soft: rgba(37,99,235,0.08);
   --dns-border: rgba(37,99,235,0.24);
   --dns-ink: #1d4ed8;
-  --technodom: #d97706;
+  --technodom: #b45309;
   --technodom-soft: rgba(217,119,6,0.09);
   --technodom-border: rgba(217,119,6,0.26);
   --technodom-ink: #92400e;
@@ -69,6 +69,7 @@
   --tooltip-bg: rgba(20,20,21,0.96);
   --tooltip-fg: #f4f4f5;
   --tooltip-muted: #a1a1a6;
+  --tooltip-accent: #93c5fd;
   --tooltip-border: rgba(255,255,255,0.12);
   --tray-bg: #171717;
   --tray-fg: #f4f4f5;
@@ -80,9 +81,9 @@
   --modal-backdrop: rgba(20,20,21,0.52);
   --bar-track: rgba(23,23,23,0.08);
   --sweet-zone: rgba(22,163,74,0.08);
-  --sweet-zone-border: rgba(22,163,74,0.22);
-  --sweet-zone-ink: #15803d;
-  --bar-standout: #15803d;
+  --sweet-zone-border: rgba(22,163,74,0.24);
+  --sweet-zone-ink: #166534;
+  --bar-standout: #166534;
   --target-ring: #1d4ed8;
   --bar-cap: #171717;
   --chart-grid: rgba(23,23,23,0.08);
@@ -157,6 +158,7 @@
   --tooltip-bg: rgba(17,18,21,0.97);
   --tooltip-fg: #f4f4f5;
   --tooltip-muted: #9498a3;
+  --tooltip-accent: #93c5fd;
   --tooltip-border: rgba(244,244,245,0.16);
   --tray-bg: #1a1b1f;
   --tray-fg: #f4f4f5;

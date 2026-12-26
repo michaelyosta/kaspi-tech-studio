@@ -105,6 +105,14 @@ async function hashIp(ip) {
     .join("");
 }
 
+export function onRequestGet() {
+  return jsonResponse(
+    { ok: false, error: "method_not_allowed" },
+    405,
+    { Allow: "POST, OPTIONS" }
+  );
+}
+
 export function onRequestOptions(context) {
   const origin = context.request.headers.get("Origin") || "";
   if (origin && !isAllowedOrigin(origin)) {
@@ -183,6 +191,9 @@ export async function onRequestPost(context) {
   const suggestedValue = cleanStr(body.suggested_value, 240);
   const note = cleanStr(body.note, 500);
   const pageUrl = cleanStr(body.page_url, 300);
+  if (pageUrl && !/^https?:\/\//i.test(pageUrl)) {
+    return jsonResponse({ ok: false, error: "invalid_page_url" }, 400, ch);
+  }
 
   let price = null;
   if (body.price !== null && body.price !== undefined && body.price !== "") {

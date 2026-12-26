@@ -94,9 +94,10 @@ SOC_TABLE = [
     (r"helio\s*(?:g91|g88|g85|g81|g80)", 34, "Helio G85/G88"),
     (r"helio\s*(?:g37|g36|g35|g25|p35|a22)", 18, "Helio G36 (слабый)"),
     # Unisoc & Ancient Scam Chips
-    (r"(?:unisoc|unicos|unicoc)\s*(?:t820|t770)", 52, "Unisoc T820"),
-    (r"(?:unisoc|unicos|unicoc)\s*(?:t760|t750|t620)", 45, "Unisoc T760"),
-    (r"(?:unisoc|unicos|unicoc)\s*(?:t618|t616|t612|t606|t7250|t7200)", 34, "Unisoc T606/T616"),
+    (r"(?:unisoc|unicos|unicoc|tiger)(?:\s*tiger)?\s*(?:t9100|t8300|t820|t770)", 52, "Unisoc T820/T9100"),
+    (r"(?:unisoc|unicos|unicoc|tiger)(?:\s*tiger)?\s*(?:t8100|t760|t750|t620)", 45, "Unisoc T760/T8100"),
+    (r"(?:unisoc|unicos|unicoc|tiger)(?:\s*tiger)?\s*(?:t7300|t7280|t7255|t7253|t7250|t7225|t7200|t618|t616|t615|t612|t610|t606|t603)", 34, "Unisoc T606/T616"),
+    (r"(?:unisoc|unicos|unicoc|tiger)(?:\s*tiger)?\s*t310", 24, "Unisoc T310"),
     (r"sc9863|sc7731|mt6580|mt6735|mt6737|mt6739|mt6750|mt6753|mt8167|mt8765|mt8766|mt8768|allwinner|rk3326|rk3562", 14, "Бюджетный/устаревший чип"),
 ]
 SCAM_SOC_RE = re.compile(r"mt6580|mt6735|mt6737|mt6739|mt6750|mt6753|sc7731|sc9863|allwinner\s*a133|rk3326", re.I)
@@ -182,7 +183,7 @@ def analyze_smartphones():
         )
         ram_raw = gspec(r, "smartphones*smartphone ram size", "Объем оперативной памяти", "оперативной памяти")
         rom_raw = gspec(r, "smartphones*memory size", "Объем встроенной памяти", "встроенной памяти")
-        disp_tech = gspec(r, "smartphones*technology", "smartphones*display type #combined", "Технология изготовления экрана", "Технология экрана", "Дисплей")
+        disp_tech = gspec(r, "smartphones*technology", "smartphones*display type #combined", "Технология изготовления экрана", "Технология экрана", "Тип матрицы", "Дисплей")
         diag_raw = gspec(r, "smartphones*display diagonal", "Диагональ экрана (дюйм)", "Диагональ")
         res_raw = gspec(r, "smartphones*screen resolution #combined", "Разрешение экрана", "Разрешение дисплея")
         hz_raw = gspec(r, "smartphones*screen refresh rate", "Частота обновления экрана", "Частота обновления")
@@ -243,6 +244,15 @@ def analyze_smartphones():
         is_fold = any(k in t_low for k in ("fold", "flip", "razr", "mate xt", "find n", "mix fold", "magic v"))
         is_rugged = (b_low in RUGGED_BRANDS) or (bat is not None and bat >= 9000) or (wt is not None and wt >= 290)
         is_ios = "ios" in os_raw.lower() or b_low == "apple"
+
+        _is_known_budget_soc = bool(re.search(r"helio|unisoc|unicos|sc9863|sc7731|mt65|mt67|mt81|mt87|tiger\s*t|бюджетный/устаревший", soc_lbl.lower()))
+        if (not is_fold) and (not is_rugged) and _is_known_budget_soc and price >= 350000 and (
+            re.search(r"\+\s*(?:зонт|наушник|кабель|колонк|повербанк|рюкзак|сумк)|рго\b", t_low)
+            or price >= 450000
+        ):
+            is_scam = True
+            flags.append("scam_bundle_detected")
+            rec_aud("scam_bundle_detected", title, price, f"Аномально завышенная цена ({price:,} ₸) / бандл с подарками для бюджетного SoC ({soc_lbl})")
 
         # Screen score (LTPO OLED 120Hz > AMOLED 120Hz > OLED 60Hz > IPS 120Hz > IPS 60-90Hz)
         is_oled = any(k in full for k in ("oled", "amoled", "super retina", "dynamic amoled", "p-oled", "ltpo"))
@@ -528,9 +538,12 @@ def analyze_tablets():
         is_scam_bundle = bool(re.search(r"клавиатур.*мыш.*наушник|мыш.*клавиатур.*стилус|клавиатура.*стилус.*мышь", full)) and price < 120000 and not is_known_tab
         scam_brand_hay = f"{b_low} {t_low}"
         is_scam_brand_hit = (not is_known_tab) and bool(re.search(
-            r"\b(?:umiio|smart\s*x|g-vill|g-viil|modio|atouch|c\s*idea|cidea|sail|oteeto|w&o|s-color|nodizz)\b",
+            r"\b(?:umiio|smart\s*x|g-vill|g-viil|modio|atouch|c\s*idea|cidea|sail|oteeto|w&o|s-color|nodizz|"
+            r"haidiko|ozct|meiroff|speq|hero\s*x|wintouch)\b",
             scam_brand_hay,
         ))
+        if (b_low == "oem" or b_low == "без бренда") and ((ram and ram >= 16) or (rom and rom >= 1000)):
+            is_scam_brand_hit = True
         if is_scam_chip and ((ram and ram >= 6) or (rom and rom >= 128) or "5g" in net_raw.lower() or "3000x" in res_raw.lower()):
             is_scam = True
             flags.append("scam_tablet_detected")
@@ -568,18 +581,18 @@ def analyze_tablets():
         is_ipados = "ipados" in os_raw.lower() or b_low == "apple"
 
         # Screen (OLED / Mini-LED / PaperMatte / 120-144Hz / 2.5K-3K)
+        # Keep score_disp strictly hardware-driven; route suspected fake-OLED flags strictly to susp/trust.
         is_oled = any(k in full for k in ("oled", "amoled", "tandem"))
-        if is_oled and not is_known_tab and price < 120000:
-            is_oled = False
+        fake_oled_suspected = is_oled and not is_known_tab and price < 120000
+        if fake_oled_suspected:
             flags.append("scam_tablet_detected")
             rec_aud("scam_tablet_detected", title, price, f"Фейк-OLED на бюджетном ноунейм-планшете за {price:,} ₸")
-            is_scam = True
         is_pm = "papermatte" in full or "матовый" in full
         m_res = re.search(r"(\d{3,4})\s*[xх×]\s*(\d{3,4})", res_raw)
         pix = (int(m_res.group(1)) * int(m_res.group(2))) if m_res else None
         is_hi_hz = bool(re.search(r"120\s*(?:гц|hz)|144\s*(?:гц|hz)|ipad\s*pro|pro\s*m[1-5]|(?:xiaomi|redmi|poco|oneplus|honor)\s*pad\s*[6-9]|poco\s*pad|tab\s*s[89]|tab\s*s1[0-9]|matepad\s*(?:11\.5|pro|air)|magicpad|legion\s*y700|oneplus\s*pad|xiaoxin\s*pad\s*pro", full))
 
-        if is_scam:
+        if is_scam and not fake_oled_suspected:
             score_disp = 22.0
         elif is_oled:
             score_disp = 98.0 if is_hi_hz else 88.0
@@ -636,7 +649,7 @@ def analyze_tablets():
         rc_raw = r.get("reviews_count")
         rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, TABLET_BRANDS)
-        is_susp = is_scam or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
+        is_susp = is_scam or fake_oled_suspected or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
         hl_parts = []
         if is_oled: hl_parts.append("OLED")

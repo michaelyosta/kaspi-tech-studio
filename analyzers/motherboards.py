@@ -80,17 +80,32 @@ def analyze_motherboards():
         b_low = brand.lower()
         flags = []
 
-        sock_raw = gspec(r, "motherboards*socket", "Сокет")
-        chip_raw = gspec(r, "motherboards*chipset", "Чипсет Intel", "Чипсет AMD", "Чипсет")
-        ff_raw = gspec(r, "motherboards*form factor", "Форм-фактор")
-        mtype_raw = gspec(r, "motherboards*memory type", "Тип поддерживаемой памяти", "Тип памяти")
-        mslots_raw = gspec(r, "motherboards*number of memory slots", "Количество слотов памяти")
-        mfreq_raw = gspec(r, "motherboards*memory #combined", "Максимальная частота памяти (JEDEC / без разгона)", "Максимальная частота памяти", "Максимальная частота ОЗУ")
-        wifi_raw = gspec(r, "motherboards*wi-fi type", "Стандарт Wi-Fi", "Версия Wi-Fi", "Тип Wi-Fi", "Wi-Fi")
+        sock_raw = gspec(r, "motherboards*socket", "Socket", "Сокет")
+        chip_raw = gspec(r, "motherboards*chipset", "Чипсет Intel", "Чипсет AMD", "Чипсет мат. платы", "Чипсет")
+        ff_raw = gspec(r, "motherboards*form factor", "Форм-фактор", "Формат платы")
+        mtype_raw = gspec(r, "motherboards*memory type", "Тип поддерживаемой памяти", "Поддерживаемый тип памяти", "Тип памяти")
+        mslots_raw = gspec(r, "motherboards*number of memory slots", "Количество слотов памяти", "Количество разъемов для оперативной памяти")
+        mfreq_raw = gspec(
+            r,
+            "motherboards*memory #combined",
+            "Максимальная частота памяти (JEDEC / без разгона)",
+            "Максимальная частота памяти",
+            "Максимальная частота ОЗУ",
+            "Поддерживаемые частоты памяти, МГц",
+            "Поддерживаемая частота памяти, Мгц",
+            "Частота памяти",
+        )
+        mmax_raw = gspec(r, "Максимальный объем оперативной памяти, ГБ", "Максимальный объем памяти", "Maксимальный объем оперативной памяти")
+        wifi_raw = gspec(r, "motherboards*wi-fi type", "Стандарт Wi-Fi", "Версия Wi-Fi", "Тип Wi-Fi", "Поддержка Wi-Fi", "Wi-Fi")
         bt_raw = gspec(r, "motherboards*bluetooth controller", "Версия Bluetooth", "Контроллер Bluetooth", "Bluetooth")
-        eth_raw = gspec(r, "motherboards*ethernet controller", "Скорость сетевого адаптера", "Сетевой адаптер", "Сетевой контроллер", "Контроллер Ethernet")
+        eth_raw = gspec(r, "motherboards*ethernet controller", "Скорость сетевого адаптера", "Сетевой адаптер", "Сетевой контроллер", "Контроллер Ethernet", "Сеть")
+        net_extra_raw = gspec(r, "Сетевые и беспроводные коммуникации")
+        if not wifi_raw and net_extra_raw and "wi-fi" in net_extra_raw.lower():
+            wifi_raw = net_extra_raw
+        if not wifi_raw and eth_raw and re.search(r"wi-?fi", eth_raw, re.I):
+            wifi_raw = eth_raw
         sound_raw = gspec(r, "motherboards*sound", "Чипсет звукового адаптера", "Аудиокодек", "Звуковая схема", "Звук")
-        pwr_raw = gspec(r, "motherboards*power connectors", "Разъем питания процессора", "Коннекторы питания")
+        pwr_raw = gspec(r, "motherboards*power connectors", "Разъем питания процессора", "Коннектор питания процессора, pin", "Коннекторы питания")
         exp_raw = gspec(r, "motherboards*expansion slots", "Слоты расширения", "Количество слотов M.2")
         int_raw = " | ".join(filter(None, [
             gspec(r, "motherboards*internal connectors", "Внутренние коннекторы"),
@@ -99,13 +114,14 @@ def analyze_motherboards():
             gspec(r, "Внутренние USB Type-C разъемы"),
         ]))
         back_raw = " | ".join(filter(None, [
-            gspec(r, "motherboards*back panel", "Порты на задней панели", "Задняя панель"),
+            gspec(r, "motherboards*back panel", "Порты на задней панели", "Задняя панель", "Разъемы на задней панели", "Прочие разъемы на задней панели"),
             gspec(r, "Порты USB Type-A"),
             ("USB Type-C: " + gspec(r, "Порты USB Type-C")) if gspec(r, "Порты USB Type-C") and gspec(r, "Порты USB Type-C").lower() not in ("нет", "false", "0") else "",
         ]))
-        sata_raw = gspec(r, "motherboards*number of sata slots", "Количество портов SATA", "Портов SATA", "Количество разъемов SATA")
+        sata_raw = gspec(r, "motherboards*number of sata slots", "Количество портов SATA", "Портов SATA", "Количество разъемов SATA III", "Количество разъемов SATA")
         m2_direct_raw = gspec(r, "Количество разъемов M.2", "Количество слотов M.2")
-        full = f"{title} | {chip_raw} | {wifi_raw} | {eth_raw} | {sound_raw} | {back_raw} | {int_raw} | {exp_raw}".lower()
+        ssd_conn_raw = gspec(r, "Разъемы для SSD")
+        full = f"{title} | {chip_raw} | {wifi_raw} | {eth_raw} | {net_extra_raw} | {sound_raw} | {back_raw} | {int_raw} | {exp_raw} | {ssd_conn_raw}".lower()
 
         # Filter out non-PC motherboards (Canon camera boards, BTC mining boards, SBC/BGA)
         is_non_pc = (b_low == "canon") or ("btc t37" in t_low) or ("pro btc" in t_low) or (ff_raw in ("SBC",)) or ("bga" in sock_raw.lower())
@@ -178,7 +194,9 @@ def analyze_motherboards():
         is_ddr5 = "ddr5" in mtype_raw.lower() or "ddr5" in t_low or bool(re.search(r"\bd5\b", t_low)) or sock in ("AM5", "LGA1851")
         is_ddr4 = (not is_ddr5) and ("ddr4" in mtype_raw.lower() or "ddr4" in t_low or sock in ("AM4", "LGA1700", "LGA1200"))
         mslots = int(parse_num(mslots_raw) or (2 if ff_clean == "mini-ITX" else 4))
-        mfreq = parse_num(mfreq_raw)
+        freq_nums = [float(x) for x in re.findall(r"\b(\d{4,5})\b", mfreq_raw) if 800 <= float(x) <= 12000]
+        mfreq = max(freq_nums) if freq_nums else parse_num(mfreq_raw)
+        mfreq_disp = f"{int(mfreq)} МГц" if mfreq else mfreq_raw
         if is_ddr5:
             score_mem = 88.0 if mslots >= 4 else 80.0
             if mfreq and mfreq >= 7600:
@@ -204,7 +222,7 @@ def analyze_motherboards():
         has_wifi = has_wifi7 or has_wifi6 or has_wifi5
         wifi_lbl = "Wi-Fi 7" if has_wifi7 else ("Wi-Fi 6/6E" if has_wifi6 else ("Wi-Fi 5" if has_wifi5 else "Нет Wi-Fi"))
 
-        eth_low = eth_raw.lower()
+        eth_low = f"{eth_raw} | {net_extra_raw}".lower()
         if "10 гбит" in eth_low or re.search(r"(?<![.\d])10\s*g(?:bps|be|b)?\b", eth_low):
             lan_g, lan_lbl = 10.0, "10G LAN"
         elif re.search(r"(?<![.\d])5\s*(?:гбит|g(?:bps|be|b)?\b)", eth_low):
@@ -275,6 +293,11 @@ def analyze_motherboards():
         else:
             seg, grp = "Архивные (LGA1200 / 115x)", "Архивный сокет"
 
+        if not sound_raw:
+            flags.append("missing_audio")
+        if not sata_raw:
+            flags.append("missing_sata")
+
         is_main = (not is_non_pc) and (not is_server_x99)
         rat = float(r.get("rating") or 0.0)
         rc_raw = r.get("reviews_count")
@@ -293,10 +316,15 @@ def analyze_motherboards():
             hl_parts.append("PCIe 5.0")
 
         m2_disp = f"{m2_cnt}× M.2" if (m2_direct > 0 or m2_m) else f"~{m2_cnt}× M.2"
+        mem_extra = []
+        if mfreq_disp:
+            mem_extra.append(f"до {mfreq_disp}")
+        if mmax_raw:
+            mem_extra.append(f"макс. {mmax_raw}")
         sp = [
             ["Сокет и чипсет", f"{sock} · {chip}"],
             ["Класс VRM / Питание", f"{tier_lbl}" + (f" · {pwr_raw}" if pwr_raw else "")],
-            ["Память (ОЗУ)", f"{mem_lbl}" + (f" · до {mfreq_raw}" if mfreq_raw else "")],
+            ["Память (ОЗУ)", f"{mem_lbl}" + (f" · {' · '.join(mem_extra)}" if mem_extra else "")],
             ["Сеть (Wi-Fi / LAN)", f"{wifi_lbl} · {lan_lbl}"],
             ["Форм-фактор / M.2", f"{ff_clean} · {m2_disp}" + (" · PCIe 5.0" if has_pcie5 else "")],
             ["Аудио / SATA", f"{sound_raw or '—'} · SATA: {sata_raw or '—'}"],
@@ -385,6 +413,8 @@ def analyze_motherboards():
         "flag_text": {
             "non_pc_board": "Не десктопная ПК-плата (плата фотоаппарата Canon / майнинг BTC / SBC)",
             "b840_trap_note": "Чипсет AMD B840 — урезанный A620 без разгона CPU и PCIe 5.0 (лучше B650/B850)",
+            "missing_audio": "В карточке не указан аудиокодек",
+            "missing_sata": "В карточке не указано количество портов SATA",
         },
         "audit_labels": {
             "non_pc_board": "Не-ПК плат (Canon/BTC/SBC) отсеяно",

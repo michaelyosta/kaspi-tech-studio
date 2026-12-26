@@ -16,7 +16,7 @@ from .common import (
     parse_num,
     save_category_outputs,
     load_extra_store_raws,
-    format_store_summary,
+    summarize_availability,
 )
 
 VAC_TIER1 = {"dyson", "dreame", "roborock", "samsung", "lg", "bosch", "philips", "miele", "tineco", "shark", "thomas", "karcher"}
@@ -252,36 +252,60 @@ def analyze_vacuums() -> None:
         avail = str(r.get("avail") or "").strip()
         flags: list[str] = []
 
-        raw_type = gspec(r, "Тип").lower()
-        is_mop_only = "электрошвабра" in raw_type
+        raw_type = gspec(r, "Тип", "Тип пылесоса").lower()
+        t_low = title.lower()
+        is_mop_only = "электрошвабра" in raw_type or "электрошвабр" in t_low or bool(re.search(r"\b(?:fc\s*7|ewm\s*2)\b", t_low))
+        is_window_cleaner = (
+            "стеклоочист" in raw_type
+            or "мойщик окон" in raw_type
+            or "стеклоочист" in t_low
+            or "мойщик окон" in t_low
+            or bool(re.search(r"\bwv\s*\d\b", t_low))
+        )
         if is_mop_only:
             flags.append("electric_mop_separated")
             rec_aud("electric_mop_separated", title, price, "Электрошвабра отделена от вертикальных пылесосов")
+        elif is_window_cleaner:
+            flags.append("window_cleaner_separated")
+            rec_aud("window_cleaner_separated", title, price, "Стеклоочиститель отделён от вертикальных пылесосов")
 
-        is_cordless = is_yes(gspec(r, "Беспроводной")) or "аккумулятор" in gspec(r, "Тип питания").lower()
-        pa = parse_num(gspec(r, "Сила всасывания"))
-        suction_w = parse_num(gspec(r, "Мощность всасывания"))
-        power_w = parse_num(gspec(r, "Потребляемая мощность"))
-        max_min = parse_num(gspec(r, "Максимальное время работы от аккумулятора", "Время работы от аккумулятора", "Время автономной работы", "Время работы"))
+        power_src = gspec(r, "Источник питания", "Тип подключения", "Тип питания", "Тип аккумулятора").lower()
+        is_cordless = (
+            is_yes(gspec(r, "Беспроводной"))
+            or ("аккумулятор" in power_src or "беспровод" in power_src or "li-ion" in power_src)
+        ) and ("сеть" not in power_src and "от сети" not in power_src)
+        pa_raw = gspec(r, "Сила всасывания", "Мощность всасывания, Па")
+        pa = parse_num(pa_raw)
+        if pa is None:
+            mw_raw = gspec(r, "Мощность всасывания")
+            if "па" in mw_raw.lower() or "pa" in mw_raw.lower():
+                pa = parse_num(mw_raw)
+        suction_w = parse_num(gspec(r, "Мощность всасывания, аВт", "Мощность всасывания, Вт"))
+        if suction_w is None:
+            mw_raw = gspec(r, "Мощность всасывания")
+            if mw_raw and "па" not in mw_raw.lower() and "pa" not in mw_raw.lower():
+                suction_w = parse_num(mw_raw)
+        power_w = parse_num(gspec(r, "Потребляемая мощность", "Максимальная потребляемая мощность, Вт", "Потребляемая мощность, Вт"))
+        max_min = parse_num(gspec(r, "Максимальное время работы от аккумулятора", "Время работы от аккумулятора", "Время автономной работы", "Время работы, мин", "Время работы"))
         removable_bat = is_yes(gspec(r, "Съемный аккумулятор"))
         bat_cnt = int(round(parse_num(gspec(r, "Количество аккумуляторов")) or 0)) or None
         cord_m = parse_num(gspec(r, "Длина сетевого шнура"))
 
-        fine_filter = gspec(r, "Фильтр тонкой очистки")
+        fine_filter = gspec(r, "Фильтр тонкой очистки", "Выходной фильтр", "Фильтрация")
         filt_type = gspec(r, "Тип фильтрации")
-        bin_l = parse_num(gspec(r, "Емкость пылесборника"))
-        wt_kg = parse_num(gspec(r, "Вес"))
+        bin_l = parse_num(gspec(r, "Емкость пылесборника", "Объем пылесборника, л", "Объем пылесборника"))
+        wt_kg = parse_num(gspec(r, "Вес пылесоса", "Вес изделия", "Вес, кг", "Вес"))
         handheld = is_yes(gspec(r, "Отсоединяемый ручной пылесос"))
         display = is_yes(gspec(r, "Дисплей"))
-        tube = gspec(r, "Труба всасывания")
-        tube_mat = gspec(r, "Материал трубы всасывания")
+        tube = gspec(r, "Труба всасывания", "Тип трубки")
+        tube_mat = gspec(r, "Материал трубы всасывания", "Материал трубки", "Тип трубки")
 
-        turbo = is_yes(gspec(r, "Турбощетка в комплекте"))
-        led = is_yes(gspec(r, "Подсветка зоны уборки"))
+        turbo = is_yes(gspec(r, "Турбощетка в комплекте", "Турбощетка"))
+        led = is_yes(gspec(r, "Подсветка зоны уборки", "LED-подсветка зоны уборки"))
         clean_type = gspec(r, "Тип уборки")
-        nozzles = gspec(r, "Насадки в комплекте")
+        nozzles = gspec(r, "Насадки в комплекте", "Комплектация и насадки", "Насадки и аксессуары", "Насадки")
         view_kind = gspec(r, "Вид")
-        noise_db = parse_num(gspec(r, "Уровень шума"))
+        noise_db = parse_num(gspec(r, "Уровень шума, дБ", "Уровень шума"))
 
         charger_type = gspec(r, "Тип зарядного устройства")
         station_purpose = gspec(r, "Назначение станции самоочистки")
@@ -310,6 +334,9 @@ def analyze_vacuums() -> None:
         if is_mop_only:
             seg = "Электрошвабры"
             grp = "Электрошвабра"
+        elif is_window_cleaner:
+            seg = "Стеклоочистители"
+            grp = "Стеклоочиститель"
         elif station_purpose:
             seg = "Моющие со станцией"
             grp = "Со станцией"
@@ -338,8 +365,9 @@ def analyze_vacuums() -> None:
             ["Турбощетка / LED", f"{'есть' if turbo else 'нет'} · LED: {'есть' if led else 'нет'}"],
             ["Шум", f"{noise_db:g} дБ" if noise_db else "не указано"],
             ["Станция / хранение", station_purpose or charger_type or storage or "не указано"],
-            ["Наличие (DNS)", avail or "не указано"],
         ]
+        if avail:
+            sp.append(["Наличие (DNS)", avail])
 
         rec: dict[str, Any] = {
             "id": str(r["id"]),
@@ -349,8 +377,8 @@ def analyze_vacuums() -> None:
             "p": price,
             "st": store,
             "avail": avail,
-            "subcat": "Электрошвабра" if is_mop_only else ("Аккумуляторный" if is_cordless else "Проводной"),
-            "main": not is_mop_only,
+            "subcat": "Электрошвабра" if is_mop_only else ("Стеклоочиститель" if is_window_cleaner else ("Аккумуляторный" if is_cordless else "Проводной")),
+            "main": not (is_mop_only or is_window_cleaner),
             "seg": seg,
             "grp": grp,
             "tr": tr,
@@ -449,6 +477,7 @@ def analyze_vacuums() -> None:
         },
         "flag_text": {
             "electric_mop_separated": "Электрошвабра отделена от вертикальных пылесосов",
+            "window_cleaner_separated": "Стеклоочиститель отделён от вертикальных пылесосов",
             "missing_suction_spec": "Сила всасывания (Па / Вт) не указана — использована потребляемая мощность",
             "missing_runtime": "Время автономной работы не указано",
             "missing_weight": "Вес устройства не указан",
@@ -456,6 +485,7 @@ def analyze_vacuums() -> None:
         "audit_labels": {
             "out_of_stock_separated": "Нет в наличии / аналоги / без цены (исключено)",
             "electric_mop_separated": "Электрошвабр отделено",
+            "window_cleaner_separated": "Стеклоочистителей отделено",
             "missing_suction_spec": "Без указанных Па/Вт всасывания",
             "missing_runtime": "Без времени работы от АКБ",
             "missing_weight": "Без указанного веса",
@@ -465,11 +495,10 @@ def analyze_vacuums() -> None:
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    in_store = sum(1 for r in records if "в наличии" in str(r.get("avail") or "").lower())
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": summarize_availability(records, raw),
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

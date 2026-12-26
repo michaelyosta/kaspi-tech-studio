@@ -13,11 +13,14 @@ Uses only the Python standard library.
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -129,6 +132,7 @@ def validate_studio_dir(
     studio_dir: Path | str,
     *,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+    exact_0644: bool = False,
 ) -> list[Path]:
     """Validate SPA studio output before staging and return publishable files."""
     studio_path = Path(studio_dir)
@@ -159,11 +163,16 @@ def validate_studio_dir(
 
     temp_artifacts: list[str] = []
     oversized: list[str] = []
+    bad_perms: list[str] = []
     for entry in sorted(studio_path.rglob("*")):
         rel = entry.relative_to(studio_path).as_posix()
         if entry.name.startswith(TEMP_FILE_PREFIXES):
             temp_artifacts.append(rel)
         if entry.is_file():
+            mode = entry.stat().st_mode & 0o777
+            bad_mode = (mode != 0o644) if exact_0644 else ((mode & 0o111) != 0 or (mode & 0o444) != 0o444 or (mode & 0o002) != 0)
+            if bad_mode:
+                bad_perms.append(f"{rel} ({oct(mode)})")
             size = entry.stat().st_size
             if size > max_file_bytes:
                 size_mib = size / (1024 * 1024)
@@ -174,10 +183,55 @@ def validate_studio_dir(
         raise ValueError(
             f"Temporary artifact(s) found in {studio_path}: {', '.join(temp_artifacts)}"
         )
+    if bad_perms:
+        raise ValueError(
+            f"File(s) with non-0o644 permissions in {studio_path}: {', '.join(bad_perms)}"
+        )
     if oversized:
         raise ValueError(
             f"File(s) exceed Cloudflare Pages safety limit in {studio_path}: {', '.join(oversized)}"
         )
+
+    redirects_text = (studio_path / "_redirects").read_text(encoding="utf-8")
+    for raw_line in redirects_text.splitlines():
+        norm = " ".join(raw_line.split())
+        if not norm or norm.startswith("#"):
+            continue
+        if norm == "/index.html / 301" or norm == "/* /index.html 200":
+            raise ValueError(f"Forbidden redirect rule in _redirects: {norm}")
+
+    headers_text = (studio_path / "_headers").read_text(encoding="utf-8")
+    csp_match = re.search(r"^\s*Content-Security-Policy:\s*(.+)$", headers_text, re.I | re.M)
+    if not csp_match:
+        raise ValueError("Missing Content-Security-Policy header in _headers")
+    csp_val = csp_match.group(1)
+    script_src_match = re.search(r"(?:^|;)\s*script-src\s+([^;]+)", csp_val, re.I)
+    if script_src_match:
+        script_src = script_src_match.group(1)
+        if "'unsafe-inline'" in script_src.lower():
+            raise ValueError("Forbidden 'unsafe-inline' in script-src CSP directive in _headers")
+    else:
+        script_src = ""
+    index_html_text = (studio_path / "index.html").read_text(encoding="utf-8")
+    for inline_m in re.finditer(r"<script>([\s\S]*?)</script>", index_html_text, re.I):
+        digest = hashlib.sha256(inline_m.group(1).encode("utf-8")).digest()
+        expected_hash = f"'sha256-{base64.b64encode(digest).decode('ascii')}'"
+        if expected_hash not in script_src:
+            raise ValueError(
+                f"Inline <script> CSP SHA-256 hash mismatch in _headers: missing {expected_hash}"
+            )
+
+    report_js_text = (studio_path / "functions" / "api" / "report.js").read_text(encoding="utf-8")
+    allowed_m = re.search(r"ALLOWED_CATEGORIES\s*=\s*new\s+Set\s*\(\s*\[([\s\S]*?)\]\s*\)", report_js_text)
+    if allowed_m:
+        js_slugs = set(re.findall(r'"([a-z0-9_]+)"|\'([a-z0-9_]+)\'', allowed_m.group(1)))
+        report_slugs = {a or b for a, b in js_slugs}
+        expected_set = set(EXPECTED_CATEGORY_SLUGS)
+        if report_slugs != expected_set:
+            raise ValueError(
+                f"ALLOWED_CATEGORIES mismatch in studio/functions/api/report.js: "
+                f"missing={sorted(expected_set - report_slugs)}, extra={sorted(report_slugs - expected_set)}"
+            )
 
     parsed_data: dict[str, dict] = {}
     all_json_paths = (
@@ -467,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         print(f"[3/4] Validating {studio_dir} ...")
-        validate_studio_dir(studio_dir)
+        validate_studio_dir(studio_dir, exact_0644=True)
 
         with tempfile.TemporaryDirectory(prefix="kaspi_publish_") as tmp_dir:
             staging_dir = Path(tmp_dir) / "site"

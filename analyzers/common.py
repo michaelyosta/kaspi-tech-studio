@@ -149,7 +149,8 @@ def load_raw(slug: str) -> list[dict[str, Any]]:
 
 
 _EXTRA_MARKDOWN_USED_RE = re.compile(
-    r"\(sn:|уцен|витрин|\brdu\b|б/у|\bused\b|refurb|восстановлен|дефект|после\s+ремонта",
+    r"\(sn:|уцен|витрин|\brdu\b|б/у|\bused\b|refurb|восстановлен|дефект|после\s+ремонта|"
+    r"\b(?:demo|демо)\b|выставоч|демонстрацион|экспозицион|open[\s-]?box|second[\s-]?hand|некондиц|без\s+коробк",
     re.I,
 )
 
@@ -278,9 +279,50 @@ def gspec(rec: dict, *keys: str) -> str:
 def parse_num(val: str | None) -> float | None:
     if not val:
         return None
-    s = str(val).replace("\xa0", " ").replace(" ", "")
+    s = str(val).replace("\xa0", " ").replace("\u202f", " ").replace(" ", "")
     m = re.search(r"(\d+(?:[.,]\d+)?)", s)
     return float(m.group(1).replace(",", ".")) if m else None
+
+
+def parse_weight_g(
+    val: str | None,
+    *,
+    bare_kg_max: float = 5.0,
+    g_as_kg_below: float = 0.0,
+) -> float | None:
+    """Parse weight string into grams, converting kg/кг (and bare/mistyped < threshold values) × 1000."""
+    if not val:
+        return None
+    s = str(val).replace("\xa0", " ").replace("\u202f", " ").strip().lower()
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(кг|kg|гр|gr|г|g)?(?![a-zа-яё])", s)
+    if not m:
+        return None
+    v = float(m.group(1).replace(",", "."))
+    if v <= 0:
+        return None
+    unit = m.group(2) or ""
+    if unit in ("кг", "kg"):
+        return v * 1000.0
+    if not unit and v < bare_kg_max:
+        return v * 1000.0
+    if unit in ("г", "g", "гр", "gr") and g_as_kg_below > 0 and v < g_as_kg_below:
+        return v * 1000.0
+    return v
+
+
+def summarize_availability(records: list[dict[str, Any]], raw_records: list[dict[str, Any]]) -> str:
+    """Format honest availability summary separating DNS ('в наличии'/'под заказ') from other stores."""
+    prefix = format_store_summary(raw_records)
+    dns_recs = [r for r in records if str(r.get("st") or "") == "DNS-Shop.kz"]
+    other_recs = [r for r in records if str(r.get("st") or "") != "DNS-Shop.kz"]
+    if dns_recs and other_recs:
+        dns_now = sum(1 for r in dns_recs if "в наличии" in str(r.get("avail") or "").lower())
+        dns_later = len(dns_recs) - dns_now
+        return f"{prefix}DNS: {dns_now} в наличии, {dns_later} под заказ · остальные магазины: {len(other_recs)} в продаже"
+    if dns_recs:
+        dns_now = sum(1 for r in dns_recs if "в наличии" in str(r.get("avail") or "").lower())
+        return f"{prefix}{dns_now} в наличии, {len(dns_recs) - dns_now} под заказ"
+    return f"{prefix}{len(other_recs)} в продаже"
 
 
 def parse_int_from(val: str | None, pattern: str) -> int | None:
@@ -319,14 +361,17 @@ def compute_spec_confidence(rec: dict[str, Any]) -> tuple[str, int, str]:
     total_sp = len(sp) or 1
     empty_sp = 0
     partial_missing = 0
+    dash_segments = 0
     heuristic_hits = 0
 
     for _, val in sp:
         vs = str(val or "").strip()
         vl = vs.lower()
+        row_dashes = len(re.findall(r"(?:^|[\s·(/,:])—(?=$|[\s·)/,;])", vs))
+        dash_segments += row_dashes
         if not vs or vl in ("—", "-", "нет данных", "не указано", "не указано / нет") or re.fullmatch(r"[—\-·\s/]+", vs):
             empty_sp += 1
-        elif "не указано" in vl or "— · —" in vl or "неизвестн" in vl:
+        elif "не указано" in vl or "— · —" in vl or "неизвестн" in vl or vs.count("—") >= 2:
             empty_sp += 1
         elif "· —" in vs or "— ·" in vs or "? кн." in vl:
             partial_missing += 1
@@ -354,6 +399,8 @@ def compute_spec_confidence(rec: dict[str, Any]) -> tuple[str, int, str]:
 
     score = 96
     score -= min(38, empty_sp * 11 + partial_missing * 5)
+    if dash_segments >= 2 or empty_sp >= 2:
+        score = min(score, 79)  # >=2 absent '—' segments in sp can never be 'high'
     if missing_flags:
         score -= min(30, len(missing_flags) * 10)
         if len(missing_flags) >= 2:

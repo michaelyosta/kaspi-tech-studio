@@ -16,6 +16,7 @@ from .common import (
     make_mkey,
     parse_int_from,
     parse_num,
+    parse_weight_g,
     save_category_outputs,
     load_extra_store_raws,
     format_store_summary,
@@ -75,7 +76,7 @@ def analyze_mice():
         stype = gspec(r, "mice*type", "Тип сенсора")
         smodel = gspec(r, "mice*sensor model", "Модель сенсора")
         dpi_raw = gspec(r, "mice*sensitivity", "Максимальное разрешение датчика", "Разрешение датчика", "Разрешение оптического сенсора")
-        wt_raw = gspec(r, "mice*weight", "Вес")
+        wt_raw = gspec(r, "mice*weight", "Вес", "Вес изделия")
         keys_raw = gspec(r, "mice*number of keys", "Общее количество кнопок", "Количество клавиш")
         power = gspec(r, "mice*power", "Источник питания")
         vert = gspec(r, "mice*vertical mouse", "Вертикальная мышь").lower() in ("true", "да", "есть")
@@ -86,8 +87,16 @@ def analyze_mice():
         add = gspec(r, "mice*additionally", "Дополнительно", "Особенности")
         full = f"{title} | {smodel} | {stype} | {iface} | {poll_spec} | {add}".lower()
 
-        is_bundle = gset or any(k in t_low for k in ("набор", "комплект", "мышь + клавиатура", "мышь и коврик"))
-        is_other = any(k in t_low for k in ("трекбол", "trackball", "тачпад", "trackpad", "презентер", "3dconnexion", "spacemouse"))
+        is_bundle = (
+            gset
+            or any(k in t_low for k in ("набор", "комплект", "мышь + клавиатура", "мышь и коврик", "мышь+коврик", "мышь + коврик"))
+            or bool(re.search(r"\+\s*коврик|с\s+ковриком", t_low))
+        )
+        is_other = any(k in t_low for k in ("трекбол", "trackball", "тачпад", "trackpad", "презентер", "3dconnexion", "spacemouse", "держатель провода", "держатель кабеля", "bungee"))
+        is_spam_listing = bool(re.search(r"\b(?:uotra|umtra)\b|paw\s*8385|\bmchose\s+a\d\s+[yw]\d\b", t_low))
+        if is_spam_listing:
+            flags.append("spam_listing_detected")
+            rec_aud("spam_listing_detected", title, price, "Признаки спам-карточки / выдуманной модели или сенсора (PAW 8385 / UOTRA / UMTRA)")
         is_main = not (is_bundle or is_other)
         if is_bundle:
             audit_c["bundles_separated"] += 1
@@ -97,7 +106,7 @@ def analyze_mice():
         dpi = parse_num(dpi_raw)
         if dpi and (dpi < 200 or dpi > 50000):
             dpi = None
-        wt = parse_num(wt_raw)
+        wt = parse_weight_g(wt_raw, bare_kg_max=5.0, g_as_kg_below=5.0)
         if wt and (wt < 20 or wt > 400):
             wt = None
         keys = parse_num(keys_raw)
@@ -122,14 +131,14 @@ def analyze_mice():
 
         if sensor_sc is None:
             if dpi:
-                if dpi >= 16000 and (brand.lower() in MICE_BRANDS or price >= 18000):
+                if dpi >= 16000 and brand.lower() in MICE_BRANDS:
                     sensor_sc = 82.0
                     sensor_lbl = f"Оптика {int(dpi)} DPI"
-                elif dpi >= 16000 and price < 10000:
+                elif dpi >= 16000:
                     sensor_sc = 54.0
                     sensor_lbl = f"Неподтв. {int(dpi)} DPI"
                     flags.append("dpi_unverified")
-                    rec_aud("dpi_unverified", title, price, f"Заявлено {int(dpi)} DPI на бюджетной мыши без модели сенсора")
+                    rec_aud("dpi_unverified", title, price, f"Заявлено {int(dpi)} DPI без модели сенсора у не-профильного бренда")
                 elif dpi >= 6000:
                     sensor_sc = 66.0
                     sensor_lbl = f"{int(dpi)} DPI"
@@ -259,7 +268,7 @@ def analyze_mice():
         rc_raw = r.get("reviews_count")
         rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, MICE_BRANDS)
-        is_susp = (not r.get("_ok")) or (brand.lower() == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
+        is_susp = is_spam_listing or (not r.get("_ok")) or (brand.lower() == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
         hl_parts = []
         if polling >= 4000:
@@ -392,7 +401,7 @@ def analyze_keyboards():
         conn = gspec(r, "keyboards*connection", "Тип подключения", "Подключение")
         iface = gspec(r, "keyboards*interface", "Интерфейс подключения")
         keys_raw = gspec(r, "keyboards*number of keys", "Общее количество клавиш", "Количество клавиш")
-        wt_raw = gspec(r, "keyboards*weight", "Вес клавиатуры", "Вес")
+        wt_raw = gspec(r, "keyboards*weight", "Вес клавиатуры", "Вес", "Вес изделия")
         layout = gspec(r, "keyboards*keyboard layout", "Язык раскладки", "Раскладка")
         low_prof = gspec(r, "keyboards*low-profile keyboard", "Низкопрофильные клавиши", "Низкопрофильная").lower() in ("true", "да", "есть")
         numpad = gspec(r, "keyboards*numpad", "Цифровой блок").lower() in ("true", "да", "есть")
@@ -412,9 +421,16 @@ def analyze_keyboards():
         is_bundle = (
             gset
             or any(k in t_low for k in ("набор", "комплект", "клавиатура + мышь", "с мышью", "combo", "комбо"))
-            or bool(re.search(r"\+\s*мыш|в\s+комплекте.{0,25}мыш|мыш\w*.{0,20}в\s+комплекте", t_add_low))
+            or bool(re.search(r"\+\s*(?:мыш|коврик)|в\s+комплекте.{0,25}мыш|мыш\w*.{0,20}в\s+комплекте", t_add_low))
         )
-        is_acc = any(k in t_low for k in ("кейкап", "keycap", "свитч", "переключател", "подставка под запяст", "нумпад", "numpad", "чехол-клавиатура", "чехол с клавиатур"))
+        is_acc = (
+            any(k in t_low for k in ("кейкап", "keycap", "свитч", "переключател", "нумпад", "numpad", "цифровой блок", "чехол-клавиатура", "чехол с клавиатур"))
+            or ktype.strip().lower() in ("цифровой блок", "подставка")
+            or (
+                bool(re.search(r"(?:подставка|упор)\s+(?:под|для)\s+(?:запяст|рук)", t_low))
+                and not bool(re.search(r"клавиатур\w*.*(?:подставк|упор)", t_low))
+            )
+        )
         is_main = not (is_bundle or is_acc)
         if is_bundle:
             audit_c["bundles_separated"] += 1
@@ -422,8 +438,8 @@ def analyze_keyboards():
             audit_c["accessories_separated"] += 1
 
         keys = parse_num(keys_raw)
-        wt = parse_num(wt_raw)
-        if wt and wt < 50:
+        wt = parse_weight_g(wt_raw, bare_kg_max=5.0, g_as_kg_below=5.0)
+        if wt and (wt < 50 or wt > 4000):
             wt = None
 
         # Switch class detection (Hall Effect Magnetic > Custom Mech > Standard Mech > Scissor > Membrane)
@@ -680,6 +696,60 @@ def analyze_keyboards():
     save_category_outputs("keyboards", cfg, records, audit)
 
 
+_HP_NON_HOUR_UNITS_RE = re.compile(r"мач|mah|\b(?:г|гр|кг|мм|см|м|%|дб|ом|гц|вт|w|дн(?:ей|я)?)\b", re.I)
+_HP_HOUR_VALUE_RE = re.compile(
+    r"(\d+(?:[.,]\d+)?)\s*[-\s]?(?:ч(?:ас(?:а|ов|оа|овое)?)?\.?|h)(?![а-яa-z])",
+    re.I,
+)
+_HP_MIN_VALUE_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:мин(?:ут(?:а|ы)?)?\.?)(?![а-яa-z])", re.I)
+_HP_BARE_NUM_RE = re.compile(
+    r"^\s*(?:(?:до|от)\s*)?(\d+(?:[.,]\d+)?)(?:\s*(?:[-–—+]|до)\s*\d+(?:[.,]\d+)?)?\+?\s*$",
+    re.I,
+)
+_HP_STANDBY_CLAUSE_RE = re.compile(r"ожидани|standby|\bвремя\s+зарядк|\bскорость\s+зарядк|\bполная\s+зарядк|\bч\.?\s+зарядк", re.I)
+_HP_INLINE_STANDBY_RE = re.compile(r"\d+(?:[.,]\d+)?\s*(?:ч(?:ас(?:а|ов)?)?\.?|мин(?:ут)?\.?|дн(?:ей|я)?)\s+в\s+режиме\s+ожидания", re.I)
+
+
+def _parse_headphone_hours(op_raw: str) -> float | None:
+    """Extract active battery hours from op_raw, ignoring standby, charging duration, mAh/grams, and model digits."""
+    if not op_raw:
+        return None
+    txt = _HP_INLINE_STANDBY_RE.sub(" ", str(op_raw).strip())
+    low = txt.lower().replace("ё", "е")
+    if not low or re.fullmatch(r"(?:не\s+огранич\w*|нет|—|-|none|no|0)", low):
+        return None
+    parts = re.split(r"(?:(?<!\d),|,(?!\d)|[;\n]+|\.(?=\s|$)|\s+(?:и|and)\s+)", txt)
+    hour_candidates: list[float] = []
+    min_candidates: list[float] = []
+    for part in parts:
+        pl = part.lower().replace("ё", "е").strip()
+        if not pl or _HP_STANDBY_CLAUSE_RE.search(pl):
+            continue
+        if _HP_NON_HOUR_UNITS_RE.search(pl) and not _HP_HOUR_VALUE_RE.search(pl) and not _HP_MIN_VALUE_RE.search(pl):
+            continue
+        for m in _HP_HOUR_VALUE_RE.finditer(pl):
+            val = float(m.group(1).replace(",", "."))
+            if val > 0:
+                hour_candidates.append(val)
+        if not hour_candidates:
+            for m in _HP_MIN_VALUE_RE.finditer(pl):
+                val = float(m.group(1).replace(",", ".")) / 60.0
+                if val > 0:
+                    min_candidates.append(val)
+    if hour_candidates:
+        hrs = hour_candidates[0]
+    elif min_candidates:
+        hrs = min_candidates[0]
+    else:
+        bm = _HP_BARE_NUM_RE.match(low)
+        if not bm:
+            return None
+        hrs = float(bm.group(1).replace(",", "."))
+    if hrs <= 0 or hrs > 200:
+        return None
+    return round(hrs, 1)
+
+
 def analyze_headphones():
     kaspi_raw = load_raw("headphones")
     dns_raw = load_extra_store_raws("headphones")
@@ -704,17 +774,20 @@ def analyze_headphones():
         b_low = brand.lower()
         flags = []
 
-        form = gspec(r, "headphones*form", "Тип конструкции", "Вид")
+        form = gspec(r, "headphones*form", "Тип конструкции", "Тип наушников", "Вид")
         htype = gspec(r, "headphones*type", "Тип излучателей", "Тип")
         purp = gspec(r, "headphones*purpose", "Назначение")
         if not purp and gspec(r, "Игровые наушники").lower() in ("да", "есть", "true"):
             purp = "игровые"
-        conn = gspec(r, "headphones*connection", "Способ передачи сигнала", "Тип соединения", "Подключение")
+        conn = " ".join(filter(None, [
+            gspec(r, "headphones*connection", "Способ передачи сигнала", "Тип соединения", "Тип подключения", "Подключение"),
+            gspec(r, "Тип беспроводного подключения", "Интерфейс беспроводного подключения"),
+        ]))
         acoust = gspec(r, "headphones*acoustic design type", "Тип акустического оформления", "Тип акустического")
-        anc_raw = gspec(r, "headphones*active noise cancellation system", "Система активного шумоподавления", "шумоподавления")
+        anc_raw = gspec(r, "headphones*active noise cancellation system", "Система активного шумоподавления", "Активное шумоподавление")
         imp_raw = gspec(r, "headphones*impedance", "Сопротивление (импеданс) (Ом)", "Сопротивление", "Импеданс")
-        wt_raw = gspec(r, "headphones*weight", "Вес")
-        op_raw = gspec(r, "headphones*operation time", "Время работы (с зарядным кейсом)", "Время работы на одном заряде", "Время работы")
+        wt_raw = gspec(r, "headphones*weight", "Вес", "Вес изделия")
+        op_raw = gspec(r, "headphones*operation time", "Время работы (с зарядным кейсом)", "Время работы на одном заряде", "Время автономной работы", "Время работы")
         hires = gspec(r, "headphones*hires audio", "Hi-Res Audio").lower() in ("true", "да", "есть")
         mic = gspec(r, "headphones*microphone", "Микрофон").lower() in ("true", "да", "есть")
         jack = gspec(r, "headphones*headphone jack", "Разъем для подключения к устройству", "Разъем наушников")
@@ -748,20 +821,48 @@ def analyze_headphones():
             flags.append("replica_suspected")
             rec_aud("replica_suspected", title, price, "Признаки реплики/копии бренда по цене или продавцу")
 
-        # Separate accessories / earpads
-        is_acc = any(k in t_low for k in ("амбушюр", "чехол для", "кейс для", "кабель для", "насадки для"))
+        # Separate accessories / earpads / stands / speaker or tablet bundles / replacement frames / BT adapters
+        is_acc = (
+            any(k in t_low for k in ("амбушюр", "чехол для", "кейс для", "кабель для", "насадки для", "сменная оправа", "аудиоочк", "replacement kit"))
+            or bool(re.search(
+                r"(?:подставка|держатель)\s+для\s+наушник|^подставка\b|"
+                r"\+\s*(?:портативн\w*\s+колонк|jbl\s*go\s*4|колонк\w*|honor\s+pad|redmi\s+pad|xiaomi\s+pad|mi\s+pad|galaxy\s+tab|ipad|huawei\s+matepad|lenovo\s+tab|планшет)|"
+                r"\bkz-az\d+\b|\bадаптер\s+(?:черный|белый|bluetooth|bt)\b",
+                t_low,
+            ))
+        )
         is_main = not is_acc
         if is_acc:
             audit_c["accessories_separated"] += 1
 
         is_wl = "беспровод" in conn.lower() or "радиоканал" in conn.lower() or "bluetooth" in full or "tws" in full or "2.4" in full or "airpods max" in t_low
-        has_anc = anc_raw.lower() in ("true", "да", "есть") or bool(re.search(
-            r"\banc\b|шумоподав|active\s*noise|airpods\s*(pro|max|4\s*active)|wh-1000xm|wf-1000xm|"
+        anc_raw_low = anc_raw.strip().lower()
+        known_anc_model = bool(re.search(
+            r"airpods\s*(?:pro|max|4\s*active)|wh-1000xm|wf-1000xm|"
             r"quietcomfort|qc\s*ultra|momentum\s*[34]|freebuds\s*pro|enco\s*buds\s*3\s*pro|"
             r"cmf\s*buds\s*2\s*pro|redmi\s*buds\s*[3456]\s*pro|buds\s*[23]\s*pro|buds3\s*pro|"
             r"space\s*(?:q45|one)|liberty\s*4|wh950nb",
-            full,
+            t_low,
         ))
+        if anc_raw_low in ("true", "да", "есть"):
+            has_anc = True
+        elif anc_raw_low in ("false", "нет", "0", "no", "отсутствует"):
+            if known_anc_model and "arctis nova pro" not in t_low:
+                has_anc = True
+                flags.append("anc_rescued")
+                audit_c["anc_rescued"] = audit_c.get("anc_rescued", 0) + 1
+            else:
+                has_anc = False
+        else:
+            anc_hay = re.sub(
+                r"пассивн\w*\s+шумоподав\w*|шумоподав\w*\s+микрофон\w*|микрофон\w*\s+с\s+шумоподав\w*|интеллектуальн\w*\s+шумоподав\w*|\benc\b",
+                " ",
+                full,
+            )
+            has_anc = known_anc_model or bool(re.search(
+                r"\banc\b|активн\w*\s+шумоподав|active\s*noise",
+                anc_hay,
+            ))
         if not is_wl and "arctis nova pro" in t_low:
             has_anc = False
         has_24g = bool(re.search(r"2\.4\s*(?:ghz|ггц)|радиоканал|lightspeed|slipstream|hyperspeed|донгл|dongle", full))
@@ -825,7 +926,7 @@ def analyze_headphones():
             score_audio = 15.0
         elif is_flagship_audio or is_planar:
             score_audio = 96.0 if (is_planar or has_ldac or is_open or "xm5" in t_low or "xm6" in t_low or "max" in t_low or "ultra" in t_low or "momentum 4" in t_low) else 92.0
-        elif is_mid_audio or (b_low in AUDIOPHILE_BRANDS and price >= 25000):
+        elif is_mid_audio or (b_low in AUDIOPHILE_BRANDS and not is_budget_brand):
             score_audio = min(86.0, 76.0 + (8.0 if (has_ldac or hires) else 0.0) + (6.0 if (is_hybrid or is_open) else 0.0))
         elif b_low in AUDIO_BRANDS and not is_budget_brand:
             score_audio = min(76.0, 66.0 + (7.0 if (has_ldac or hires) else 0.0))
@@ -851,8 +952,10 @@ def analyze_headphones():
         else:
             score_anc = 36.0
 
-        # 3. Battery
-        hrs = parse_num(op_raw)
+        # 3. Battery (wired headphones have no battery; reject mAh / grams / standby / >200h outliers)
+        hrs = _parse_headphone_hours(op_raw) if is_wl else None
+        if is_wl and op_raw and hrs is None and re.search(r"\d", op_raw):
+            flags.append("battery_outlier_ignored")
         if not is_wl:
             score_bat = 74.0
         elif hrs:
@@ -886,7 +989,7 @@ def analyze_headphones():
         score_mic = 25.0 if not mic else (90.0 if (is_flagship_audio and is_wl) else (86.0 if (is_gaming or "выдвижн" in full or "съемн" in full) else (76.0 if (is_mid_audio or has_anc) else 58.0)))
 
         # 6. Comfort & build
-        wt = parse_num(wt_raw)
+        wt = parse_weight_g(wt_raw, bare_kg_max=5.0, g_as_kg_below=1.0)
         has_ipx = bool(re.search(r"ip[x56]\d|влагозащит|водозащит", full)) or (is_in_ear and is_flagship_audio)
         score_comf = 78.0 if is_flagship_audio else (68.0 if is_mid_audio else 56.0)
         if is_in_ear and has_ipx:
@@ -1022,6 +1125,7 @@ def analyze_headphones():
         },
         "flag_text": {
             "replica_suspected": "Подозрение на реплику/копию (несоответствие бренда или цены)",
+            "battery_outlier_ignored": "Некорректная автономность в карточке (мАч / ожидание / >200 ч) — отброшено",
         },
         "audit_labels": {
             "replica_suspected": "Подозрений на реплики отсеяно", "duplicates_flagged": "Дублей карточек помечено",
@@ -1040,7 +1144,7 @@ def analyze_headphones():
     save_category_outputs("headphones", cfg, records, audit)
 
 
-TMR_MODELS = re.compile(r"\btmr\b|cyclone\s*2|tarantula|super\s*nova|blitz\s*2|ultimate\s*2\b|vader\s*5|apex\s*5|g7\s*pro|kk3\s*max", re.I)
+TMR_MODELS = re.compile(r"\btmr\b|cyclone\s*2|tarantula|super\s*nova|blitz\s*2|ultimate\s*2(?!\.\d)\b|vader\s*5|apex\s*5|g7\s*pro|kk3\s*max", re.I)
 HALL_MODELS = re.compile(r"hall\s*effect|холл|vader\s*[34]|apex\s*[34]|direwolf|g7\s*(se|he)|nova\s*lite|kaleid|g8\s*galileo|ultimate\s*2c|ultimate\s*c|easysmx\s*(x05|x10|x15|x20|d05|m15)|machenike\s*g[35]|gulikit|kingkong|kk[23]|manba\s*one|thunderobot\s*g|rainbow\s*2|mobapad|mamba", re.I)
 
 def analyze_controllers():
@@ -1069,6 +1173,8 @@ def analyze_controllers():
         flags = []
 
         ctype = gspec(r, "controllers*controller type", "Тип контроллера", "Тип")
+        dev_type = gspec(r, "Тип устройства")
+        stick_type = gspec(r, "Тип стиков")
         conn = " ".join(filter(None, [
             gspec(r, "controllers*connection", "Тип подключения", "Подключение"),
             gspec(r, "Интерфейс беспроводного подключения"),
@@ -1077,12 +1183,13 @@ def analyze_controllers():
         compat = gspec(r, "controllers*compatibility", "Поддерживаемые платформы", "Совместимость")
         btns_raw = gspec(r, "controllers*buttons number", "Количество кнопок")
         power = gspec(r, "controllers*power", "controllers*powering the device", "Питание", "Емкость аккумулятора")
+        sensors_raw = gspec(r, "Встроенные датчики")
         feats = " | ".join(filter(None, [
             gspec(r, "controllers*features", "Особенности"),
             ("Доп. лепестки" if gspec(r, "Дополнительные лепестки").lower() in ("да", "есть", "true") else ""),
             ("Адаптивные триггеры" if gspec(r, "Адаптивные триггеры").lower() in ("да", "есть", "true") else ""),
             ("Док-станция" if gspec(r, "Док-станция в комплекте").lower() in ("да", "есть", "true") else ""),
-            gspec(r, "Встроенные датчики") if gspec(r, "Встроенные датчики").lower() not in ("", "нет", "false") else "",
+            sensors_raw if sensors_raw.lower() not in ("", "нет", "false") else "",
         ]))
         wheel_d = gspec(r, "controllers*steering wheel diameter", "Диаметр руля")
         full = f"{title} | {ctype} | {conn} | {compat} | {feats}".lower()
@@ -1101,10 +1208,21 @@ def analyze_controllers():
             flags.append("replica_suspected")
             rec_aud("replica_suspected", title, price, "Подозрение на неоригинальную копию DualShock/DualSense/Xbox")
 
-        is_wheel = (subcat == "Руль") or "руль" in ctype.lower() or "руль" in t_low or bool(wheel_d) or any(k in t_low for k in ("g29", "g920", "g923", "moza", "thrustmaster t", "pxn v", "педал", "кпп", "shifter"))
+        is_wheel = (
+            (subcat == "Руль")
+            or "руль" in ctype.lower()
+            or "руль" in t_low
+            or bool(wheel_d)
+            or any(k in t_low for k in ("g29", "g920", "g923", "moza", "thrustmaster t", "pxn v", "педал", "кпп", "shifter", "wheelbase", "рулев", "simagic", "handbrake", "hydraulic"))
+        )
         is_flight = "джойстик" in ctype.lower() and any(k in full for k in ("авиа", "hotas", "штурвал", "flight", "vkb", "t.16000", "warthog"))
         is_mobile = any(k in t_low for k in ("backbone", "kishi", "g8", "x2s", "x2 pro", "x3", "телескоп", "для смартфона", "для телефона", "триггер", "кулер"))
-        is_acc = any(k in t_low for k in ("накладк", "насадки", "чехол", "стикер", "триггеры для pubg", "напальчник", "крепление", "подставка для руля", "кокпит"))
+        is_acc = (
+            any(k in t_low for k in ("накладк", "насадки", "чехол", "стикер", "триггеры для pubg", "напальчник", "крепление", "подставка для руля", "кокпит", "haptic control box", "mounting brackets"))
+            or dev_type.strip().lower() in ("зарядное устройство", "подставка", "крепление")
+            or t_low.startswith("приставк")
+            or bool(re.search(r"зарядн\w*\s+устройств|зарядн\w*\s+станц|подставк\w*\s+для\s+клавиатур|игров\w*\s+приставк|inversion\s*kit|набор\s+для\s+смены\s+типа\s+креплен", t_low))
+        )
         is_main = not (is_acc or is_wheel or is_flight)
         if is_wheel or is_flight:
             audit_c["wheels_separated"] += 1
@@ -1112,23 +1230,28 @@ def analyze_controllers():
             audit_c["accessories_separated"] += 1
 
         # Sticks & Triggers (TMR > Hall Effect > DualSense Adaptive > Official OEM > Generic)
-        is_tmr = bool(TMR_MODELS.search(full))
-        is_hall = bool(HALL_MODELS.search(full)) or is_tmr
+        stick_low = stick_type.lower()
+        factory_tmr = "tmr" in stick_low
+        factory_hall = factory_tmr or ("холл" in stick_low) or ("hall" in stick_low)
+        is_tmr = factory_tmr or bool(TMR_MODELS.search(full))
+        is_hall = factory_hall or bool(HALL_MODELS.search(full)) or is_tmr
         is_dualsense = "dualsense" in t_low and not is_replica
         is_official_xbox = (b_low in ("microsoft", "xbox") or "xbox" in t_low) and not is_replica and b_low in CTRL_BRANDS
         is_switch_pro = "nintendo" in b_low and "pro" in t_low
 
         if is_tmr:
             stick_lbl, score_stick = "TMR стики (топ анти-дрифт)", 100.0
-            flags.append("hall_tmr_rescued")
-            rec_aud("hall_tmr_rescued", title, price, "Обнаружены TMR-стики нового поколения (нулевой дрифт)")
+            if not factory_tmr:
+                flags.append("hall_tmr_rescued")
+                rec_aud("hall_tmr_rescued", title, price, "Обнаружены TMR-стики нового поколения (нулевой дрифт)")
         elif is_hall:
             stick_lbl, score_stick = "Hall-Effect (анти-дрифт)", 92.0
-            flags.append("hall_tmr_rescued")
-            rec_aud("hall_tmr_rescued", title, price, "Обнаружены стики/триггеры на датчиках Холла")
+            if not factory_hall:
+                flags.append("hall_tmr_rescued")
+                rec_aud("hall_tmr_rescued", title, price, "Обнаружены стики/триггеры на датчиках Холла")
         elif is_dualsense:
             stick_lbl, score_stick = "Адаптивные триггеры", 82.0
-        elif is_official_xbox or is_switch_pro or (b_low in CTRL_BRANDS and price >= 18000):
+        elif is_official_xbox or is_switch_pro or (b_low in CTRL_BRANDS and not is_replica):
             stick_lbl, score_stick = "Фирменные ALPS", 70.0
         elif is_wheel:
             is_dd = any(k in full for k in ("direct drive", "moza", "r3", "r5", "r9", "r12", "fanatec", "simagic", "t818"))
@@ -1142,7 +1265,7 @@ def analyze_controllers():
         is_wired_only = ("проводн" in conn_l and "беспровод" not in conn_l and "комбинир" not in conn_l)
         is_wl = (not is_wired_only) and ("беспровод" in conn_l or "комбинир" in conn_l or bool(re.search(r"wireless|bluetooth|2\.4|\bbt\b", full)))
         has_24g = any(k in full for k in ("2.4", "донгл", "радиоканал", "адаптер", "vader", "apex", "cyclone", "ultimate", "kk3", "x10", "x20", "blitz", "g7 pro", "tarantula", "super nova"))
-        is_1000hz = bool(re.search(r"1000\s*(?:hz|гц)|2000\s*(?:hz|гц)|vader\s*[45]|apex\s*[45]|g7\s*pro|tarantula|super\s*nova|cyclone\s*2|blitz\s*2|ultimate\s*2", full))
+        is_1000hz = bool(re.search(r"1000\s*(?:hz|гц)|2000\s*(?:hz|гц)|vader\s*[45]|apex\s*[45]|g7\s*pro|tarantula|super\s*nova|cyclone\s*2|blitz\s*2|ultimate\s*2(?!\.\d)\b", full))
         if is_wl and has_24g and is_1000hz:
             conn_lbl, score_conn = "2.4 ГГц (1000 Гц) + BT", 100.0
         elif is_wl and has_24g:

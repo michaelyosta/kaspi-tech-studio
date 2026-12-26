@@ -127,23 +127,37 @@ export function mountHub(root, { manifest, navigate } = {}) {
   const topDeals = Array.isArray(manifest?.top_deals) ? manifest.top_deals : [];
   const catLabelBySlug = new Map(categories.map((c) => [c.slug, stripEmoji(c.label || c.title || c.slug)]));
   const storeShortLine = activeStoreNames.map((s) => getStoreMeta(s).short).join(" · ");
+  const pluralStores = (n) => {
+    const m100 = Math.abs(n) % 100;
+    const m10 = m100 % 10;
+    if (m100 >= 11 && m100 <= 14) return "магазинов";
+    if (m10 === 1) return "магазин";
+    if (m10 >= 2 && m10 <= 4) return "магазина";
+    return "магазинов";
+  };
+  const maxDealSavePct = topDeals.length
+    ? Math.max(...topDeals.map((d) => Number(d.save_pct) || 0))
+    : 0;
+  const effStoreCount = storeCount || 2;
 
   const dealsSectionHtml = topDeals.length ? `
     <section class="hub-deals-section" id="hubDealsSection" aria-label="Находки дня: перекосы цен между магазинами">
       <div class="hub-section-head">
         <h2>${uiSvg("radar", 16)} Находки дня: одна модель, разная цена</h2>
-        <span class="hub-section-cnt">${esc(storeShortLine || "Сравнение магазинов")} · до −${esc(fmtInt(Math.max(...topDeals.map((d) => Number(d.save_pct) || 0))))}%</span>
+        <span class="hub-section-cnt"><span class="hs-l-full">${esc(storeShortLine || "Сравнение магазинов")} · </span><span class="hs-l-short">${esc(fmtInt(effStoreCount))} ${pluralStores(effStoreCount)} · </span>до −${esc(fmtInt(maxDealSavePct))}%</span>
       </div>
       <div class="deal-radar-grid">
-        ${topDeals.slice(0, 8).map((dl) => {
+        ${topDeals.slice(0, 12).map((dl) => {
           const maxP = Math.max(Number(dl.dear_p) || 1, Number(dl.cheap_p) || 1);
           const cheapW = Math.max(14, Math.round((Number(dl.cheap_p) / maxP) * 100));
           const cm = getStoreMeta(dl.cheap_store);
           const dm = getStoreMeta(dl.dear_store);
           const catName = catLabelBySlug.get(dl.slug) || dl.slug;
-          const href = `/${esc(dl.slug)}?item=${encodeURIComponent(dl.cheap_id || "")}`;
+          const rawDealSlug = String(dl.slug || "");
+          const safeDealSlug = /^[a-z0-9_]+$/.test(rawDealSlug) ? rawDealSlug : "";
+          const href = safeDealSlug ? `/${safeDealSlug}?item=${encodeURIComponent(dl.cheap_id || "")}` : "#";
           return `
-            <a class="deal-radar-card" href="${href}" data-nav="${href}">
+            <a class="deal-radar-card" href="${esc(href)}"${safeDealSlug ? ` data-nav="${esc(href)}"` : ""}>
               <div class="dr-top">
                 <span class="dr-cat">${esc(catName)}</span>
                 <span class="dr-pct mono">−${esc(fmtInt(dl.save_pct))}%</span>
@@ -179,19 +193,24 @@ export function mountHub(root, { manifest, navigate } = {}) {
     return `<span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;"><span class="sdot" style="background:${sm.color};"></span>${esc(sm.short)}</span>`;
   }).join('<span style="opacity:0.45;">+</span>');
 
-  const heroStats = [
-    `<div class="hs"><div class="v">${esc(fmtInt(catCount))}</div><div class="l">категорий в 4 группах</div></div>`,
-    `<div class="hs"><div class="v">${esc(fmtInt(totals.clean || 0))}</div><div class="l">чистых из ${esc(fmtInt(totals.analyzed || 0))}</div></div>`,
+  const heroStatsCore = [
+    `<div class="hs hs-core"><div class="v">${esc(fmtInt(catCount))}</div><div class="l"><span class="hs-l-full">категорий в ${esc(fmtInt(groups.length))} группах</span><span class="hs-l-short">категорий</span></div></div>`,
+    `<div class="hs hs-core"><div class="v">${esc(fmtInt(totals.clean || 0))}</div><div class="l"><span class="hs-l-full">чистых из ${esc(fmtInt(totals.analyzed || 0))}</span><span class="hs-l-short">чистых карточек</span></div></div>`,
+    `<div class="hs hs-core"><div class="v">${esc(fmtInt(totals.pareto || 0))}</div><div class="l"><span class="hs-l-full">лидеров Парето</span><span class="hs-l-short">на Парето</span></div></div>`,
+  ].join("");
+
+  const heroStatsExtra = [
     ...activeStoreNames.map((s) => {
       const sm = getStoreMeta(s);
       const val = Number(storeTotals[s] || 0);
-      return `<div class="hs"><div class="v hs-${esc(storeClsSuffix(s))}">${esc(fmtInt(val))}</div><div class="l"><span class="sdot" style="background:${sm.color};vertical-align:1px;margin-right:4px;"></span>${esc(sm.name)}</div></div>`;
+      return `<div class="hs hs-chip"><div class="v hs-${esc(storeClsSuffix(s))}">${esc(fmtInt(val))}</div><div class="l"><span class="sdot" style="background:${sm.color};vertical-align:1px;margin-right:4px;"></span><span class="hs-l-full">${esc(sm.name)}</span><span class="hs-l-short">${esc(sm.short)}</span></div></div>`;
     }),
-    `<div class="hs"><div class="v">${esc(fmtInt(totals.pareto || 0))}</div><div class="l">точек на границах Парето</div></div>`,
     discountedTotal > 0
-      ? `<div class="hs"><div class="v">${esc(fmtInt(discountedTotal))}</div><div class="l">моделей со скидкой</div></div>`
-      : `<div class="hs"><div class="v">${esc(fmtInt(totals.errors || 0))}</div><div class="l">ошибок и скама отсеяно</div></div>`,
-  ].filter(Boolean).join("");
+      ? `<div class="hs hs-chip"><div class="v">${esc(fmtInt(discountedTotal))}</div><div class="l"><span class="hs-l-full">моделей со скидкой</span><span class="hs-l-short">скидок</span></div></div>`
+      : `<div class="hs hs-chip"><div class="v">${esc(fmtInt(totals.errors || 0))}</div><div class="l"><span class="hs-l-full">ошибок и скама отсеяно</span><span class="hs-l-short">отсеяно</span></div></div>`,
+  ].join("");
+
+  const heroStats = `<div class="hero-stats-core">${heroStatsCore}</div><div class="hero-stats-stores">${heroStatsExtra}</div>`;
 
   const groupPills = [
     `<button type="button" class="hub-group-pill active" data-group="ALL">Все <span class="hub-cnt">${esc(fmtInt(categories.length))}</span></button>`,
@@ -204,9 +223,9 @@ export function mountHub(root, { manifest, navigate } = {}) {
     <div class="view-hub">
       <section class="hero">
         <div class="hero-inner">
-          <div class="hero-badge">${heroStoreBadge}<span style="opacity:0.45;">·</span>pareto.showalove.ru</div>
+          <div class="hero-badge">${heroStoreBadge}<span class="hero-badge-domain"><span style="opacity:0.45;margin-right:6px;">·</span>pareto.showalove.ru</span></div>
           <h1>Точка, где заканчивается переплата</h1>
-          <p>Сравниваем реальные характеристики, а не витринные скидки. ${esc(fmtInt(catCount))} категорий, ${esc(fmtInt(storeCount || 2))} магазинов, независимые линии Парето по каждому магазину, перекосы цен и честный аудит каждой карточки.</p>
+          <p><span class="hs-l-full">Сравниваем реальные характеристики, а не витринные скидки. ${esc(fmtInt(catCount))} категорий, ${esc(fmtInt(effStoreCount))} ${pluralStores(effStoreCount)}, независимые линии Парето по каждому магазину, перекосы цен и честный аудит каждой карточки.</span><span class="hs-l-short">Реальные характеристики по ${esc(fmtInt(catCount))} категориям и ${esc(fmtInt(effStoreCount))} ${(effStoreCount % 10 === 1 && effStoreCount % 100 !== 11) ? "магазину" : "магазинам"} РК — без рекламы и витринных скидок.</span></p>
           <div class="hero-stats" id="heroStats">${heroStats}</div>
         </div>
       </section>

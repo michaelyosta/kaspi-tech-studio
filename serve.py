@@ -61,6 +61,28 @@ SINGLE_HTML_REDIRECT_RE = re.compile(r"^/([a-z0-9_]+)\.html$")
 HIDDEN_METADATA_NAMES = frozenset({"_redirects", "_headers"})
 ALLOWED_REPORT_REASONS = frozenset({"price_outdated", "wrong_spec", "duplicate", "scam_spam", "other"})
 MAX_REPORT_BODY_BYTES = 8192
+ALLOWED_EXACT_ORIGINS = frozenset({
+    "https://pareto.showalove.ru",
+    "https://bench.showalove.ru",
+    "https://kaspi-tech-studio.pages.dev",
+})
+
+
+def _is_allowed_origin(origin: str) -> bool:
+    if not origin:
+        return True
+    if origin in ALLOWED_EXACT_ORIGINS:
+        return True
+    try:
+        parsed = urlsplit(origin)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "https" and host.endswith(".kaspi-tech-studio.pages.dev"):
+            return True
+        if parsed.scheme in {"http", "https"} and host in {"127.0.0.1", "localhost"}:
+            return True
+    except ValueError:
+        return False
+    return False
 
 DEFAULT_SECURITY_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
@@ -314,15 +336,71 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
             else:
                 self._send_404(head_only=head_only)
 
-        def _send_json(self, status: HTTPStatus, payload: dict) -> None:
+        def _send_json(self, status: HTTPStatus, payload: dict, extra_headers: dict[str, str] | None = None) -> None:
             raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            self._send_bytes(
-                status,
-                raw,
-                content_type="application/json; charset=utf-8",
-                cache_control="no-store",
-                head_only=False,
-            )
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self._write_security_headers()
+                self.send_header("Cache-Control", "no-store")
+                if extra_headers:
+                    for hk, hv in extra_headers.items():
+                        self.send_header(hk, hv)
+                self.end_headers()
+                if raw:
+                    self.wfile.write(raw)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def _cors_headers(self, origin: str) -> dict[str, str]:
+            if not origin or not _is_allowed_origin(origin):
+                return {}
+            return {
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Methods": "POST, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type",
+                "Access-Control-Max-Age": "86400",
+                "Vary": "Origin",
+            }
+
+        def _read_request_body(self) -> tuple[bytes | None, HTTPStatus | None, str | None]:
+            te = (self.headers.get("Transfer-Encoding") or "").lower()
+            if "chunked" in te:
+                buf = bytearray()
+                while True:
+                    size_line = self.rfile.readline(1024)
+                    if not size_line:
+                        return None, HTTPStatus.BAD_REQUEST, "invalid_json"
+                    try:
+                        chunk_size = int(size_line.split(b";", 1)[0].strip(), 16)
+                    except ValueError:
+                        return None, HTTPStatus.BAD_REQUEST, "invalid_json"
+                    if chunk_size == 0:
+                        while True:
+                            trailer = self.rfile.readline(1024)
+                            if not trailer or trailer in (b"\r\n", b"\n"):
+                                break
+                        break
+                    if chunk_size < 0 or len(buf) + chunk_size > MAX_REPORT_BODY_BYTES:
+                        return None, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "payload_too_large"
+                    chunk = self.rfile.read(chunk_size)
+                    if len(chunk) != chunk_size:
+                        return None, HTTPStatus.BAD_REQUEST, "invalid_json"
+                    buf.extend(chunk)
+                    crlf = self.rfile.read(2)
+                    if crlf not in (b"\r\n", b"\n"):
+                        return None, HTTPStatus.BAD_REQUEST, "invalid_json"
+                if not buf:
+                    return None, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "payload_too_large"
+                return bytes(buf), None, None
+            try:
+                content_len = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                return None, HTTPStatus.BAD_REQUEST, "invalid_length"
+            if content_len <= 0 or content_len > MAX_REPORT_BODY_BYTES:
+                return None, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "payload_too_large"
+            return self.rfile.read(content_len), None, None
 
         def do_GET(self) -> None:
             self._dispatch(head_only=False)
@@ -330,55 +408,92 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
         def do_HEAD(self) -> None:
             self._dispatch(head_only=True)
 
+        def do_OPTIONS(self) -> None:
+            split = urlsplit(self.path)
+            if unquote(split.path) != "/api/report":
+                self._send_404(head_only=False)
+                return
+            origin = self.headers.get("Origin") or ""
+            if origin and not _is_allowed_origin(origin):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "forbidden_origin"})
+                return
+            try:
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self._write_security_headers()
+                self.send_header("Cache-Control", "no-store")
+                for hk, hv in self._cors_headers(origin).items():
+                    self.send_header(hk, hv)
+                self.end_headers()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
         def do_POST(self) -> None:
             split = urlsplit(self.path)
             raw_path = unquote(split.path)
             if raw_path != "/api/report":
                 self._send_404(head_only=False)
                 return
+            origin = self.headers.get("Origin") or ""
+            if origin and not _is_allowed_origin(origin):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "forbidden_origin"})
+                return
+            ch = self._cors_headers(origin)
             ct = (self.headers.get("Content-Type") or "").lower()
             if "application/json" not in ct:
-                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"ok": False, "error": "invalid_content_type"})
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"ok": False, "error": "invalid_content_type"}, ch)
                 return
             try:
-                content_len = int(self.headers.get("Content-Length") or "0")
-            except ValueError:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_length"})
-                return
-            if content_len <= 0 or content_len > MAX_REPORT_BODY_BYTES:
-                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"ok": False, "error": "payload_too_large"})
-                return
-            try:
-                raw_body = self.rfile.read(content_len)
-                body = json.loads(raw_body.decode("utf-8"))
+                raw_body, err_status, err_code = self._read_request_body()
+                if err_status is not None:
+                    self._send_json(err_status, {"ok": False, "error": err_code}, ch)
+                    return
+                body = json.loads((raw_body or b"").decode("utf-8"))
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_json"})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_json"}, ch)
                 return
             if not isinstance(body, dict):
-                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_payload"})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_payload"}, ch)
                 return
             if isinstance(body.get("website"), str) and body["website"].strip():
-                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_request"})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_request"}, ch)
                 return
-            category = str(body.get("category") or "").strip()
-            item_id = str(body.get("item_id") or "").strip()
-            item_title = str(body.get("item_title") or "").strip()
-            reason = str(body.get("reason") or "").strip()
+            raw_cat = body.get("category")
+            raw_item_id = body.get("item_id")
+            raw_item_title = body.get("item_title")
+            raw_reason = body.get("reason")
+            if not all(isinstance(v, str) for v in (raw_cat, raw_item_id, raw_item_title, raw_reason)):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_payload"}, ch)
+                return
+            category = raw_cat.strip()
+            item_id = raw_item_id.strip()
+            item_title = raw_item_title.strip()
+            reason = raw_reason.strip()
             if category not in LEGACY_HTML_SLUGS:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_category"})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_category"}, ch)
                 return
             if not item_id or not item_title:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "missing_item"})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "missing_item"}, ch)
                 return
             if reason not in ALLOWED_REPORT_REASONS:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_reason"})
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_reason"}, ch)
                 return
+            page_url = body.get("page_url")
+            if page_url is not None:
+                if not isinstance(page_url, str) or (page_url.strip() and not re.match(r"^https?://", page_url.strip(), re.I)):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid_page_url"}, ch)
+                    return
             store = getattr(self.server, "received_reports", None)
+            lock = getattr(self.server, "reports_lock", None)
             report_id = 1
             if isinstance(store, list):
-                report_id = len(store) + 1
-                store.append({**body, "id": report_id})
-            self._send_json(HTTPStatus.CREATED, {"ok": True, "id": report_id})
+                if lock is not None:
+                    with lock:
+                        report_id = len(store) + 1
+                        store.append({**body, "id": report_id})
+                else:
+                    report_id = len(store) + 1
+                    store.append({**body, "id": report_id})
+            self._send_json(HTTPStatus.CREATED, {"ok": True, "id": report_id}, ch)
 
     return StudioRequestHandler
 
@@ -390,6 +505,7 @@ class _StudioHTTPServer(ThreadingHTTPServer):
     def __init__(self, server_address, RequestHandlerClass):
         super().__init__(server_address, RequestHandlerClass)
         self.received_reports: list[dict] = []
+        self.reports_lock = threading.Lock()
 
 
 def _format_base_url(host: str, port: int) -> str:

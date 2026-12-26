@@ -16,7 +16,7 @@ from .common import (
     parse_num,
     save_category_outputs,
     load_extra_store_raws,
-    format_store_summary,
+    summarize_availability,
 )
 
 TV_TIER1 = {"lg", "samsung", "sony", "philips", "panasonic"}
@@ -72,9 +72,9 @@ def _score_res_diag(res: str, diag: float | None) -> float:
     rl = (res or "").lower()
     if "8k" in rl or "7680" in rl:
         res_sc = 100.0
-    elif "4k" in rl or "3840" in rl or "2160" in rl:
+    elif "4k" in rl or "3840" in rl or "2160" in rl or "ultra hd" in rl or "uhd" in rl:
         res_sc = 86.0
-    elif "fullhd" in rl or "full hd" in rl or "1920" in rl:
+    elif "fullhd" in rl or "full hd" in rl or "fhd" in rl or "1920" in rl or "1080" in rl:
         res_sc = 54.0
     elif "hd" in rl or "1366" in rl:
         res_sc = 28.0
@@ -309,24 +309,69 @@ def analyze_tvs() -> None:
             flags.append("smart_monitor_separated")
             rec_aud("smart_monitor_separated", title, price, "Смарт-монитор вынесен из основного рейтинга ТВ")
 
-        backlight = gspec(r, "Тип подсветки экрана", "Технология")
-        ext_tech = gspec(r, "Расширенная технология экрана", "Технология")
+        backlight = gspec(r, "Тип подсветки экрана", "Технология", "Тип телевизора")
+        ext_tech = gspec(r, "Расширенная технология экрана", "Технология", "Тип телевизора")
         matrix = gspec(r, "Тип матрицы")
-        diag = parse_num(gspec(r, "Диагональ экрана (дюйм)", "Диагональ экрана", "Диагональ"))
+        diag_raw = gspec(r, "Диагональ экрана (дюйм)", "Диагональ экрана", "Диагональ экрана, см", "Диагональ")
+        m_in = re.search(r"(\d{2}(?:[.,]\d)?)\s*[\"'″”]", diag_raw)
+        if m_in:
+            diag = float(m_in.group(1).replace(",", "."))
+        else:
+            d_num = parse_num(diag_raw)
+            if d_num and "см" in diag_raw.lower() and d_num > 80 and not re.search(r"дюйм|inch", diag_raw, re.I):
+                diag = round(d_num / 2.54, 1)
+            else:
+                diag = d_num
+        extra_text = " | ".join(filter(None, [
+            gspec(r, "Особенности"),
+            gspec(r, "Видео"),
+            gspec(r, "Дополнительно"),
+        ]))
         res = gspec(r, "Разрешение экрана", "Максимальное разрешение", "Разрешение")
-        hz_val = parse_num(gspec(r, "Частота обновления экрана", "Частота обновления дисплея", "Частота обновления"))
+        if not res:
+            res_hay = f"{title} | {extra_text}".lower()
+            if re.search(r"\b8k\b|7680\s*[xх×]\s*4320", res_hay):
+                res = "7680x4320 (8K)"
+            elif re.search(r"\b4k\b|3840\s*[xх×]\s*2160|\buhd\b|ultra\s*hd", res_hay):
+                res = "3840x2160 (4K UHD)"
+            elif re.search(r"full\s*hd|\bfhd\b|1920\s*[xх×]\s*1080", res_hay):
+                res = "1920x1080 (Full HD)"
+            elif re.search(r"\bhd\s*ready\b|1366\s*[xх×]\s*768|1280\s*[xх×]\s*720", res_hay):
+                res = "1366x768 (HD)"
+        hz_val = parse_num(gspec(r, "Частота обновления экрана", "Частота обновления дисплея", "Частота обновления, Гц", "Частота обновления"))
+        if hz_val is None and extra_text:
+            m_hz = re.search(r"\b(50|60|100|120|144|165|240)\s*(?:гц|hz)\b", extra_text.lower())
+            if m_hz:
+                hz_val = float(m_hz.group(1))
         hz = int(round(hz_val)) if hz_val else None
         max_hz_note = gspec(r, "Максимальная частота обновления экрана")
 
-        has_hdr = is_yes(gspec(r, "Поддержка HDR"))
         hdr_tech = gspec(r, "Технология HDR", "Формат HDR")
+        if not hdr_tech and extra_text:
+            hdr_hits = []
+            for lbl, pat in (("Dolby Vision", r"dolby\s*vision"), ("HDR10+", r"hdr10\s*\+|hdr10\s*plus"), ("HDR10", r"hdr10(?!\s*\+|\s*plus)"), ("HLG", r"\bhlg\b")):
+                if re.search(pat, extra_text, re.I):
+                    hdr_hits.append(lbl)
+            if hdr_hits:
+                hdr_tech = ", ".join(hdr_hits)
+        has_hdr = is_yes(gspec(r, "Поддержка HDR")) or bool(hdr_tech)
         nits = parse_num(gspec(r, "Яркость"))
+        if nits is None and extra_text:
+            m_nits = re.search(r"\b(\d{3,4})\s*(?:нит|кд/м|cd/m)", extra_text.lower())
+            if m_nits:
+                nits = float(m_nits.group(1))
         dimming = gspec(r, "Технология затемнения")
         contrast = parse_num(gspec(r, "Контрастность"))
 
         hdmi_ver = gspec(r, "Версия HDMI")
+        if not hdmi_ver and extra_text and re.search(r"hdmi\s*2\.1", extra_text, re.I):
+            hdmi_ver = "HDMI 2.1"
         hdmi_cnt = int(round(parse_num(gspec(r, "Количество HDMI портов", "Количество HDMI", "HDMI")) or 0)) or None
         hdmi_feats = gspec(r, "Функции и технологии HDMI")
+        if not hdmi_feats and extra_text:
+            hf_hits = [k for k in ("VRR", "ALLM", "eARC") if re.search(rf"\b{k}\b", extra_text, re.I)]
+            if hf_hits:
+                hdmi_feats = ", ".join(hf_hits)
         is_gaming_flag = is_yes(gspec(r, "Игровой телевизор", "Игровой режим"))
 
         os_name = gspec(r, "Операционная система")
@@ -337,9 +382,23 @@ def analyze_tvs() -> None:
         wifi = gspec(r, "Стандарт Wi-Fi", "Поддержка Wi-Fi")
         cast = gspec(r, "Беспроводная передача мультимедиа")
 
-        audio_w = parse_num(gspec(r, "Мощность звука"))
-        has_sub = is_yes(gspec(r, "Сабвуфер"))
-        audio_tech = gspec(r, "Технология звука", "Технологии улучшения звука", "Улучшенный звук")
+        audio_w = parse_num(gspec(r, "Мощность звука", "Мощность звуковой системы", "Выходная мощность аудио-системы"))
+        if audio_w is None:
+            _raw_sbn = r.get("specs_by_name") or {}
+            _mw_exact = _raw_sbn.get("Мощность, Вт")
+            if _mw_exact:
+                audio_w = parse_num(str(_mw_exact))
+        audio_tech = " ".join(filter(None, [
+            gspec(r, "Технология звука", "Технологии улучшения звука"),
+            gspec(r, "Аудио"),
+        ]))
+        if audio_w is None and audio_tech:
+            _m_sp = re.search(r"(\d+(?:[.,]\d+)?)\s*вт\s*\+\s*(\d+(?:[.,]\d+)?)\s*вт", audio_tech.lower())
+            if _m_sp:
+                audio_w = float(_m_sp.group(1).replace(",", ".")) + float(_m_sp.group(2).replace(",", "."))
+        if audio_w is not None and audio_w < 4:
+            audio_w = None
+        has_sub = is_yes(gspec(r, "Сабвуфер", "Встроенный сабвуфер"))
         surround = is_yes(gspec(r, "Объемное звучание"))
         warranty = gspec(r, "Гарантия продавца", "Гарантия продавца / производителя")
 
@@ -363,7 +422,12 @@ def analyze_tvs() -> None:
             rec_aud("missing_hdmi_ver", title, price, "Версия HDMI не указана")
 
         gaming_ready = bool((hz or 0) >= 120 or has_hdmi21)
-        res_short = "8K" if "8k" in res.lower() else ("4K" if "4k" in res.lower() else ("FHD" if "full" in res.lower() else "HD"))
+        rl = res.lower()
+        res_short = (
+            "8K" if ("8k" in rl or "7680" in rl)
+            else ("4K" if ("4k" in rl or "3840" in rl or "2160" in rl or "ultra hd" in rl or "uhd" in rl)
+            else ("FHD" if ("full" in rl or "fhd" in rl or "1920" in rl or "1080" in rl) else "HD"))
+        )
         diag_val = int(round(diag)) if diag else 0
 
         if is_smart_mon:
@@ -398,8 +462,9 @@ def analyze_tvs() -> None:
             ["HDMI / игры", f"{hdmi_ver or 'не указано'} ({hdmi_cnt or '—'} шт) · {hdmi_feats or '—'}"],
             ["Smart TV / ОС", f"{os_name or 'нет'}" + (f" ({ram_gb:g}/{int(rom_gb)} ГБ)" if (ram_gb and rom_gb) else "")],
             ["Аудио", f"{int(audio_w)} Вт" + (" + сабвуфер" if has_sub else "") + (f" · {audio_tech}" if audio_tech else "") if audio_w else "не указано"],
-            ["Наличие (DNS)", avail or "не указано"],
         ]
+        if avail:
+            sp.append(["Наличие (DNS)", avail])
 
         rec: dict[str, Any] = {
             "id": str(r["id"]),
@@ -528,11 +593,10 @@ def analyze_tvs() -> None:
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    in_store = sum(1 for r in records if "в наличии" in str(r.get("avail") or "").lower())
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": summarize_availability(records, raw),
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

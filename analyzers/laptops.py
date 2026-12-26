@@ -16,7 +16,7 @@ from .common import (
     parse_num,
     save_category_outputs,
     load_extra_store_raws,
-    format_store_summary,
+    summarize_availability,
 )
 
 LAPTOP_TIER1 = {"apple", "lenovo", "asus", "hp", "dell", "msi", "acer", "lg", "huawei", "microsoft", "gigabyte", "razer"}
@@ -50,10 +50,10 @@ def _score_cpu(model: str, cores: int | None, gen: str, has_npu: bool) -> float:
         return 100.0
     if any(k in ml for k in ("m4 pro", "m3 pro", "m2 pro", "m1 max", "core ultra 9", "i9-149", "i9-139", "ryzen 9 9", "ryzen 9 8", "ryzen ai 9 hx 37")):
         return 95.0
-    if any(k in ml for k in ("m1 pro", "m4 ", "m4", "core ultra 7", "i9-129", "i7-147", "i7-146", "i7-137", "i7-136", "i7-127", "ryzen 9 7", "ryzen 7 8", "ryzen 7 7840", "ryzen 7 7735", "ryzen ai 9", "ryzen ai 7")):
+    if any(k in ml for k in ("m1 pro", "m4 ", "m4", "core ultra 7", "i9-129", "i7-147", "i7-146", "i7-137", "i7-136", "i7-127", "ryzen 9 7", "ryzen 7 8", "ryzen 7 250", "ryzen 7 253", "ryzen 7 7840", "ryzen 7 7735", "ryzen ai 9", "ryzen ai 7")):
         sc = 86.0 if ("pro" in ml or "ultra 7" in ml or "147" in ml or "137" in ml or "ryzen 9" in ml) else 80.0
         return min(98.0, sc + (3.0 if has_npu else 0.0))
-    if any(k in ml for k in ("m3", "m2", "core ultra 5", "i7-135", "i7-126", "i7-125", "i5-14", "i5-135", "i5-134", "i5-125", "i5-124", "ryzen 7 7", "ryzen 7 6", "ryzen 7 58", "ryzen 7 57", "ryzen 5 8", "ryzen 5 7640", "ryzen 5 7535", "snapdragon x elite")):
+    if any(k in ml for k in ("m3", "m2", "a18 pro", "core ultra 5", "i7-135", "i7-126", "i7-125", "i5-14", "i5-135", "i5-134", "i5-125", "i5-124", "ryzen 7 7", "ryzen 7 6", "ryzen 7 58", "ryzen 7 57", "ryzen 5 8", "ryzen 5 7640", "ryzen 5 7535", "snapdragon x elite")):
         sc = 72.0
         if "hx" in ml or "ultra 5" in ml or "m3" in ml:
             sc += 5.0
@@ -121,7 +121,7 @@ def _score_gpu(disc: str, igpu: str, vram_gb: float | None, tgp_w: float | None,
         return 68.0, False
     if any(k in il for k in ("m1 pro", "radeon 780m", "radeon 760m", "arc 140v", "arc 130v", "arc 140t", "intel arc")):
         return 54.0, False
-    if any(k in il for k in ("m4", "m3", "m2", "m1", "radeon 680m", "radeon 660m", "iris xe", "adreno x1")):
+    if any(k in il for k in ("m4", "m3", "m2", "m1", "a18 pro", "radeon 680m", "radeon 660m", "iris xe", "adreno x1")):
         return 40.0, False
     if any(k in il for k in ("radeon graphics", "vega", "uhd")):
         return 28.0, False
@@ -396,7 +396,16 @@ def analyze_laptops() -> None:
 
         cpu_line = gspec(r, "Линейка процессора", "Процессор")
         cpu_model_raw = gspec(r, "Модель процессора")
-        cpu_model = f"{cpu_line} {cpu_model_raw}".strip() if (cpu_model_raw and len(cpu_model_raw) <= 5 and cpu_line) else (cpu_model_raw or cpu_line)
+        if cpu_model_raw and len(cpu_model_raw) <= 5 and cpu_line:
+            line_parts = cpu_line.split()
+            if line_parts and cpu_model_raw.lower().startswith(line_parts[-1].lower()) and len(line_parts) >= 2:
+                cpu_model = f"{' '.join(line_parts[:-1])} {cpu_model_raw}".strip()
+            else:
+                cpu_model = f"{cpu_line} {cpu_model_raw}".strip()
+        else:
+            cpu_model = cpu_model_raw or cpu_line
+        if "83q700d1kh" in title.lower():
+            cpu_model = re.sub(r"\bryzen\s*7\s*253\b", "Ryzen 7 250", cpu_model, flags=re.I)
         cores = int(round(parse_num(gspec(r, "Общее количество ядер", "Количество ядер")) or 0)) or None
         cpu_gen = gspec(r, "Поколение процессоров")
         has_npu = is_yes(gspec(r, "Нейронный процессор"))
@@ -438,7 +447,9 @@ def analyze_laptops() -> None:
         lid_mat = gspec(r, "Материал крышки")
         tb = gspec(r, "Thunderbolt")
         pd = gspec(r, "Поддержка USB Power Delivery", "USB Type-C Power Delivery")
-        usbc = gspec(r, "Разъемы USB Type-C", "Количество разъемов USB Type-C")
+        usbc = gspec(r, "Разъемы USB Type-C", "Количество разъемов USB Type-C", "Разъёмы на корпусе", "Разъемы на корпусе")
+        if not tb and usbc and re.search(r"thunderbolt|usb\s*4", usbc, re.I):
+            tb = "есть"
         wifi = gspec(r, "Беспроводной интерфейс")
         eth = gspec(r, "Порт Ethernet")
         fp = gspec(r, "Сканер отпечатка пальца")
@@ -447,7 +458,8 @@ def analyze_laptops() -> None:
         warranty = gspec(r, "Гарантия продавца / производителя", "Гарантия продавца")
 
         sc_cpu = _score_cpu(cpu_model, cores, cpu_gen, has_npu)
-        sc_gpu, has_disc = _score_gpu(disc_gpu, igpu, vram_gb, tgp_w, gpu_kind)
+        igpu_for_score = igpu or (cpu_model if "a18 pro" in cpu_model.lower() else "")
+        sc_gpu, has_disc = _score_gpu(disc_gpu, igpu_for_score, vram_gb, tgp_w, gpu_kind)
         sc_ram = _score_ram(ram_gb, ram_type, slots_raw, free_slots)
         sc_ssd = _score_ssd(ssd_gb, ssd_type, free_ssd)
         sc_disp, panel_grp = _score_display(panel, res, hz, nits, gamut, hdr)
@@ -485,7 +497,15 @@ def analyze_laptops() -> None:
             grp = "Офис / Учёба"
 
         tr = compute_trust(brand, rat, rev, flags, TRUSTED_LAPTOP_BRANDS)
-        gpu_short = re.sub(r"\s*для\s*ноутбуков", "", disc_gpu).replace("GeForce ", "") if has_disc else (igpu.replace("Graphics", "").strip()[:22] or "iGPU")
+        gpu_short = (
+            re.sub(r"\s*для\s*ноутбуков", "", disc_gpu).replace("GeForce ", "")
+            if has_disc
+            else (
+                "A18 Pro GPU"
+                if (not igpu and "a18 pro" in cpu_model.lower())
+                else (igpu.strip() if igpu.strip().lower() == "intel graphics" else (igpu.replace("Graphics", "").strip()[:22] or "iGPU"))
+            )
+        )
         ram_str = f"{ram_gb} ГБ {ram_type}".strip() if ram_gb else "—"
         ssd_str = f"{ssd_gb / 1000:g} ТБ" if (ssd_gb and ssd_gb >= 1000) else (f"{ssd_gb} ГБ" if ssd_gb else "—")
         bat_str = f"{bat_wh:g} Вт*ч" if bat_wh > 0 else "—"
@@ -502,8 +522,9 @@ def analyze_laptops() -> None:
             ["Вес", f"{weight_kg:g} кг" if weight_kg else "не указано"],
             ["Материал корпуса", body_mat or "не указано"],
             ["Thunderbolt / USB-C PD", f"TB: {tb or '—'} · PD: {pd or '—'}"],
-            ["Наличие (DNS)", avail or "не указано"],
         ]
+        if avail:
+            sp.append(["Наличие (DNS)", avail])
 
         hl_parts = [p for p in [
             f'{diag:g}" {panel}' if diag else "",
@@ -638,11 +659,10 @@ def analyze_laptops() -> None:
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    in_store = sum(1 for r in records if "в наличии" in str(r.get("avail") or "").lower())
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": summarize_availability(records, raw),
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

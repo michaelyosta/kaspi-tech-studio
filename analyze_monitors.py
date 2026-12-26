@@ -54,8 +54,12 @@ VERIFIED_PSU_RULES: list[tuple[str | None, re.Pattern, str]] = [
 ]
 
 
+def _norm_mkey(k: str) -> str:
+    return re.sub(r"\s+", " ", str(k or "").lower().replace("ё", "е")).strip()
+
+
 def _mspec(r: dict, *keys: str) -> str:
-    """Read first non-empty value from top-level monitor dict or DNS specs_by_name / specs."""
+    """Read first non-empty value from top-level monitor dict or store specs_by_name / specs (exact, then ё/case/space-normalized)."""
     by_name = r.get("specs_by_name") or {}
     by_code = r.get("specs") or {}
     for k in keys:
@@ -66,7 +70,35 @@ def _mspec(r: dict, *keys: str) -> str:
             return str(by_name[k]).strip()
         if k in by_code and by_code[k] not in (None, ""):
             return str(by_code[k]).strip()
+    norm_top = {_norm_mkey(nk): nv for nk, nv in r.items() if nv not in (None, "") and not isinstance(nv, (dict, list))}
+    norm_name = {_norm_mkey(nk): nv for nk, nv in by_name.items() if nv not in (None, "")}
+    norm_code = {_norm_mkey(nk): nv for nk, nv in by_code.items() if nv not in (None, "")}
+    for k in keys:
+        kl = _norm_mkey(k)
+        for src in (norm_top, norm_name, norm_code):
+            if kl in src:
+                return str(src[kl]).strip()
     return ""
+
+
+def _parse_diag_inch(val: str | None) -> float | None:
+    if not val:
+        return None
+    s = str(val)
+    m_in = re.search(r"(\d+(?:[.,]\d+)?)\s*[″\"']", s)
+    if m_in:
+        return float(m_in.group(1).replace(",", "."))
+    return parse_float(s)
+
+
+def _parse_weight_kg(val: str | None) -> float | None:
+    if not val:
+        return None
+    s = str(val)
+    m_stand = re.search(r"(\d+(?:[.,]\d+)?)\s*кг\s*-\s*с\s*подставк", s, re.I)
+    if m_stand:
+        return float(m_stand.group(1).replace(",", "."))
+    return parse_float(s)
 
 
 def _is_yes(val: str | None) -> bool:
@@ -85,13 +117,25 @@ def detect_psu_info(r: dict, cache_rec: dict | None, device_class: str) -> tuple
     store = str(r.get("store") or "Kaspi.kz")
     store_src = store if store != "Kaspi.kz" else "Kaspi"
     psu_raw = str(c.get("psu_raw") or _mspec(r, "Расположение блока питания", "psu_raw") or "").strip()
-    pwr_raw = str(c.get("power_consumption_raw") or _mspec(r, "Потребляемая мощность при работе") or "").strip()
-    wt_raw = str(c.get("weight_raw") or _mspec(r, "Вес монитора с подставкой", "Вес монитора без подставки") or "").strip()
-    iface = str(c.get("interfaces_raw") or _mspec(r, "Тип, версия и количество видеоразъемов", "interfaces_raw") or "").strip()
-    add = str(c.get("additionally_raw") or r.get("additionally_raw") or "").strip()
+    pwr_raw = str(
+        c.get("power_consumption_raw")
+        or _mspec(r, "Потребляемая мощность при работе", "Потребляемая мощность (максимальная), Вт", "Потребление энергии, Вт", "Потребляемая мощность")
+        or ""
+    ).strip()
+    wt_raw = str(
+        c.get("weight_raw")
+        or _mspec(r, "Вес монитора с подставкой", "Вес с подставкой, кг", "Вес с подставкой", "Вес изделия", "Вес монитора без подставки", "Вес, кг", "Вес")
+        or ""
+    ).strip()
+    iface = str(
+        c.get("interfaces_raw")
+        or _mspec(r, "Тип, версия и количество видеоразъемов", "interfaces_raw", "Интерфейс подключения", "Интерфейс", "Входы")
+        or ""
+    ).strip()
+    add = str(c.get("additionally_raw") or r.get("additionally_raw") or _mspec(r, "Дополнительно", "Особенности") or "").strip()
     desc = str(c.get("description") or "").strip()
     specs = c.get("specs") or {}
-    wt_kg = parse_float(wt_raw)
+    wt_kg = _parse_weight_kg(wt_raw)
     if wt_kg is not None and (wt_kg < 0.3 or wt_kg > 50):
         wt_kg = None
 
@@ -571,8 +615,8 @@ def main():
         add_raw = str(r.get("additionally_raw") or "")
         flags = []
 
-        # 1. Diagonal + cm-as-inch fix
-        diag = parse_float(_mspec(r, "diagonal_raw", "Диагональ экрана (дюйм)", "Диагональ"))
+        # 1. Diagonal + cm-as-inch fix (handles Sulpak "27″ - 68,6 см", Shop.kz "Диагональ экрана, дюйм", Technodom "Диагональ, дюйм")
+        diag = _parse_diag_inch(_mspec(r, "diagonal_raw", "Диагональ экрана (дюйм)", "Диагональ экрана, дюйм", "Диагональ, дюйм", "Диагональ (см)", "Диагональ"))
         if diag is not None and (diag < 7 or diag > 85):
             diag = None
         if diag is not None and 50 <= diag <= 70 and re.search(r"2293|22\b|24\b", title.lower()):
@@ -582,8 +626,8 @@ def main():
             record_audit("diag_cm_fixed", title, price, f'{old_d}" → {diag}" (в карточке указаны сантиметры)')
 
         # 2. Resolution + typo / aspect-ratio sanity check
-        w, h = parse_resolution(_mspec(r, "resolution_raw", "Максимальное разрешение", "Разрешение экрана"))
-        ar_raw = _mspec(r, "aspect_ratio_raw", "Соотношение сторон")
+        w, h = parse_resolution(_mspec(r, "resolution_raw", "Максимальное разрешение", "Разрешение экрана", "Разрешение"))
+        ar_raw = _mspec(r, "aspect_ratio_raw", "Соотношение сторон", "Формат")
         if (w, h) == (1980, 860) and "16:9" in ar_raw:
             w, h = 1920, 1080
             flags.append("res_typo_fixed")
@@ -607,8 +651,17 @@ def main():
         elif device_class == "commercial":
             audit_counts["commercial_separated"] += 1
 
-        # 4. Raw refresh rate (prefer native max-res refresh rate from DNS when available; allow up to 800Hz for 720Hz Dual-Mode!)
-        hz_raw = parse_float(_mspec(r, "Частота при максимальном разрешении", "refresh_rate_raw", "Частота обновления экрана", "Максимальная частота обновления экрана"))
+        # 4. Raw refresh rate (prefer native max-res refresh rate from DNS/Shop.kz when available; allow up to 800Hz for 720Hz Dual-Mode!)
+        hz_raw = parse_float(_mspec(
+            r,
+            "Частота при максимальном разрешении",
+            "Частота при максимальном разрешении, Гц",
+            "refresh_rate_raw",
+            "Частота обновления экрана",
+            "Максимальная частота обновления экрана",
+            "Частота обновления кадров, Гц",
+            "Частота обновления",
+        ))
         if hz_raw is not None and (hz_raw < 30 or hz_raw > 800):
             hz_raw = None
 
@@ -616,10 +669,15 @@ def main():
         mat_raw = _mspec(r, "Тип матрицы (подробно)", "matrix_type_raw", "Тип матрицы")
         mat_upper = mat_raw.upper()
         full_text = f"{title} | {mat_raw} | {add_raw}"
-        # Explicit factory Mini-LED claim (DNS: backlight type / matrix / additionally) is NOT a heuristic rescue
+        # Explicit factory Mini-LED claim (DNS/Technodom/Sulpak: backlight type / matrix / additionally) is NOT a heuristic rescue
         factory_miniled = bool(re.search(
             r"mini[\s\-]?led",
-            " | ".join([_mspec(r, "Тип подсветки экрана"), mat_raw, _mspec(r, "Тип матрицы"), _mspec(r, "Дополнительно")]),
+            " | ".join([
+                _mspec(r, "Тип подсветки экрана", "Подсветка матрицы", "Тип подсветки"),
+                mat_raw,
+                _mspec(r, "Тип матрицы"),
+                _mspec(r, "Дополнительно", "Особенности"),
+            ]),
             re.IGNORECASE,
         ))
 
@@ -711,7 +769,7 @@ def main():
                 record_audit(spec_fix["flag"], title, price, f"Частота {old_hz} → {native_hz} Гц (по спецификации)")
 
         # 7. Brightness sanitization + OLED SDR/HDR separation
-        bright_raw = parse_float(_mspec(r, "brightness_raw", "Яркость"))
+        bright_raw = parse_float(_mspec(r, "brightness_raw", "Яркость", "Яркость матрицы, кд/м²", "Яркость, кд/м2", "Яркость (Кд)"))
         if bright_raw is not None and (bright_raw < 80 or bright_raw > 2500):
             bright_raw = None
         bright_clean = bright_raw
@@ -730,7 +788,7 @@ def main():
             brightness_mode = "HDR-пик"
 
         # 8. Contrast sanitization
-        contrast_raw = parse_contrast(_mspec(r, "contrast_raw", "Контрастность"))
+        contrast_raw = parse_contrast(_mspec(r, "contrast_raw", "Контрастность", "Статическая контрастность"))
         contrast_clean = contrast_raw
         if matrix_type == "OLED":
             if contrast_clean is None or contrast_clean < 50_000:
@@ -742,12 +800,28 @@ def main():
             record_audit("dynamic_contrast_fixed", title, price, f"Динамич. контраст {int(old_cr):,}:1 → статика {int(contrast_clean)}:1".replace(",", " "))
 
         # 9. Response time
-        resp = parse_float(_mspec(r, "response_time_raw", "Время отклика пикселя (GtG)", "Время отклика пикселя", "Время отклика пикселя (MPRT)"))
+        resp = parse_float(_mspec(
+            r,
+            "response_time_raw",
+            "Время отклика пикселя (GtG)",
+            "Время отклика пикселя",
+            "Время отклика пикселя (MPRT)",
+            "Мин. время отклика пикселя, мс",
+            "Время отклика, мс",
+            "Время отклика матрицы MPRT, мс",
+            "Время отклика",
+        ))
         if resp is not None and (resp <= 0 or resp > 50):
             resp = None
 
-        # 10. Ports & Stand (include DNS factory specs: exact video connector versions, USB-C PD wattage, USB hub, ergonomics, VESA!)
-        dns_video_ifaces = _mspec(r, "Тип, версия и количество видеоразъемов", "Видеоразъемы")
+        # 10. Ports & Stand (include DNS/Technodom/Shop.kz/Sulpak factory specs!)
+        dns_video_ifaces = " ".join(filter(None, [
+            _mspec(r, "Тип, версия и количество видеоразъемов", "Видеоразъемы", "Интерфейс подключения", "Интерфейс", "Входы"),
+            _mspec(r, "Выходы"),
+            _mspec(r, "USB разъемы"),
+            _mspec(r, "Прочие разъемы"),
+            _mspec(r, "Аудио разъемы"),
+        ]))
         cache_ifaces = " ".join(filter(None, [
             dns_video_ifaces,
             r.get("interfaces_raw"),
@@ -760,22 +834,27 @@ def main():
         dns_usbhub_flag = _is_yes(_mspec(r, "USB-концентратор"))
         forced_pd_val = (spec_fix.get("pd_watts") if (spec_fix and spec_fix.get("pd_watts")) else dns_pd_w)
         ports_info = extract_ports_info(
-            _mspec(r, "inputs_raw", "Видеоразъемы"),
+            _mspec(r, "inputs_raw", "Видеоразъемы", "Интерфейс подключения", "Интерфейс", "Входы"),
             cache_ifaces,
-            r.get("additionally_raw") or (cache_rec or {}).get("additionally_raw"),
+            r.get("additionally_raw") or (cache_rec or {}).get("additionally_raw") or _mspec(r, "Дополнительно", "Особенности"),
             title,
             force_usbc=bool((spec_fix and spec_fix.get("add_usbc")) or dns_pd_flag or dns_pd_w),
             forced_pd=forced_pd_val,
             force_usbhub=dns_usbhub_flag,
-            kvm_extra=_mspec(r, "Дополнительно"),
+            kvm_extra=_mspec(r, "Дополнительно", "Особенности"),
         )
-        vesa_raw = _mspec(r, "Размер VESA", "wall_mount_raw")
+        vesa_raw = _mspec(r, "Размер VESA", "Формат крепления VESA", "Стандарт крепления VESA", "Крепление на стену", "wall_mount_raw")
         vesa_size = vesa_raw if (vesa_raw and vesa_raw.lower() not in ("false", "нет", "none", "nan", "—", "-")) else ""
+        pos_adj = _mspec(r, "Регулировка положения экрана").lower()
+        height_cm_val = parse_float(_mspec(r, "Регулировка по высоте, см"))
+        height_adj_val = _mspec(r, "Регулировка по высоте", "height_adj_raw") or ("да" if ("высот" in pos_adj or (height_cm_val is not None and height_cm_val > 0)) else "")
+        pivot_adj_val = _mspec(r, "Поворот на 90° (портретный режим)", "pivot_90_raw") or ("да" if ("портрет" in pos_adj or "pivot" in pos_adj or "90" in pos_adj) else "")
+        swivel_adj_val = _mspec(r, "Поворотная подставка") or ("да" if re.search(r"поворот(?!\s*(?:на\s*)?90)", pos_adj) else "")
         stand_str, stand_score, has_height, has_pivot, has_vesa, has_swivel = score_stand(
-            _mspec(r, "Регулировка по высоте", "height_adj_raw"),
-            _mspec(r, "Поворот на 90° (портретный режим)", "pivot_90_raw"),
+            height_adj_val,
+            pivot_adj_val,
             vesa_raw,
-            _mspec(r, "Поворотная подставка"),
+            swivel_adj_val,
         )
         psu_type, psu_source, power_consumption, weight_kg = detect_psu_info(r, cache_rec, device_class)
         if psu_type == "встроенный":
@@ -789,6 +868,16 @@ def main():
 
         # 11. Compute orthogonal sub-scores (0..100)
         missing_count = sum(x is None for x in (diag, pixels, native_hz, bright_clean, resp))
+        if diag is None:
+            flags.append("missing_diag")
+        if pixels is None:
+            flags.append("missing_res")
+        if native_hz is None:
+            flags.append("missing_hz")
+        if bright_clean is None:
+            flags.append("missing_brightness")
+        if resp is None:
+            flags.append("missing_response_time")
         if not r.get("_ok"):
             flags.append("scrape_incomplete")
             record_audit("scrape_incomplete", title, price, "Карточка характеристик не прогрузилась при парсинге")
@@ -1019,7 +1108,7 @@ def main():
             "psu_source": psu_source,
             "power_consumption": power_consumption,
             "weight_kg": weight_kg,
-            "sync_tech": _mspec(r, "sync_tech_raw", "Технология динамического обновления экрана"),
+            "sync_tech": _mspec(r, "sync_tech_raw", "Технология динамического обновления экрана", "AMD FreeSync / Nvidia G-Sync"),
             "additionally": add_raw,
             "rating": rat_v,
             "reviews_count": rev_n,

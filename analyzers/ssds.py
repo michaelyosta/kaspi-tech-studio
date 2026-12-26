@@ -112,14 +112,33 @@ def analyze_ssds():
         flags = []
 
         ff_raw = gspec(r, "hard drives*form factor", "Форм-фактор") or subcat
-        cap_raw = gspec(r, "hard drives*capacity", "Объем накопителя", "Емкость")
-        iface_raw = gspec(r, "hard drives*interfaces", "Интерфейс", "Интерфейсы", "Физический интерфейс")
-        flash_raw = gspec(r, "hard drives*flash memory type", "Тип чипов памяти", "Структура памяти", "Тип флэш-памяти")
-        read_raw = gspec(r, "hard drives*speed reading", "hard drives*average access speed #reading#", "Максимальная скорость последовательного чтения", "Скорость последовательного чтения", "Скорость чтения")
-        write_raw = gspec(r, "hard drives*recording speed", "hard drives*average access speed #recording#", "Максимальная скорость последовательной записи", "Скорость последовательной записи", "Скорость записи")
-        add_raw = gspec(r, "hard drives*additional information", "Особенности, дополнительно", "Дополнительная информация", "Особенности")
+        cap_raw = gspec(r, "hard drives*capacity", "Объем накопителя", "Емкость накопителя, ГБ", "Емкость диска, ГБ", "Объем", "Емкость")
+        iface_raw = gspec(r, "hard drives*interfaces", "Интерфейс", "Интерфейсы", "Физический интерфейс", "Версия PCIe")
+        flash_raw = gspec(r, "hard drives*flash memory type", "Тип чипов памяти", "Тип чипов", "Структура памяти", "Тип флэш-памяти", "Тип памяти")
+        read_raw = gspec(
+            r,
+            "hard drives*speed reading",
+            "hard drives*average access speed #reading#",
+            "Максимальная скорость последовательного чтения",
+            "Скорость последовательного чтения",
+            "Скорость чтения, МБ/с, до",
+            "Скорость чтения до, Мб/сек",
+            "Скорость чтения",
+            "Скорость передачи данных",
+        )
+        write_raw = gspec(
+            r,
+            "hard drives*recording speed",
+            "hard drives*average access speed #recording#",
+            "Максимальная скорость последовательной записи",
+            "Скорость последовательной записи",
+            "Скорость записи, МБ/с, до",
+            "Скорость записи до, Мб/сек",
+            "Скорость записи",
+        )
+        add_raw = gspec(r, "hard drives*additional information", "Особенности, дополнительно", "Дополнительная информация", "Дополнительно", "Особенности")
         mtbf_raw = gspec(r, "hard drives*mtbf", "Время наработки на отказ")
-        tbw_spec_raw = gspec(r, "Максимальный ресурс записи (TBW)", "TBW")
+        tbw_spec_raw = gspec(r, "Максимальный ресурс записи (TBW)", "Суммарный объем данных TBW, ТБ", "TBW")
         dram_spec_raw = gspec(r, "DRAM буфер").lower()
         rad_spec_raw = gspec(r, "Радиатор в комплекте", "Радиатор охлаждения", "Наличие радиатора").lower()
         full = f"{title} | {ff_raw} | {iface_raw} | {flash_raw} | {add_raw}".lower()
@@ -229,7 +248,10 @@ def analyze_ssds():
         m_tbw_spec = parse_num(tbw_spec_raw)
         m_tbw = re.search(r"(?:tbw|ресурс)[^\d]{0,12}(\d{2,5})", add_raw.lower())
         tbw_val = int(round(m_tbw_spec)) if (m_tbw_spec and m_tbw_spec >= 20) else (int(m_tbw.group(1)) if m_tbw else int(round(tbw_per_tb * (cap_gb / 1000.0))))
-        eff_tbw_per_tb = tbw_val / max(0.25, cap_gb / 1000.0)
+        if cap_gb < 64:
+            eff_tbw_per_tb = None
+        else:
+            eff_tbw_per_tb = tbw_val / (cap_gb / 1000.0)
 
         # Estimate default speeds if missing
         r_v = r_spd or (12000.0 if iface_clean == "PCIe 5.0" else (5000.0 if iface_clean == "PCIe 4.0" else (2500.0 if iface_clean == "PCIe 3.0" else (1000.0 if is_external else 520.0))))
@@ -245,7 +267,7 @@ def analyze_ssds():
         # 3. NAND & DRAM architecture
         score_nand = 100.0 if nand_cls == "TLC + DRAM" else (80.0 if nand_cls == "TLC (HMB)" else (34.0 if nand_cls == "QLC" else 52.0))
         # 4. Endurance (TBW/TB)
-        score_tbw = round(float(np.clip(25.0 + (eff_tbw_per_tb / 800.0) * 75.0, 22.0, 100.0)), 1)
+        score_tbw = 22.0 if eff_tbw_per_tb is None else round(float(np.clip(25.0 + (eff_tbw_per_tb / 800.0) * 75.0, 22.0, 100.0)), 1)
         # 5. Interface generation
         iface_map = {"PCIe 5.0": 100.0, "PCIe 4.0": 86.0, "PCIe 3.0": 64.0, "USB / Внешний": 68.0, "Enterprise (U.2/SAS)": 88.0, "M.2 SATA": 42.0, "SATA III": 38.0}
         score_iface = iface_map.get(iface_clean, 45.0)
@@ -274,17 +296,25 @@ def analyze_ssds():
         if is_enterprise or is_legacy_ff:
             audit_c["enterprise_legacy_separated"] += 1
 
-        # Scam SSD detector (e.g., unknown brand 2TB+ under 40k, or 4TB under 80k)
+        # Scam SSD detector (e.g., unknown brand 2TB+ under 40k, or 4TB under 80k) & raw numeric SKU spam
         is_scam = (b_low not in SSD_TIER1_BRANDS) and ((cap_gb >= 1900 and price < 45000) or (cap_gb >= 3800 and price < 90000))
         if is_scam:
             flags.append("scam_ssd_detected")
             rec_aud("scam_ssd_detected", title, price, f"Подозрительно дешёвый ноунейм SSD {cap_disp} за {price:,} ₸")
+        is_raw_sku = (b_low == "без бренда") and bool(re.match(r"^ssd\s+\d{6,}", t_low) or re.search(r"\brev\s*[<№]?\s*\d", t_low))
+        if is_raw_sku:
+            flags.append("raw_sku_nobrand")
+            rec_aud("raw_sku_nobrand", title, price, "Карточка «Без бренда» с сырым артикулом вместо модели — отсеяна из чистого Парето")
+        if r_spd is None or w_spd is None:
+            flags.append("missing_speed")
+        if nand_cls == "Не указано":
+            flags.append("missing_nand")
 
         rat = float(r.get("rating") or 0.0)
         rc_raw = r.get("reviews_count")
         rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, SSD_TIER1_BRANDS)
-        is_susp = is_scam or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
+        is_susp = is_scam or is_raw_sku or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
         hl_parts = []
         if has_dram:
@@ -296,7 +326,8 @@ def analyze_ssds():
         if has_heatsink:
             hl_parts.append("Радиатор")
 
-        tbw_disp = f"{tbw_val} TBW ({int(eff_tbw_per_tb)} TBW/ТБ)" if (m_tbw_spec or m_tbw or db_hit) else f"~{tbw_val} TBW ({int(eff_tbw_per_tb)} TBW/ТБ)"
+        tbw_suffix = f"({int(eff_tbw_per_tb)} TBW/ТБ)" if eff_tbw_per_tb is not None else "(—)"
+        tbw_disp = f"{tbw_val} TBW {tbw_suffix}" if (m_tbw_spec or m_tbw or db_hit) else f"~{tbw_val} TBW {tbw_suffix}"
         sp = [
             ["Объём / Форм-фактор", f"{cap_disp} · {ff_raw or '—'}"],
             ["Интерфейс", iface_clean + (f" ({iface_raw})" if iface_raw and iface_clean.lower() not in iface_raw.lower() else "")],
@@ -389,11 +420,15 @@ def analyze_ssds():
             "qlc_warning": "QLC-память или лотерея контроллеров — низкий ресурс и просадки скорости при заполнении",
             "gen5_speed_fixed": "Заявлен PCIe 5.0 при скорости PCIe 4.0 (<8500 МБ/с) — приведён к реальному классу",
             "scam_ssd_detected": "Подозрительно дешёвый ноунейм SSD большого объёма (риск фейк-ёмкости)",
+            "raw_sku_nobrand": "Карточка «Без бренда» с сырым артикулом вместо названия модели — вынесена",
+            "missing_speed": "В карточке не указана скорость чтения или записи",
+            "missing_nand": "В карточке не указан тип чипов памяти (TLC/QLC)",
         },
         "audit_labels": {
             "nand_dram_rescued": "TLC/DRAM/QLC распознано из базы моделей",
             "gen5_speed_fixed": "Ложных PCIe 5.0 исправлено",
             "scam_ssd_detected": "Подозрительных ноунеймов отсеяно",
+            "raw_sku_nobrand": "Сырых SKU «Без бренда» отсеяно",
             "enterprise_legacy_separated": "Серверных/архивных (U.2/SAS/mSATA) вынесено",
             "duplicates_flagged": "Дублей карточек помечено",
         },

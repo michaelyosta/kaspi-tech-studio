@@ -16,7 +16,7 @@ from .common import (
     parse_num,
     save_category_outputs,
     load_extra_store_raws,
-    format_store_summary,
+    summarize_availability,
 )
 
 KETTLE_TIER1 = {"bosch", "braun", "philips", "tefal", "delonghi", "de'longhi", "kitchenaid", "smeg", "wmf", "zwilling", "russell hobbs"}
@@ -240,7 +240,7 @@ def analyze_kettles() -> None:
         flags: list[str] = []
 
         raw_type = gspec(r, "Тип").lower()
-        is_set = "чайный набор" in raw_type
+        is_set = "чайный набор" in raw_type or "набор чайный" in raw_type or "чайный набор" in title.lower()
         if is_set:
             flags.append("tea_set_separated")
             rec_aud("tea_set_separated", title, price, "Чайный набор вынесен из основного рейтинга электрочайников")
@@ -248,8 +248,26 @@ def analyze_kettles() -> None:
         body_raw = gspec(r, "Материал корпуса")
         flask_raw = gspec(r, "Материал колбы")
         seamless = is_yes(gspec(r, "Цельнометаллическая колба"))
-        power_w = parse_num(gspec(r, "Мощность"))
-        vol_l = parse_num(gspec(r, "Объем"))
+        power_w = parse_num(gspec(r, "Мощность", "Мощность, Вт"))
+        vol_key_hit = ""
+        vol_raw = ""
+        _sbn_low = {str(k or "").lower().replace("ё", "е").strip(): (k, str(v or "").strip()) for k, v in (r.get("specs_by_name") or {}).items()}
+        for _vk in ("объем", "объем, л", "объем, мл", "объём, л", "объём, мл"):
+            _vkn = _vk.replace("ё", "е")
+            if _vkn in _sbn_low and _sbn_low[_vkn][1]:
+                vol_key_hit, vol_raw = _sbn_low[_vkn]
+                break
+        if not vol_raw:
+            vol_raw = gspec(r, "Объем", "Объём, л", "Объем, л", "Объём, мл", "Объем, мл")
+        vol_l = parse_num(vol_raw)
+        if vol_l and (
+            "мл" in vol_key_hit.lower()
+            or "ml" in vol_key_hit.lower()
+            or "мл" in vol_raw.lower()
+            or "ml" in vol_raw.lower()
+            or (20.0 < vol_l <= 5000.0)
+        ):
+            vol_l = round(vol_l / 1000.0, 3)
 
         thermo_raw = gspec(r, "Терморегулятор", "Установка температуры воды", "Установка температуры")
         thermo = is_yes(thermo_raw) or bool(re.search(r"\d+\s*[-–]\s*\d+", thermo_raw))
@@ -260,19 +278,29 @@ def analyze_kettles() -> None:
         display = is_yes(gspec(r, "Дисплей"))
         elec_base = is_yes(gspec(r, "Подставка с электронным управлением"))
 
-        ctrl = gspec(r, "Тип контроллера")
-        auto_off = is_yes(gspec(r, "Автоматическое отключение"))
-        prot = gspec(r, "Защита", "Безопасность")
-        hidden_heater = "скрыт" in gspec(r, "Тип нагревательного элемента").lower()
+        extra_k = " | ".join(filter(None, [gspec(r, "Дополнительно"), gspec(r, "Особенности"), gspec(r, "Функции и особенности")]))
+        ctrl = gspec(r, "Тип контроллера", "Контактная группа")
+        if not ctrl and extra_k:
+            m_strix = re.search(r"\b(strix|otter)\b", extra_k, re.I)
+            if m_strix:
+                ctrl = m_strix.group(1).upper()
+        auto_off = is_yes(gspec(r, "Автоматическое отключение")) or ("отключение при закипании" in extra_k.lower())
+        prot = " ".join(filter(None, [
+            gspec(r, "Защита", "Безопасность"),
+            ("отсутствии воды" if is_yes(gspec(r, "Защита от включения без воды")) else ""),
+            ("перегрев" if is_yes(gspec(r, "Защита от перегрева")) else ""),
+            extra_k if ("перегрев" in extra_k.lower() or "без воды" in extra_k.lower()) else "",
+        ]))
+        hidden_heater = ("скрыт" in gspec(r, "Тип нагревательного элемента").lower()) or ("закрыт" in gspec(r, "Тип нагревательного элемента").lower())
         walls_val = parse_num(gspec(r, "Количество стенок"))
         walls = int(round(walls_val)) if walls_val else None
 
-        lid = gspec(r, "Особенности крышки")
-        has_filter = is_yes(gspec(r, "Фильтр в носике", "Фильтр"))
+        lid = gspec(r, "Особенности крышки") or ("полностью съемная" if is_yes(gspec(r, "Съемная крышка")) else "")
+        has_filter = is_yes(gspec(r, "Фильтр в носике", "Фильтр от накипи", "Фильтр"))
         filt_mat = gspec(r, "Материал фильтра")
-        swivel = is_yes(gspec(r, "Вращение на подставке"))
-        cord_box = is_yes(gspec(r, "Отсек для хранения шнура", "Отсек для шнура"))
-        scale = is_yes(gspec(r, "Мерная шкала уровня воды", "Индикатор уровня воды"))
+        swivel = is_yes(gspec(r, "Вращение на подставке", "Вращение на подставке 360°")) or ("360" in extra_k)
+        cord_box = is_yes(gspec(r, "Отсек для хранения шнура", "Отсек для сетевого шнура", "Отсек для шнура")) or ("хранения шнура" in extra_k.lower() or "хранения электрошнура" in extra_k.lower())
+        scale = is_yes(gspec(r, "Мерная шкала уровня воды", "Индикатор уровня воды", "Индикация уровня воды"))
 
         smart = is_yes(gspec(r, "Управление со смартфона"))
         delay = is_yes(gspec(r, "Отложенный старт"))
@@ -333,8 +361,9 @@ def analyze_kettles() -> None:
             ["Контроллер", ctrl or "не указано"],
             ["Фильтр / крышка", f"{filt_mat or ('есть' if has_filter else 'нет')} · {lid[:40] if lid else '—'}"],
             ["Умные функции", "Wi-Fi / приложение" if smart else ("подсветка / сигнал" if (light or beep not in ("", "нет")) else "база")],
-            ["Наличие (DNS)", avail or "не указано"],
         ]
+        if avail:
+            sp.append(["Наличие (DNS)", avail])
 
         rec: dict[str, Any] = {
             "id": str(r["id"]),
@@ -462,11 +491,10 @@ def analyze_kettles() -> None:
 
     apply_dedup_and_pareto(records, cfg["presets"][0]["w"], audit_c)
     clean_main = sum(1 for r in records if r["main"] and not r["susp"] and not r["dup"])
-    in_store = sum(1 for r in records if "в наличии" in str(r.get("avail") or "").lower())
     audit = {
         "total_models": len(records) + int(audit_c.get("out_of_stock_separated", 0)),
         "clean_main_models": clean_main,
-        "summary_note": f"{format_store_summary(raw)}{in_store} в наличии, {len(records) - in_store} под заказ",
+        "summary_note": summarize_availability(records, raw),
         "counts": dict(audit_c),
         "examples": audit_ex,
     }

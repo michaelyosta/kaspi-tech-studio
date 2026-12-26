@@ -17,7 +17,12 @@ import tempfile
 
 import pandas as pd
 
-from analyzers.common import classify_audit_counts, compute_spec_confidence, get_dataset_freshness
+from analyzers.common import (
+    EXTRA_STORE_PREFIXES,
+    classify_audit_counts,
+    compute_spec_confidence,
+    get_dataset_freshness,
+)
 from analyzers.methodology import get_methodology
 
 DATA_DIR = Path("data")
@@ -376,20 +381,22 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
                     "sync": str(rec.get("sync_tech_raw") or ""),
                     "old_price": rec.get("old_price"),
                 }
-    dns_mon_raw = DATA_DIR / "dns_monitors_raw.jsonl"
-    if dns_mon_raw.exists():
-        with open(dns_mon_raw, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    rec = json.loads(line)
-                    raw_extra[str(rec["id"])] = {
-                        "add": html.unescape(str(rec.get("additionally_raw") or (rec.get("specs_by_name") or {}).get("Дополнительно") or ""))[:240],
-                        "sync": str(rec.get("sync_tech_raw") or ""),
-                        "installment_price": rec.get("installment_price"),
-                        "installment_note": rec.get("installment_note") or "",
-                        "old_price": rec.get("old_price"),
-                        "avail": rec.get("avail") or "",
-                    }
+    for prefix in EXTRA_STORE_PREFIXES:
+        extra_mon_raw = DATA_DIR / f"{prefix}_monitors_raw.jsonl"
+        if extra_mon_raw.exists():
+            with open(extra_mon_raw, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        rec = json.loads(line)
+                        sbn = rec.get("specs_by_name") or {}
+                        raw_extra[str(rec["id"])] = {
+                            "add": html.unescape(str(rec.get("additionally_raw") or sbn.get("Дополнительно") or sbn.get("Особенности") or ""))[:240],
+                            "sync": str(rec.get("sync_tech_raw") or ""),
+                            "installment_price": rec.get("installment_price"),
+                            "installment_note": rec.get("installment_note") or "",
+                            "old_price": rec.get("old_price"),
+                            "avail": rec.get("avail") or "",
+                        }
 
     records = []
     for _, r in df.iterrows():
@@ -578,32 +585,336 @@ def load_monitors_bundle() -> tuple[dict, list[dict], dict]:
 
 
 _DEAL_BAD_TOK_RE = re.compile(
-    r"^(?:\d+(?:gb|tb|mb|w|hz|khz|mhz|mm|cm|kg|ml|l|v|a|p|k|ms|db|wh|mah|dpi|fps|bit|g|nm|m2|in|m)"
-    r"|ddr[345]|pcie\d|gen\d|usb\d|hdmi\d|dp\d|wifi\d|bt\d|202[0-9]|x\d+|v\d+"
-    r"|rtx\d{3,4}|rx\d{3,4}|gtx\d{3,4}|arc[ab]\d+|i[3579]\d{4,5}|ryzen\d|intel\d)$"
+    r"^(?:\d+(?:gb|tb|mb|w|hz|khz|mhz|mm|cm|kg|ml|l|v|a|p|ms|db|wh|mah|dpi|fps|bit|g|nm|m2|in|m)"
+    r"|[124568]k"
+    r"|lga\d{3,4}|am[345]|trx\d+|tr[45]|sp[356]|wrx\d+"
+    r"|ddr[345]|pcie\d|gen\d|usb\d|hdmi\d|dp\d|wifi\d[a-z]?|bt\d|202[0-9]|x\d+|v\d+"
+    r"|rtx\d{3,4}|rx\d{3,4}|gtx\d{3,4}|arc[ab]\d+|i[3579]\d{4,5}[a-z]*|ryzen\d|intel\d)$"
 )
-_DEAL_TOK_RE = re.compile(r"[a-z]{1,6}\d+[a-z0-9\-]{0,12}|\d+[a-z]{1,4}[a-z0-9\-]{0,8}")
+_DEAL_CHIPSET_RE = re.compile(r"^[abxhz]\d{3}[a-z]{0,2}$")
+_DEAL_TOK_RE = re.compile(r"[a-z]{1,8}\d+[a-z0-9\-]{0,28}|\d+[a-z]{1,6}[a-z0-9\-]{0,24}")
+_DEAL_MPN_RE = re.compile(r"\b[a-z0-9]+(?:-[a-z0-9]+){1,5}\b|\b(?=[a-z0-9]*[a-z])(?=[a-z0-9]*\d)[a-z0-9]{7,}\b")
+_DEAL_MOD_TOKENS = (
+    "pro", "max", "plus", "ultra", "mini", "lite", "air", "fe", "se",
+    "v2", "v3", "v4", "wood", "horizon", "display", "mono", "stereo",
+    "rgb", "argb", "sfx", "eatx", "matx", "microatx", "itx", "he",
+    "mc", "nl", "lemon", "blush", "titanium",
+)
+_DEAL_MOD_RE = re.compile(r"\b(?:" + "|".join(_DEAL_MOD_TOKENS) + r")\b")
+_DEAL_BUNDLE_RE = re.compile(
+    r"комплект|набор|кепк|bt\s*speaker|колонк|коврик|мышь\s*\+|jbl\s*go\s*4|stacking|"
+    r"\+\s*(?:чехол|подарок|стилус|клавиатур|кепк|колонк|коврик|мыш|сумк|рюкзак|наушник|блокнот|бутылк|зонт|планшет)",
+    re.I,
+)
+_DEAL_SWITCH_RE = re.compile(r"\b(?:brown|red|blue|yellow|green|pink|silver|silent|rosewood|iris|daisy|jasmine|ice|linear|tactile|clicky)\b")
+_DEAL_CERT_RE = re.compile(r"\b(?:titanium|platinum|gold|silver|bronze)\b")
+_DEAL_SHORT_VARIANTS = frozenset({"ii", "iii", "iv", "ds", "xt", "xtx", "ti", "he", "fe", "ce", "gt", "oc", "ls", "lt", "fx"})
+_DEAL_GENERIC_WORDS = frozenset({
+    # colors (en + ru + common suffixes)
+    "black", "white", "silver", "grey", "gray", "blue", "red", "pink", "gold", "green", "yellow",
+    "orange", "purple", "beige", "brown", "graphite", "ivory", "snow", "titanium", "bronze", "teal",
+    "lavender", "mint", "charcoal", "crimson", "midnight", "starlight", "space", "cosmic", "dark",
+    "light", "natural", "cherry", "violet", "cyan", "copper", "rose", "sage", "sand",
+    "черный", "черная", "черное", "черные", "белый", "белая", "белое", "белые", "серый", "серая",
+    "серое", "серебристый", "серебристая", "синий", "синяя", "голубой", "красный", "красная",
+    "розовый", "розовая", "золотой", "золотистый", "зеленый", "зеленая", "желтый", "оранжевый",
+    "фиолетовый", "бежевый", "коричневый", "графитовый", "бирюзовый", "бордовый", "титановый",
+    "цвет", "темный", "темно", "светлый", "светло", "серебро", "графит", "мультиколор", "прозрачный",
+    "bk", "wh", "wt", "bl", "rd", "gr", "gy", "sl", "bg",
+    # generic hardware / category nouns (ru + en)
+    "монитор", "плата", "материнская", "процессор", "видеокарта", "корпус", "блок", "питания",
+    "оперативная", "память", "жесткий", "диск", "накопитель", "твердотельный", "кулер", "система",
+    "охлаждения", "жидкостного", "водяного", "воздушного", "водоблок", "сжо", "телевизор", "смартфон",
+    "планшет", "ноутбук", "холодильник", "стиральная", "машина", "пылесос", "вертикальный", "робот",
+    "моющий", "кофемашина", "кофеварка", "автоматическая", "рожковая", "капельная", "капсульная",
+    "чайник", "электрочайник", "электрический", "мясорубка", "электромясорубка", "клавиатура",
+    "механическая", "магнитная", "мышь", "мышка", "игровая", "игровой", "игровые", "беспроводная",
+    "беспроводной", "беспроводные", "проводная", "проводной", "проводные", "наушники", "гарнитура",
+    "геймпад", "контроллер", "игровой", "джойстик", "аккумулятор", "модуль", "комплект", "набор",
+    "версия", "модель", "оригинал", "новый", "новая", "для", "без", "или", "под", "при", "про",
+    "cpu", "gpu", "psu", "aio", "hdd", "ssd", "nvme", "sata", "ram", "udimm", "dimm", "ddr",
+    "pcie", "gen", "usb", "hdmi", "vga", "dvi", "rgb", "argb", "led", "pwm", "sync", "wireless",
+    "wired", "bluetooth", "gaming", "edition", "series", "serie", "version", "original", "global",
+    "eac", "oem", "box", "tray", "wof", "bulk", "pc", "mac", "and", "the", "with", "for", "type",
+    "side", "bespoke", "complete", "turbo", "smart", "dual", "sim", "esim", "nfc", "lte", "ru",
+    "eu", "kz", "cn", "ww", "gl", "core", "geforce", "radeon", "socket", "atx", "matx", "itx",
+    "microatx", "eatx", "wifi", "wi", "fi", "bt", "fan", "cooler", "liquid", "water", "mouse",
+    "keyboard", "headset", "headphones", "earbuds", "monitor", "laptop", "tablet", "phone",
+    "smartphone", "motherboard", "memory", "graphics", "card", "power", "supply", "case", "tower",
+    "mid", "full", "mech", "mechanical", "optical", "laser", "sensor", "switch", "switches",
+    "ergonomic", "audio", "stereo", "mono", "noise", "cancelling", "active", "anc", "enc", "hires",
+    "cm", "mm", "kg", "gb", "tb", "mb", "hz", "khz", "mhz", "ghz", "mah", "wh", "dpi", "fps",
+    "см", "мм", "кг", "гб", "тб", "мб", "гц", "мгц", "ггц", "мач", "вт", "па", "дб", "дюйм", "об", "мин",
+})
+_CRITICAL_M1_SLUGS = frozenset({
+    "monitors", "tvs", "fridges", "washers", "vacuums", "robot_vacuums",
+    "coffee", "kettles", "meat_grinders", "psu", "ram", "ssds", "hdds",
+    "smartphones", "tablets", "laptops", "cpus", "gpus", "coolers", "cases",
+})
+_CRITICAL_M2_SLUGS = frozenset({
+    "monitors", "tvs", "washers", "kettles", "meat_grinders",
+})
 
 
-def _deal_model_key(rec: dict) -> tuple[str, tuple[str, ...]] | None:
-    brand = re.sub(r"[^a-z0-9]", "", str(rec.get("b") or "").lower())
+def _deal_model_key(rec: dict, slug: str = "") -> tuple[str, tuple[str, ...]] | None:
+    brand_raw = str(rec.get("b") or "").lower()
+    brand = re.sub(r"[^a-z0-9]", "", brand_raw)
     if not brand or brand in {"nobrand", "oem"}:
         return None
+    brand_words = {brand, *(w for w in re.findall(r"[a-z0-9]+", brand_raw) if len(w) >= 2)}
     name = str(rec.get("n") or "").lower()
     toks = _DEAL_TOK_RE.findall(name)
     sig: list[str] = []
     for t in toks:
         tc = t.replace("-", "")
-        if len(tc) < 4 or _DEAL_BAD_TOK_RE.match(tc):
+        if len(tc) < 4 or tc in brand_words or t in brand_words or _DEAL_BAD_TOK_RE.match(tc):
             continue
         if tc not in sig:
             sig.append(tc)
     if not sig:
         return None
+    # Never key motherboards/cpus solely on a chipset code (e.g. x870e, b850m, b650m) without a distinctive token
+    if slug in ("motherboards", "cpus") and len(sig) == 1 and _DEAL_CHIPSET_RE.match(sig[0]):
+        words = [
+            w for w in re.findall(r"[a-zа-яё]{3,}", name.replace("ё", "е"))
+            if w not in brand_words and w not in _DEAL_GENERIC_WORDS and w not in {"meg", "mpg", "mag", "rog"}
+        ]
+        if words:
+            sig.append(words[0])
+        else:
+            return None
     # Require either one strong >=5-char code or two distinct >=4-char codes
     if len(sig[0]) < 5 and len(sig) < 2:
         return None
     return (brand, tuple(sig[:2]))
+
+
+def _extract_deal_mem(rec: dict) -> tuple[set[tuple[int, int]], set[int]]:
+    text = " ".join(str(rec.get(k) or "") for k in ("n", "c1", "c2", "c3", "c4")).lower()
+    pairs: set[tuple[int, int]] = set()
+    roms: set[int] = set()
+    for ram_s, rom_s, unit in re.findall(r"\b(\d{1,2})\s*/\s*(\d{2,4})\s*(tb|тб|gb|гб)?\b", text):
+        ram_i, rom_i = int(ram_s), int(rom_s)
+        if ram_i in (2, 3, 4, 6, 8, 12, 16, 24, 32, 64) and (rom_i in (16, 32, 64, 128, 256, 512, 1000, 1024, 2000, 2048) or rom_i in (1, 2)):
+            if unit in ("tb", "тб") or rom_i in (1, 2):
+                rom_i *= 1024
+            if rom_i == 1000:
+                rom_i = 1024
+            pairs.add((ram_i, rom_i))
+            roms.add(rom_i)
+    for num_s, unit in re.findall(r"\b(\d{1,4})\s*(tb|тб|gb|гб)\b", text):
+        val = int(num_s)
+        if unit in ("tb", "тб") and val <= 8:
+            roms.add(val * 1024)
+        elif unit in ("gb", "гб") and val in (32, 64, 128, 256, 512, 1000, 1024, 2048):
+            roms.add(1024 if val == 1000 else val)
+    return pairs, roms
+
+
+def _extract_pkg(title_low: str) -> str:
+    if re.search(r"\b(?:oem|tray|bulk)\b", title_low):
+        return "oem"
+    if re.search(r"\b(?:box|wof)\b", title_low):
+        return "box"
+    return ""
+
+
+def _extract_laptop_hw(rec: dict) -> tuple[str, str, str]:
+    text = " ".join(str(rec.get(k) or "") for k in ("n", "c1", "c2")).lower()
+    m_cpu = re.search(
+        r"\b(i[3579]-?\d{4,5}[a-z]*|ultra\s*[579]\s*\d{3}[a-z]*|ryzen\s*(?:ai\s*)?[3579]\s*(?:hx\s*)?\d{3,4}[a-z]*|"
+        r"m[1-5]\s*(?:pro|max)?|a18\s*pro|n(?:95|97|100|150|200|305))\b",
+        text,
+    )
+    if not m_cpu:
+        m_cpu_short = re.search(r"\b(1[234]\d{2}0[a-z]{1,2}|7[45678]\d{2}[a-z]{1,2})\b", text)
+        cpu = re.sub(r"[\s\-]+", "", m_cpu_short.group(1)) if m_cpu_short else ""
+    else:
+        cpu = re.sub(r"[\s\-]+", "", m_cpu.group(1))
+    m_gpu = re.search(r"\b((?:rtx|gtx)\s*\d{4}(?:\s*ti)?|rx\s*\d{4}[a-z]*|iris\s*xe|uhd)\b", text)
+    gpu = re.sub(r"\s+", "", m_gpu.group(1)) if m_gpu else ""
+    m_ddr = re.search(r"\b(lpddr[45]x?|ddr[45])\b", text)
+    ddr = m_ddr.group(1) if m_ddr else ""
+    return cpu, gpu, ddr
+
+
+def _extract_distinctive_mpns(title_low: str, brand_words: set[str]) -> set[str]:
+    out: set[str] = set()
+    for m in _DEAL_MPN_RE.findall(title_low):
+        mc = re.sub(r"[^a-z0-9]", "", m)
+        if len(mc) < 7 or mc in brand_words or _DEAL_BAD_TOK_RE.match(mc):
+            continue
+        if re.search(r"\d", mc) and re.search(r"[a-z]", mc):
+            out.add(mc)
+    return out
+
+
+def _extract_deal_words(title_low: str, brand_words: set[str]) -> set[str]:
+    norm = title_low.replace("ё", "е").replace("wi-fi", "wifi")
+    norm = re.sub(r"[^a-zа-я0-9]+", " ", norm)
+    out: set[str] = set()
+    for w in norm.split():
+        if not w.isalpha():
+            continue
+        if w in brand_words or w in _DEAL_GENERIC_WORDS:
+            continue
+        if len(w) >= 3 or w in _DEAL_SHORT_VARIANTS:
+            out.add(w)
+    return out
+
+
+def _extract_cpu_sku(title_low: str) -> tuple[str, str]:
+    t = title_low.replace("-", " ")
+    tier_m = re.search(r"\b(?:i\s*([3579])|ryzen\s*(?:ai\s*)?([3579])|ultra\s*([579]))\b", t)
+    tier = ""
+    if tier_m:
+        if tier_m.group(1):
+            tier = f"i{tier_m.group(1)}"
+        elif tier_m.group(2):
+            tier = f"r{tier_m.group(2)}"
+        elif tier_m.group(3):
+            tier = f"u{tier_m.group(3)}"
+    sku = ""
+    for m in re.finditer(r"\b(\d{4,5}[a-z]{0,3})\b", t):
+        tok = m.group(1)
+        if tok in {"1150", "1151", "1155", "1200", "1700", "1851", "2011", "2066", "3647", "4189", "4677"}:
+            continue
+        if re.match(r"^(?:1[0-4]\d{3}|[2-9]\d{3}|[12]\d{2})[a-z]{0,3}$", tok):
+            if len(tok) >= 4 or "ultra" in t:
+                sku = tok
+                break
+    return tier, sku
+
+
+def _deals_compatible(ra: dict, rb: dict, slug: str) -> bool:
+    if abs(ra["_idx"] - rb["_idx"]) > 4.5:
+        return False
+
+    for mk, crit in (("m1", slug in _CRITICAL_M1_SLUGS), ("m2", slug in _CRITICAL_M2_SLUGS)):
+        va, vb = float(ra.get(mk) or 0), float(rb.get(mk) or 0)
+        if crit and ((va == 0) != (vb == 0)):
+            return False
+        if va > 0 and vb > 0 and abs(va - vb) / max(va, vb) > 0.10:
+            return False
+
+    na = str(ra.get("n") or "").lower()
+    nb = str(rb.get("n") or "").lower()
+
+    # Packaging (OEM vs BOX/WOF)
+    pa, pb = _extract_pkg(na), _extract_pkg(nb)
+    if (pa or pb) and pa != pb:
+        return False
+
+    # Bundles / accessories (symmetric)
+    ba, bb = bool(_DEAL_BUNDLE_RE.search(na)), bool(_DEAL_BUNDLE_RE.search(nb))
+    if ba or bb:
+        return False
+
+    # Symmetric modifier / variant tokens
+    mods_a = set(_DEAL_MOD_RE.findall(na))
+    mods_b = set(_DEAL_MOD_RE.findall(nb))
+    if mods_a != mods_b:
+        return False
+
+    # Explicit Air 2 vs Air / R1 vs R2 / Ceres 300 vs 330 checks
+    if re.search(r"\bair\s*2\b", na) != re.search(r"\bair\s*2\b", nb):
+        return False
+    r_a = set(re.findall(r"\b(r[1-4])\b", na))
+    r_b = set(re.findall(r"\b(r[1-4])\b", nb))
+    if r_a != r_b:
+        return False
+    if slug == "cases":
+        fa, fb = str(ra.get("f1") or "").lower(), str(rb.get("f1") or "").lower()
+        if fa and fb and fa != fb:
+            return False
+        num_a = set(re.findall(r"\b(?:ceres|mx|gt|pa|o11)\s*(\d{3})\b", na))
+        num_b = set(re.findall(r"\b(?:ceres|mx|gt|pa|o11)\s*(\d{3})\b", nb))
+        if num_a != num_b:
+            return False
+
+    if slug == "psu":
+        ca, cb = set(_DEAL_CERT_RE.findall(na)), set(_DEAL_CERT_RE.findall(nb))
+        if ca and cb and ca != cb:
+            return False
+
+    if slug == "keyboards":
+        sa, sb = set(_DEAL_SWITCH_RE.findall(na)), set(_DEAL_SWITCH_RE.findall(nb))
+        if sa and sb and sa != sb:
+            return False
+        # Catch Varmilo theme/series names like Lovebirds vs Sea Melody / Summit vs Panda
+        for kw in ("lovebirds", "melody", "summit", "panda", "minilo", "koi", "sakura", "dreams"):
+            if (kw in na) != (kw in nb):
+                return False
+
+    if slug == "headphones":
+        if ("mono" in na) != ("mono" in nb) or ("stereo" in na) != ("stereo" in nb):
+            return False
+        ev_a = set(re.findall(r"\bevolve\s*\d?\s+(\d{2,3})\b", na))
+        ev_b = set(re.findall(r"\bevolve\s*\d?\s+(\d{2,3})\b", nb))
+        if ev_a != ev_b:
+            return False
+
+    # Storage / RAM capacity guard (smartphones, tablets, laptops, ssds, hdds, ram)
+    if slug in ("smartphones", "tablets", "laptops", "ssds", "hdds", "ram"):
+        pairs_a, roms_a = _extract_deal_mem(ra)
+        pairs_b, roms_b = _extract_deal_mem(rb)
+        if pairs_a and pairs_b and pairs_a != pairs_b:
+            return False
+        if roms_a and roms_b and roms_a != roms_b:
+            return False
+
+    # Laptop CPU / GPU / DDR guard
+    if slug == "laptops":
+        cpu_a, gpu_a, ddr_a = _extract_laptop_hw(ra)
+        cpu_b, gpu_b, ddr_b = _extract_laptop_hw(rb)
+        if cpu_a and cpu_b and cpu_a != cpu_b:
+            return False
+        if gpu_a != gpu_b and (gpu_a.startswith(("rtx", "gtx", "rx")) or gpu_b.startswith(("rtx", "gtx", "rx"))):
+            return False
+        if ddr_a and ddr_b and ddr_a != ddr_b:
+            return False
+
+    # Full MPN mismatch guard (catches PS-TPD vs PS-STP, B09030 vs B09010, DTLABRBK vs WH, WN-00 vs WN-01)
+    brand_raw = str(ra.get("b") or "").lower()
+    brand_words = {re.sub(r"[^a-z0-9]", "", brand_raw), *(w for w in re.findall(r"[a-z0-9]+", brand_raw) if len(w) >= 2)}
+    mpns_a = _extract_distinctive_mpns(na, brand_words)
+    mpns_b = _extract_distinctive_mpns(nb, brand_words)
+    if mpns_a and mpns_b and mpns_a.isdisjoint(mpns_b):
+        return False
+
+    if slug == "cpus":
+        ta, sa = _extract_cpu_sku(na)
+        tb, sb = _extract_cpu_sku(nb)
+        if ta and tb and ta != tb:
+            return False
+        if sa and sb and sa != sb:
+            return False
+        if (sa and not sb) or (sb and not sa):
+            return False
+
+    if slug == "motherboards":
+        d4_a = bool(re.search(r"(?<![a-z0-9])(?:ddr4|d4)(?![a-z0-9])", na))
+        d4_b = bool(re.search(r"(?<![a-z0-9])(?:ddr4|d4)(?![a-z0-9])", nb))
+        if d4_a != d4_b:
+            return False
+        if bool(re.search(r"\bgen\s*5\b", na)) != bool(re.search(r"\bgen\s*5\b", nb)):
+            return False
+        if bool(re.search(r"\bwifi\s*6e\b", na.replace("wi-fi", "wifi"))) != bool(re.search(r"\bwifi\s*6e\b", nb.replace("wi-fi", "wifi"))):
+            return False
+        if bool(re.search(r"\bwifi\s*7\b", na.replace("wi-fi", "wifi"))) != bool(re.search(r"\bwifi\s*7\b", nb.replace("wi-fi", "wifi"))):
+            return False
+
+    # Systemic distinctive-word guard: reject if either card carries a unique model/series word
+    # (ace vs godlike, eagle vs aorus, tune vs live, lcd vs inf/capellix, digital, tuf, view, left, ii, ds, xt, evo...)
+    # unless both cards share an exact full MPN (>= 10 chars, avoiding short prefixes like zm850tmx2).
+    has_shared_long_mpn = any(len(m) >= 10 for m in (mpns_a & mpns_b))
+    if not has_shared_long_mpn:
+        words_a = _extract_deal_words(na, brand_words)
+        words_b = _extract_deal_words(nb, brand_words)
+        if words_a != words_b:
+            return False
+
+    return True
 
 
 def compute_cross_store_deals(
@@ -623,7 +934,7 @@ def compute_cross_store_deals(
         p = float(d.get("p") or 0)
         if p <= 0:
             continue
-        k = _deal_model_key(d)
+        k = _deal_model_key(d, slug)
         if not k:
             continue
         idx = sum((d["s"][i] or 0) * nw[i] for i in range(min(8, len(d.get("s") or []))))
@@ -634,47 +945,39 @@ def compute_cross_store_deals(
     for smap in by_key.values():
         if len(smap) < 2:
             continue
-        cheapest_by_store = {st: min(items, key=lambda x: x["p"]) for st, items in smap.items()}
-        store_names = list(cheapest_by_store.keys())
+        store_names = list(smap.keys())
         best_deal = None
         for i in range(len(store_names)):
+            cands_a = sorted(smap[store_names[i]], key=lambda x: x["p"])[:8]
             for j in range(i + 1, len(store_names)):
-                ra = cheapest_by_store[store_names[i]]
-                rb = cheapest_by_store[store_names[j]]
-                # Guard against mismatched configs/generations
-                if abs(ra["_idx"] - rb["_idx"]) > 7.0:
-                    continue
-                bad_metric = False
-                for mk in ("m1", "m2"):
-                    va, vb = float(ra.get(mk) or 0), float(rb.get(mk) or 0)
-                    if va > 0 and vb > 0 and abs(va - vb) / max(va, vb) > 0.10:
-                        bad_metric = True
-                        break
-                if bad_metric:
-                    continue
-                cheap, dear = (ra, rb) if ra["p"] <= rb["p"] else (rb, ra)
-                save_kzt = int(round(dear["p"] - cheap["p"]))
-                save_pct = int(round((1.0 - float(cheap["p"]) / float(dear["p"])) * 100.0))
-                if save_pct < 6 or save_pct > 55 or save_kzt < 3000:
-                    continue
-                avg_idx = round((ra["_idx"] + rb["_idx"]) / 2.0, 1)
-                rank_score = min(save_pct, 45) * (0.5 + avg_idx / 100.0)
-                cand = {
-                    "slug": slug,
-                    "title": strip_emoji(str(cheap.get("n") or "")),
-                    "cheap_id": str(cheap["id"]),
-                    "cheap_store": str(cheap.get("st") or ""),
-                    "cheap_p": int(round(cheap["p"])),
-                    "dear_id": str(dear["id"]),
-                    "dear_store": str(dear.get("st") or ""),
-                    "dear_p": int(round(dear["p"])),
-                    "save_kzt": save_kzt,
-                    "save_pct": save_pct,
-                    "idx": avg_idx,
-                    "_rank": rank_score,
-                }
-                if best_deal is None or (cand["_rank"], cand["save_kzt"]) > (best_deal["_rank"], best_deal["save_kzt"]):
-                    best_deal = cand
+                cands_b = sorted(smap[store_names[j]], key=lambda x: x["p"])[:8]
+                for ra in cands_a:
+                    for rb in cands_b:
+                        if not _deals_compatible(ra, rb, slug):
+                            continue
+                        cheap, dear = (ra, rb) if ra["p"] <= rb["p"] else (rb, ra)
+                        save_kzt = int(round(dear["p"] - cheap["p"]))
+                        save_pct = int(round((1.0 - float(cheap["p"]) / float(dear["p"])) * 100.0))
+                        if save_pct < 6 or save_pct > 55 or save_kzt < 3000:
+                            continue
+                        avg_idx = round((ra["_idx"] + rb["_idx"]) / 2.0, 1)
+                        rank_score = min(save_pct, 45) * (0.5 + avg_idx / 100.0)
+                        cand = {
+                            "slug": slug,
+                            "title": strip_emoji(str(cheap.get("n") or "")),
+                            "cheap_id": str(cheap["id"]),
+                            "cheap_store": str(cheap.get("st") or ""),
+                            "cheap_p": int(round(cheap["p"])),
+                            "dear_id": str(dear["id"]),
+                            "dear_store": str(dear.get("st") or ""),
+                            "dear_p": int(round(dear["p"])),
+                            "save_kzt": save_kzt,
+                            "save_pct": save_pct,
+                            "idx": avg_idx,
+                            "_rank": rank_score,
+                        }
+                        if best_deal is None or (cand["_rank"], cand["save_kzt"]) > (best_deal["_rank"], best_deal["save_kzt"]):
+                            best_deal = cand
         if best_deal is not None:
             deals.append(best_deal)
 

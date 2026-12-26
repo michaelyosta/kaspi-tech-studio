@@ -136,14 +136,21 @@ class PoliteClient:
             if code in (404, 410):
                 return None
             if code in (429, 500, 502, 503, 504):
-                self.errors += 1
+                with self._lock:
+                    self.errors += 1
                 if attempt >= 2:
                     print(f"[{self.store_name}] WARN HTTP {code} for {url}", flush=True)
                     return None
-                time.sleep(2.0 * (attempt + 1))
+                retry_wait = 2.0 * (attempt + 1)
+                if code == 429:
+                    ra = (resp.headers.get("Retry-After") or "").strip()
+                    if ra.isdigit():
+                        retry_wait = max(retry_wait, min(30.0, float(ra)))
+                time.sleep(retry_wait)
                 continue
             if code >= 400:
-                self.errors += 1
+                with self._lock:
+                    self.errors += 1
                 return None
 
             text = resp.text or ""
@@ -169,7 +176,8 @@ def parse_price(val: Any) -> int:
     if isinstance(val, (int, float)):
         p = int(round(val))
         return p if p > 0 else 0
-    s = str(val).replace("\u00a0", "").replace(" ", "")
+    s = str(val).replace("\u00a0", "").replace("\u202f", "").replace(" ", "")
+    s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)
     m = re.search(r"(\d+)(?:[.,](\d{1,2}))?", s)
     if not m:
         return 0
@@ -351,6 +359,9 @@ def compact_jsonl(path: Path) -> tuple[int, int]:
             prev = latest.get(rid)
             if prev is None or (r.get("_ok") and not prev.get("_ok")) or (r.get("_ok") == prev.get("_ok")):
                 latest[rid] = r
+    if not latest and path.stat().st_size > 0:
+        print(f"[store_scrapers] WARN refusing to zero out non-empty {path} (0 valid JSON lines)", flush=True)
+        return 0, 0
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
     in_stock_cnt = 0
     try:
@@ -388,7 +399,8 @@ def is_vertical_vacuum(title: str) -> bool:
 
 
 MARKDOWN_USED_RE = re.compile(
-    r"\(sn:|уцен|витрин|\brdu\b|б/у|\bused\b|refurb|восстановлен|дефект|после\s+ремонта",
+    r"\(sn:|уцен|витрин|\brdu\b|б/у|\bused\b|refurb|восстановлен|дефект|после\s+ремонта|"
+    r"\b(?:demo|демо)\b|выставоч|демонстрацион|экспозицион|open[\s-]?box|second[\s-]?hand|некондиц|без\s+коробк",
     re.I,
 )
 

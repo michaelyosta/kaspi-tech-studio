@@ -228,13 +228,13 @@ def _normalize_socket(sock_raw: str, title: str) -> str:
     t = title.lower()
     if s == "AM5" or (re.search(r"\b(7400f|7500f|7500x3d|7600x?3?d?|7700x?|7800x3d|7900x?3?d?|7950x?3?d?|8400f|8500g|8600g|8700[fg]|9500f|9600x?|9700x|9800x3d|9850x3d|9900x3?d?|9950x3?d?2?)\b", t) and "ryzen" in t):
         return "AM5"
-    if s == "LGA1851" or "core ultra" in t:
+    if s == "LGA1851" or s == "1851" or "core ultra" in t:
         return "LGA1851"
-    if s == "LGA1700" or re.search(r"\b1[234][145679][09]0", t):
+    if s == "LGA1700" or s == "1700" or re.search(r"\b1[234][145679][09]0", t):
         return "LGA1700"
     if s == "AM4" or (re.search(r"\b[12345][12456789][05]0", t) and ("ryzen" in t or "athlon" in t)):
         return "AM4"
-    if s == "LGA1200":
+    if s == "LGA1200" or s == "1200" or (re.search(r"\b1[01][145679]0[05][kft]?\b", t) and re.search(r"\b(i[3579]|core|1200)\b", t)):
         return "LGA1200"
     if "1151V2" in s or "1151-V2" in s:
         return "LGA1151 v2"
@@ -329,36 +329,40 @@ def analyze_cpus():
         b_low = brand.lower()
         flags = []
 
-        sock_raw = gspec(r, "cpus*socket", "Сокет")
-        dlv_raw = gspec(r, "cpus*delivery type", "Тип поставки")
+        sock_raw = gspec(r, "cpus*socket", "Socket", "Сокет", "Поддерживаемые сокеты", "Поддерживаемые разъемы")
+        dlv_raw = gspec(r, "cpus*delivery type", "Тип поставки", "Тип упаковки", "Упаковка")
         cores_raw = parse_num(gspec(r, "cpus*number of cores", "Общее количество ядер", "Количество ядер"))
         threads_raw = parse_num(gspec(r, "cpus*number of threads", "Максимальное число потоков", "Количество потоков"))
-        base_ghz_raw = gspec(r, "cpus*cpu frequency", "Базовая частота процессора", "Базовая частота")
+        base_ghz_raw = gspec(r, "cpus*cpu frequency", "Базовая тактовая частота, ГГц", "Тактовая частота, ГГц", "Базовая частота процессора", "Базовая частота", "Тактовая частота")
         base_mhz = parse_num(base_ghz_raw)
         if base_mhz and ("ггц" in base_ghz_raw.lower() or "ghz" in base_ghz_raw.lower() or base_mhz < 15):
             base_mhz *= 1000.0
-        boost_ghz_raw = gspec(r, "cpus*maximum processor frequency", "Максимальная частота в турбо режиме", "Максимальная частота")
+        boost_ghz_raw = gspec(r, "cpus*maximum processor frequency", "Максимальная тактовая частота с технологией Turbo Boost, ГГц", "Максимальная тактовая частота, ГГц", "Максимальная частота в турбо режиме", "Максимальная частота")
         boost_mhz = parse_num(boost_ghz_raw)
         if boost_mhz and ("ггц" in boost_ghz_raw.lower() or "ghz" in boost_ghz_raw.lower() or boost_mhz < 15):
             boost_mhz *= 1000.0
-        tdp_raw = parse_num(gspec(r, "cpus*power dissipation", "Тепловыделение (TDP)", "Рассеиваемая мощность"))
+        tdp_raw_val = parse_num(gspec(r, "cpus*power dissipation", "Тепловыделение (TDP)", "Тепловыделение, Вт", "Максимальная расчетная мощность (TDP), Вт", "Базовая расчетная мощность (TDP), Вт", "Рассеиваемая мощность", "Расчетная мощность"))
+        # Ignore PSU wattage typos like Sulpak's "Расчетная мощность: 750 Вт" on Ryzen 7 9800X3D
+        tdp_raw = tdp_raw_val if (tdp_raw_val and 10 <= tdp_raw_val <= 400) else None
         igpu_str = gspec(r, "cpus*integrated graphics core", "Интегрированное графическое ядро").lower()
-        igpu_model_str = gspec(r, "Модель графического процессора", "Графика").lower()
+        igpu_model_str = gspec(r, "Модель графического процессора", "Интегрированная графическая система", "Интегрированная графика", "Графика").lower()
         if igpu_str in ("true", "есть", "да"):
             igpu_raw = True
         elif igpu_str in ("false", "нет"):
             igpu_raw = False
-        elif igpu_model_str and "нет" not in igpu_model_str:
+        elif igpu_model_str and not any(x in igpu_model_str for x in ("нет", "отсутств", "false")):
             igpu_raw = True
+        elif igpu_model_str:
+            igpu_raw = False
         else:
             igpu_raw = None
-        l3_str = gspec(r, "cpus*l3 cache capacity", "Объем кэша L3")
+        l3_str = gspec(r, "cpus*l3 cache capacity", "Объем кэша L3", "Объем кэша")
         l3_num = parse_num(l3_str)
         l3_mb_raw = (l3_num / 1024.0) if (l3_num and ("кб" in l3_str.lower() or "kb" in l3_str.lower() or l3_num > 512)) else l3_num
-        mem_raw = gspec(r, "cpus*memory #combined", "Тип памяти", "Память")
-        proc_raw = gspec(r, "cpus*process technology", "Техпроцесс")
+        mem_raw = gspec(r, "cpus*memory #combined", "Тип поддерживаемой памяти", "Поддерживаемый тип оперативной памяти", "Тип памяти", "Память")
+        proc_raw = gspec(r, "cpus*process technology", "Техпроцесс, Нм", "Техпроцесс")
         year_raw = gspec(r, "cpus*cpu model", "Год релиза", "Дата выпуска")
-        core_type_raw = gspec(r, "cpus*core type", "Ядро", "Тип ядра")
+        core_type_raw = gspec(r, "cpus*core type", "Ядро", "Микроархитектура", "Тип ядра")
 
         sock = _normalize_socket(sock_raw, title)
         if sock_raw and sock != sock_raw.strip():
@@ -512,6 +516,13 @@ def analyze_cpus():
         else:
             seg, grp = "Архивные (LGA1200 / 115x)", "Архивный сокет"
 
+        if not base_mhz and not boost_mhz:
+            flags.append("missing_freq")
+        if not proc_raw:
+            flags.append("missing_process")
+        if not year_raw:
+            flags.append("missing_year")
+
         is_main = not is_server
         rat = float(r.get("rating") or 0.0)
         rc_raw = r.get("reviews_count")
@@ -651,6 +662,9 @@ def analyze_cpus():
             "unverified_cpu_model": "Некорректная или несуществующая модель CPU в карточке",
             "intel_microcode_note": "Intel 13/14 Gen K: обязательно обновите BIOS материнской платы (микрокод 0x12B+)",
             "cut_cache_note": "Урезанный L3 кэш (16 МБ) — в играх заметно слабее версий с 32 МБ L3",
+            "missing_freq": "В карточке не указана тактовая частота процессора",
+            "missing_process": "В карточке не указан техпроцесс (нм)",
+            "missing_year": "В карточке не указан год релиза",
         },
         "audit_labels": {
             "igpu_fixed": "Ошибок встройки Kaspi исправлено",

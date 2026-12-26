@@ -12,6 +12,7 @@ from .common import (
     apply_dedup_and_pareto,
     compute_trust,
     gspec,
+    is_yes,
     load_raw,
     make_mkey,
     parse_int_from,
@@ -127,16 +128,60 @@ def analyze_psu():
         b_low = brand.lower()
         flags = []
 
-        w_raw = gspec(r, "power supplies*power", "Мощность (номинал)", "Мощность")
-        cert_raw = gspec(r, "power supplies*80 plus certificate", "Сертификат 80 PLUS")
-        ff_raw = gspec(r, "power supplies*form-factor", "Форм-фактор")
-        mod_raw = gspec(r, "power supplies*removable cables", "Отстегивающиеся кабели").lower()
-        hpwr_raw = gspec(r, "power supplies*12vhpwr", "Наличие 12VHPWR", "Разъем питания 12VHPWR", "12V-2x6").lower()
-        prot_raw = gspec(r, "power supplies*protection", "Технологии защиты", "Защита")
-        pcie_raw = gspec(r, "power supplies*number of pci-e connectors", "Количество разъемов 6+2 pin PCI-E", "Разъемы для питания видеокарты (PCI-E)", "Количество разъемов PCI-E")
+        w_raw = gspec(r, "power supplies*power", "Мощность (номинал)", "Мощность, Вт", "Мощность")
+        cert_raw = gspec(r, "power supplies*80 plus certificate", "Сертификат 80 PLUS", "Соответствие стандарту", "Сертификат")
+        ff_raw = gspec(r, "power supplies*form-factor", "Форм-фактор БП", "Форм-фактор")
+        mod_raw = gspec(r, "power supplies*removable cables", "Отстегивающиеся кабели", "Возможность отсоединения кабелей", "Система кабелей")
+        feat_raw = gspec(r, "Особенности")
+        hpwr_raw = gspec(r, "power supplies*12vhpwr", "Наличие 12VHPWR", "Разъем питания 12VHPWR", "12V-2x6", "Количество PCI-E коннекторов (16-pin)").lower()
+        if hpwr_raw in ("отсутствуют", "отсутствует"):
+            hpwr_raw = ""
+        prot_raw = gspec(r, "power supplies*protection", "Технологии защиты", "Системы защиты", "Безопасность", "Защита")
+        # Sulpak exposes protections as separate boolean keys ("Защита от ...: Да"), which substring-match "Защита" -> "Да"
+        if not prot_raw or prot_raw.strip().lower() in ("да", "есть", "true", "нет", "false", "1", "0"):
+            s_prots = []
+            for lbl, k in (
+                ("SCP", "Защита от короткого замыкания (SCP)"),
+                ("OPP/OLP", "Защита от перегрузки (OPP/OLP)"),
+                ("OVP/UVP", "Защита от перенапряжения (OVP/UVP)"),
+            ):
+                if is_yes(gspec(r, k)):
+                    s_prots.append(lbl)
+            prot_raw = ", ".join(s_prots)
+        cables_len_raw = gspec(r, "Длина кабелей")
+        pcie_raw = gspec(
+            r,
+            "power supplies*number of pci-e connectors",
+            "Количество разъемов 6+2 pin PCI-E",
+            "Разъемы для питания видеокарты (PCI-E)",
+            "Количество разъемов PCI-E",
+            "Коннектор питания видеокарты 6+2 pin, шт",
+            "Количество PCI-E коннекторов (8-pin)",
+            "Количество PCI-E коннекторов (6-pin)",
+        )
         m_pcie = re.search(r"(\d+)\s*[xх×]", pcie_raw.lower())
-        pcie_cnt = int(m_pcie.group(1)) if m_pcie else (1 if ("6+2" in pcie_raw or "8 pin" in pcie_raw) else parse_num(pcie_raw))
-        cpu_raw = gspec(r, "power supplies*number of cpu connectors", "Количество разъемов 4+4 pin CPU", "Разъемы для питания процессора (CPU)", "Количество разъемов CPU")
+        if m_pcie:
+            pcie_cnt = int(m_pcie.group(1))
+        elif re.fullmatch(r"\s*\d+\s*", pcie_raw):
+            pcie_cnt = int(pcie_raw.strip())
+        elif "6+2" in pcie_raw or "8 pin" in pcie_raw:
+            pcie_cnt = 1
+        else:
+            pcie_cnt = parse_num(pcie_raw)
+        if not pcie_cnt and cables_len_raw:
+            m_cl_pcie = re.findall(r"(?:(\d+)\s*[xх×]\s*)?(?:\d+\s*(?:\+\s*\d+\s*)*см\s*)?(?:pci[\-\s]*e|12v[\-\s]*2x6)", cables_len_raw.lower())
+            if m_cl_pcie:
+                pcie_cnt = sum(int(x) if x else 1 for x in m_cl_pcie)
+        if not hpwr_raw and cables_len_raw and re.search(r"12v[\-\s]*2x6|12vhpwr|pci[\-\s]*e\s*5\.0", cables_len_raw.lower()):
+            hpwr_raw = "12v-2x6"
+        cpu_raw = gspec(
+            r,
+            "power supplies*number of cpu connectors",
+            "Количество разъемов 4+4 pin CPU",
+            "Разъемы для питания процессора (CPU)",
+            "Количество разъемов CPU",
+            "Количество разъемов питания процессора, шт",
+        )
         m_cpu = re.search(r"(\d+)\s*[xх×]", cpu_raw.lower())
         if m_cpu:
             cpu_cnt = int(m_cpu.group(1))
@@ -146,13 +191,19 @@ def analyze_psu():
             cpu_cnt = len(re.findall(r"4\+4|8\s*pin|4\s*pin", cpu_raw.lower()))
         else:
             cpu_cnt = parse_num(cpu_raw)
-        cool_raw = gspec(r, "power supplies*cooling", "Размеры вентиляторов", "Система охлаждения")
+        if not cpu_cnt and cables_len_raw:
+            m_cl_cpu = re.findall(r"(?:(\d+)\s*[xх×]\s*)?(?:\d+\s*(?:\+\s*\d+\s*)*см\s*)?питание\s+cpu", cables_len_raw.lower())
+            if m_cl_cpu:
+                cpu_cnt = sum(int(x) if x else 1 for x in m_cl_cpu)
+        cool_raw = gspec(r, "power supplies*cooling", "Размеры вентиляторов", "Размер вентилятора", "Диаметр вентилятора, мм", "Диаметр вентилятора", "Система охлаждения")
+        if cool_raw and re.fullmatch(r"\d+(?:[.,]\d+)?", cool_raw.strip()):
+            cool_raw = f"{cool_raw.strip()} мм"
         hybrid_raw = gspec(r, "Переключатель режима работы вентилятора (Hybrid mode)").lower()
         if hybrid_raw in ("есть", "да", "true"):
             cool_raw = (cool_raw + " · Zero RPM").strip(" ·")
-        wt_raw = gspec(r, "power supplies*weight", "Вес")
-        atx_ver_raw = gspec(r, "Соответствие стандартам", "Версия ATX")
-        full = f"{title} | {brand} | {cert_raw} | {ff_raw} | {prot_raw} | {atx_ver_raw} | {pcie_raw}".lower()
+        wt_raw = gspec(r, "power supplies*weight", "Вес изделия", "Вес, кг", "Вес")
+        atx_ver_raw = gspec(r, "Соответствие стандартам", "Версия ATX 12V", "Версия ATX")
+        full = f"{title} | {brand} | {cert_raw} | {ff_raw} | {prot_raw} | {atx_ver_raw} | {pcie_raw} | {cables_len_raw}".lower()
 
         # Non-desktop / industrial (DIN-rail, TFX, FlexATX, server redundant, mining bricks)
         is_sfx = "sfx" in ff_raw.lower() or "sfx" in t_low
@@ -171,9 +222,13 @@ def analyze_psu():
             is_ind = True
             rec_aud("industrial_separated", title, price, f"Майнинг/нереалистичный БП {w_i} Вт за {price:,} ₸")
 
-        # 80 PLUS efficiency (guard against fake Titanium/Platinum typos on budget cards!)
+        # 80 PLUS efficiency (guard against fake Titanium/Platinum typos on budget cards & DNS Platinum/Titanium mix-ups!)
         c_low = (cert_raw + " " + title).lower()
-        if "titanium" in c_low:
+        if "titanium" in cert_raw.lower() and "platinum" in t_low and "titanium" not in t_low:
+            cert, score_eff = "80+ Platinum", 94.0
+            flags.append("datasheet_corrected")
+            rec_aud("datasheet_corrected", title, price, "В карточке указан 80+ Titanium, но модель имеет сертификат 80+ Platinum")
+        elif "titanium" in c_low:
             if price < 75000 and b_low not in ("seasonic", "be quiet", "be quiet!", "super flower", "corsair", "asus", "fsp", "fsp group"):
                 cert, score_eff = "80+ Bronze", 52.0
                 flags.append("psu_fake_cert")
@@ -193,15 +248,31 @@ def analyze_psu():
             cert, score_eff = "80+ Silver", 72.0
         elif "bronze" in c_low:
             cert, score_eff = "80+ Bronze", 64.0
-        elif "standard" in c_low or "white" in c_low or "80 plus" in c_low or "80+" in c_low:
+        elif "standard" in c_low or "standart" in c_low or "white" in c_low or "80 plus" in c_low or "80+" in c_low:
             cert, score_eff = "80+ Standard", 44.0
         else:
             cert, score_eff = "Нет 80+", 18.0
 
-        is_mod = ("модульн" in mod_raw and "немодульн" not in mod_raw) or mod_raw in ("true", "полностью", "частично", "да", "есть") or any(k in t_low for k in ("modular", "модульн", "full mod"))
+        mod_low = mod_raw.lower()
+        feat_low = feat_raw.lower()
+        is_non_mod_explicit = ("немодульн" in mod_low or "не модульн" in mod_low or mod_low in ("нет", "false", "0"))
+        is_mod = (not is_non_mod_explicit) and (
+            ("модульн" in mod_low)
+            or mod_low in ("true", "полностью", "частично", "да", "есть")
+            or ("модульное подключение" in feat_low and "немодульное" not in feat_low)
+            or any(k in t_low for k in ("modular", "модульн", "full mod"))
+        )
 
         # PSU Tier List lookup (normalize Cyrillic lookalike letters like PN750М -> PN750M!)
         tier_haystack = f"{brand} {title}".translate(_CYR_TO_LAT)
+        if cert == "Нет 80+" and not cert_raw and re.search(r"(?:deepcool|gamerstorm).*\bpn\d{3,4}[dm]\b", tier_haystack, re.I):
+            cert, score_eff = "80+ Gold", 86.0
+            flags.append("datasheet_corrected")
+            rec_aud("datasheet_corrected", title, price, "Серия DeepCool/GamerStorm PN-D/PN-M сертифицирована как 80+ Gold (отсутствует в карточке)")
+        if not is_mod and not is_non_mod_explicit and not mod_raw and re.search(r"lian\s*li.*\bsp(?:750|850|1000)p?\b", tier_haystack, re.I):
+            is_mod = True
+            flags.append("datasheet_corrected")
+            rec_aud("datasheet_corrected", title, price, "Серия Lian Li SP750/SP850/SP850P V2 — полностью модульная (отсутствует в карточке)")
         if re.search(r"pk\d{3}d", tier_haystack, re.I) and cert in ("80+ Titanium", "80+ Platinum", "80+ Gold"):
             cert, score_eff = "80+ Bronze", 64.0
             flags.append("psu_fake_cert")
@@ -264,7 +335,7 @@ def analyze_psu():
         score_mod = (90.0 if is_mod else 46.0) + (10.0 if (cpu_cnt and cpu_cnt >= 2) else 0.0)
         score_mod = min(100.0, score_mod)
         # 7. Cooling & Quietness (135/140mm FDB, zero-RPM)
-        has_big_fan = any(k in (cool_raw + " " + title).lower() for k in ("135", "140", "silent", "zero rpm", "полупассив", "безвентил"))
+        has_big_fan = any(k in (cool_raw + " " + title).lower() for k in ("135", "140", "13.5 см", "14 см", "13,5 см", "silent", "zero rpm", "полупассив", "безвентил"))
         score_cool = 92.0 if has_big_fan else (76.0 if score_tier >= 80 else 58.0)
         # 8. Brand & Warranty
         score_brand = 95.0 if b_low in ("seasonic", "corsair", "be quiet", "be quiet!", "super flower", "fsp", "fsp group") else (84.0 if b_low in PSU_TIER1_BRANDS else 36.0)
@@ -282,6 +353,13 @@ def analyze_psu():
             seg, grp = "Tier C · Бюджетный (Bronze)", "Tier C (Бюджет)"
         else:
             seg, grp = "Бюджет / Риск (Tier D–F / без 80+)", "Риск / Без 80+"
+
+        if not cpu_cnt or not pcie_cnt:
+            flags.append("missing_connectors")
+        if not prot_raw:
+            flags.append("missing_protections")
+        if not cool_raw:
+            flags.append("missing_cooling")
 
         is_main = (not is_ind)
         rat = float(r.get("rating") or 0.0)
@@ -404,11 +482,16 @@ def analyze_psu():
             "psu_danger_bomb": "ОПАСНЫЙ БП (Tier F / без 80+ / дешёвая схемотехника) — отсеян из чистых рейтингов!",
             "psu_weak_tier": "Слабый/непроверенный БП (Tier D/E или без проверки) — вынесен из чистого Парето",
             "psu_fake_cert": "Подозрительный 80+ Titanium/Platinum в бюджетном сегменте — скорректировано",
+            "datasheet_corrected": "Сертификат или модульность уточнены по официальному даташиту модели",
+            "missing_connectors": "В карточке не указано количество разъёмов CPU/PCIe",
+            "missing_protections": "В карточке не указаны системы защиты (OVP/OPP/SCP)",
+            "missing_cooling": "В карточке не указан диаметр вентилятора / охлаждение",
         },
         "audit_labels": {
             "psu_danger_bomb": "Опасных БП (Tier F / без 80+) отсеяно",
             "psu_weak_tier": "Слабых / непроверенных БП отсеяно",
             "psu_fake_cert": "Ошибочных 80+ Titanium/Platinum скорректировано",
+            "datasheet_corrected": "Уточнений по даташиту (80+ / модульность)",
             "industrial_separated": "Серверных / TFX / Майнинг / DIN вынесено",
             "duplicates_flagged": "Дублей карточек помечено",
         },
