@@ -114,16 +114,12 @@ function buildNav() {
           <span class="cmd-trigger-lbl">Категории</span>
           <kbd class="cmd-kbd-pill">⌘K</kbd>
         </button>
-        <button type="button" class="nav-tool-btn mono" id="btnFont" title="Переключить пару шрифтов">IBM Plex</button>
         <button type="button" class="nav-tool-btn icon-only" id="btnTheme" title="Переключить тему" aria-label="Переключить тему"></button>
       </div>
     </div>`;
 
   if (cleanupThemeFont) cleanupThemeFont();
-  cleanupThemeFont = initThemeFontControls(
-    document.getElementById("btnTheme"),
-    document.getElementById("btnFont")
-  );
+  cleanupThemeFont = initThemeFontControls(document.getElementById("btnTheme"));
 
   const btnCmd = document.getElementById("btnCmdPalette");
   if (btnCmd) btnCmd.addEventListener("click", () => openPalette());

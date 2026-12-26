@@ -201,23 +201,16 @@ export function matchesPresetConstraints(d, preset) {
   return true;
 }
 
-export function initThemeFontControls(btnTheme, btnFont) {
+export function initThemeFontControls(btnTheme) {
+  document.documentElement.dataset.font = "plex";
+
   function sync() {
     const isDark = document.documentElement.dataset.theme === "dark";
-    const font = document.documentElement.dataset.font === "inter" ? "inter" : "plex";
-    const compact = window.innerWidth <= 540;
+    document.documentElement.dataset.font = "plex";
     if (btnTheme) {
       btnTheme.innerHTML = isDark ? uiSvg("sun", 14) : uiSvg("moon", 14);
       btnTheme.title = isDark ? "Светлая тема" : "Тёмная тема";
       btnTheme.setAttribute("aria-label", isDark ? "Включить светлую тему" : "Включить тёмную тему");
-    }
-    if (btnFont) {
-      if (font === "inter") {
-        btnFont.textContent = "Inter";
-      } else {
-        btnFont.textContent = compact ? "Plex" : "IBM Plex";
-      }
-      btnFont.title = font === "inter" ? "Шрифт: Inter (переключить на IBM Plex)" : "Шрифт: IBM Plex (переключить на Inter)";
     }
   }
 
@@ -225,7 +218,7 @@ export function initThemeFontControls(btnTheme, btnFont) {
     window.dispatchEvent(new CustomEvent("kts:themechange", {
       detail: {
         theme: document.documentElement.dataset.theme,
-        font: document.documentElement.dataset.font,
+        font: "plex",
       },
     }));
   }
@@ -238,27 +231,11 @@ export function initThemeFontControls(btnTheme, btnFont) {
     dispatchChange();
   }
 
-  function onFontClick() {
-    const next = document.documentElement.dataset.font === "inter" ? "plex" : "inter";
-    document.documentElement.dataset.font = next;
-    try { localStorage.setItem("kts_font", next); } catch {}
-    sync();
-    dispatchChange();
-  }
-
-  function onResize() {
-    sync();
-  }
-
   if (btnTheme) btnTheme.addEventListener("click", onThemeClick);
-  if (btnFont) btnFont.addEventListener("click", onFontClick);
-  window.addEventListener("resize", onResize, { passive: true });
   sync();
 
   return function cleanupThemeFontControls() {
     if (btnTheme) btnTheme.removeEventListener("click", onThemeClick);
-    if (btnFont) btnFont.removeEventListener("click", onFontClick);
-    window.removeEventListener("resize", onResize);
   };
 }
 

@@ -17,7 +17,10 @@ import {
   computePeerVerdict,
   renderRadarSvg,
 } from "./utils.js";
-import { uiSvg } from "./icons.js";
+import { uiSvg, paretoLogoSvg } from "./icons.js";
+
+const MOBILE_MQ_QUERY = "(max-width: 680px), (max-width: 960px) and (max-height: 500px)";
+const LANDSCAPE_PHONE_MQ = "(max-width: 960px) and (max-height: 500px)";
 
 function cleanText(s) {
   return stripEmoji(s == null ? "" : String(s))
@@ -318,20 +321,26 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
       </div>
       <div class="segment-bar" id="segmentBar"></div>
     </div>
-    <div class="constraint-banner" id="presetConstraintBanner" style="display:none;"></div>
-    <div class="constraint-banner geek-active-banner" id="customWeightsBanner" hidden></div>
+    <div class="map-banners-overlay" id="mapBannersOverlay">
+      <div class="constraint-banner" id="presetConstraintBanner" style="display:none;"></div>
+      <div class="constraint-banner geek-active-banner" id="customWeightsBanner" hidden></div>
+    </div>
 
     <div class="mobile-filter-bar" id="mobileFilterBar">
-      <div class="mobile-search-wrap">
-        <span class="mobile-search-ico" aria-hidden="true">${uiSvg("search", 15)}</span>
-        <input type="text" id="mSearch" class="mobile-search-input" placeholder="${esc(`${cleanTitle} · поиск модели, бренда…`)}" autocomplete="off" />
-        <button type="button" class="search-clear-btn" id="btnClearMSearch" hidden aria-label="Очистить поиск">${uiSvg("x", 13)}</button>
+      <div class="mobile-map-search-pill">
+        <a href="/" class="map-hub-btn" title="Хаб" aria-label="На главную (Хаб)">${paretoLogoSvg(20)}</a>
+        <div class="mobile-search-wrap">
+          <span class="mobile-search-ico" aria-hidden="true">${uiSvg("search", 15)}</span>
+          <input type="text" id="mSearch" class="mobile-search-input" placeholder="${esc(`${cleanTitle} · поиск…`)}" autocomplete="off" />
+          <button type="button" class="search-clear-btn" id="btnClearMSearch" hidden aria-label="Очистить поиск">${uiSvg("x", 13)}</button>
+        </div>
+        <button type="button" class="map-pill-ico-btn" id="btnMapCategories" title="Сменить категорию" aria-label="Категории">${uiSvg("grid", 15)}</button>
+        <button type="button" class="pill-btn mobile-sheet-trigger" id="btnOpenFilterSheet" aria-haspopup="dialog" aria-expanded="false" aria-controls="filterSheet">
+          ${uiSvg("filter", 15)}
+          <span class="mobile-sheet-lbl">Фильтры</span>
+          <span class="filter-badge" id="mobileFilterBadge" hidden>0</span>
+        </button>
       </div>
-      <button type="button" class="pill-btn mobile-sheet-trigger" id="btnOpenFilterSheet" aria-haspopup="dialog" aria-expanded="false" aria-controls="filterSheet">
-        ${uiSvg("filter", 15)}
-        <span>Фильтры</span>
-        <span class="filter-badge" id="mobileFilterBadge" hidden>0</span>
-      </button>
     </div>
 
     <div class="mobile-view-tabs" id="mobileViewTabs" role="tablist" aria-label="Режим просмотра">
@@ -348,9 +357,10 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
         </div>
         <div class="card-tools" id="chartToolsBar">
           <div class="line-mode-toggle" id="lineModeToggle" role="group" aria-label="Отображение линий Парето" style="display:none;">
-            <button type="button" class="lm-btn active" id="btnLineSingle" data-line-mode="single" aria-pressed="true">Единая линия</button>
-            <button type="button" class="lm-btn" id="btnStoreLines" data-line-mode="stores" aria-pressed="false">По магазинам</button>
+            <button type="button" class="lm-btn active" id="btnLineSingle" data-line-mode="single" aria-pressed="true"><span class="lm-full">Единая линия</span><span class="lm-short">Единая</span></button>
+            <button type="button" class="lm-btn" id="btnStoreLines" data-line-mode="stores" aria-pressed="false"><span class="lm-full">По магазинам</span><span class="lm-short">Магазины</span></button>
           </div>
+          <button type="button" class="btn-sm chart-ico-btn map-legend-btn" id="btnMapLegend" title="Легенда графика" aria-label="Легенда графика" aria-expanded="false">${uiSvg("layers", 14)}</button>
           <div class="chart-zoom-group" role="group" aria-label="Масштаб графика">
             <button type="button" class="btn-sm chart-ico-btn zoom-btn" id="btnZoomIn" title="Приблизить" aria-label="Приблизить">+</button>
             <button type="button" class="btn-sm chart-ico-btn zoom-btn" id="btnZoomOut" title="Отдалить" aria-label="Отдалить">−</button>
@@ -578,7 +588,11 @@ export function mountCategory(root, { slug, payload, methodology }) {
   const view = root.querySelector(".view-cat");
   const $ = (id) => view.querySelector("#" + id);
 
-  const isInitialMobile = window.innerWidth <= 680;
+  const mobileMapMq = window.matchMedia ? window.matchMedia(MOBILE_MQ_QUERY) : { matches: false };
+  const landscapePhoneMq = window.matchMedia ? window.matchMedia(LANDSCAPE_PHONE_MQ) : { matches: false };
+  let chartWrapRO = null;
+
+  const isInitialMobile = Boolean(mobileMapMq.matches);
   const state = {
     preset: presets[0].id,
     weights: [...presets[0].w],
@@ -633,13 +647,53 @@ export function mountCategory(root, { slug, payload, methodology }) {
   let budgetMinP = 0;
   let budgetMaxP = 0;
 
-  const mobileMapMq = window.matchMedia ? window.matchMedia("(max-width: 680px)") : { matches: false };
-  let chartWrapRO = null;
+  function syncLegendAria() {
+    const legEl = $("chartLegend");
+    const legBtn = $("btnMapLegend");
+    const hasLeg = view.classList.contains("has-mobile-legend");
+    const hiddenByOverlay =
+      view.classList.contains("has-mobile-selection") ||
+      view.classList.contains("has-mobile-help") ||
+      (view.classList.contains("has-compare-tray") && !hasLeg);
+    const legVisible = !hiddenByOverlay && (hasLeg || (Boolean(state.showStoreLines) && !view.classList.contains("is-legend-hidden")));
+    if (legEl && mobileMapMq.matches) {
+      legEl.setAttribute("aria-hidden", String(!legVisible));
+    } else if (legEl) {
+      legEl.removeAttribute("aria-hidden");
+    }
+    if (legBtn) {
+      legBtn.setAttribute("aria-expanded", String(legVisible));
+      legBtn.classList.toggle("accent-active", hasLeg);
+    }
+  }
 
   function syncMobileMapMode() {
     const on = !disposed && Boolean(mobileMapMq.matches) && state.mobileView === "chart";
     document.documentElement.classList.toggle("mobile-map-mode", on);
     document.body.classList.toggle("mobile-map-mode", on);
+    document.body.classList.toggle("has-landscape-rail", !disposed && Boolean(landscapePhoneMq.matches));
+    syncLegendAria();
+  }
+
+  function setMapGesturing(on) {
+    view.classList.toggle("is-map-gesturing", Boolean(on) && Boolean(mobileMapMq.matches));
+  }
+
+  function setMobileLegendOpen(open) {
+    const on = Boolean(open);
+    view.classList.toggle("has-mobile-legend", on);
+    if (on) view.classList.remove("is-legend-hidden");
+    syncLegendAria();
+    scheduleChartRender();
+  }
+
+  function syncSheetThemeFont() {
+    const isDark = document.documentElement.dataset.theme === "dark";
+    const tb = $("sbtnTheme");
+    if (tb) {
+      tb.innerHTML = `${isDark ? uiSvg("sun", 14) : uiSvg("moon", 14)} ${isDark ? "Светлая тема" : "Тёмная тема"}`;
+      tb.setAttribute("aria-label", isDark ? "Включить светлую тему" : "Включить тёмную тему");
+    }
   }
 
   function scheduleChartRender() {
@@ -651,7 +705,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
   }
 
   function isTouchOrCompact() {
-    return window.innerWidth <= 680 || lastPointerType === "touch" || Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+    return Boolean(mobileMapMq.matches) || lastPointerType === "touch" || Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   }
 
   function setZoomBox(nextBox) {
@@ -766,6 +820,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if (!box) return;
     const syncCmsLayout = (visible) => {
       view.classList.toggle("has-mobile-selection", Boolean(visible));
+      syncLegendAria();
       if (!chartCard) return;
       chartCard.classList.toggle("has-mobile-selection", Boolean(visible));
       if (visible) {
@@ -791,12 +846,15 @@ export function mountCategory(root, { slug, payload, methodology }) {
       syncCmsLayout(false);
       return;
     }
-    // Mutually exclusive with #paretoHelpBox on mobile
-    const helpBox = $("paretoHelpBox");
-    if (helpBox && !helpBox.hidden && mobileMapMq.matches) {
-      helpBox.hidden = true;
-      $("btnParetoHelp")?.setAttribute("aria-expanded", "false");
-      view.classList.remove("has-mobile-help");
+    // Mutually exclusive with #paretoHelpBox and floating legend on mobile
+    if (mobileMapMq.matches) {
+      setMobileLegendOpen(false);
+      const helpBox = $("paretoHelpBox");
+      if (helpBox && !helpBox.hidden) {
+        helpBox.hidden = true;
+        $("btnParetoHelp")?.setAttribute("aria-expanded", "false");
+        view.classList.remove("has-mobile-help");
+      }
     }
     const v = computePeerVerdict(d, filtered, scoreLabels);
     const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
@@ -884,6 +942,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const trigger = $("btnOpenFilterSheet");
     if (!sheet) return;
     syncFilterControlsUI();
+    syncSheetThemeFont();
     sheet.classList.add("open");
     if (trigger) trigger.setAttribute("aria-expanded", "true");
     syncModalBodyClass();
@@ -1328,6 +1387,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
       bsng.classList.toggle("active", !state.showStoreLines);
       bsng.setAttribute("aria-pressed", String(!state.showStoreLines));
     }
+    view.classList.toggle("has-store-lines", Boolean(state.showStoreLines));
+    syncLegendAria();
 
     const extraCnt = [state.f1 !== "ALL", state.f2 !== "ALL", state.f3 !== "ALL", state.b1, state.b2, state.onlyTrusted, !state.cleanOnly].filter(Boolean).length;
     const eBadge = $("extraFilterBadge");
@@ -1428,8 +1489,10 @@ export function mountCategory(root, { slug, payload, methodology }) {
         <div class="sheet-toggles">
           <button type="button" class="pill-btn" id="sbtnMethodology">${uiSvg("book", 14)} Как считается</button>
           <button type="button" class="pill-btn" id="sbtnGeekMode">${uiSvg("sliders", 14)} Для гиков</button>
+          <button type="button" class="pill-btn" id="sbtnTheme"></button>
         </div>
       </div>`;
+    syncSheetThemeFont();
 
     body.querySelectorAll(".budget-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1468,6 +1531,10 @@ export function mountCategory(root, { slug, payload, methodology }) {
         btn.setAttribute("aria-expanded", "true");
         btn.classList.add("accent-active");
       }
+    });
+    $("sbtnTheme")?.addEventListener("click", () => {
+      document.getElementById("btnTheme")?.click();
+      syncSheetThemeFont();
     });
   }
 
@@ -1539,6 +1606,11 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if (lineToggle) lineToggle.style.display = HAS_MULTI_STORES ? "inline-flex" : "none";
     const setLineMode = (multi) => {
       state.showStoreLines = Boolean(multi);
+      view.classList.toggle("has-store-lines", state.showStoreLines);
+      view.classList.remove("is-legend-hidden");
+      if (!state.showStoreLines) {
+        view.classList.remove("has-mobile-legend");
+      }
       if (btnLineSingle) {
         btnLineSingle.classList.toggle("active", !state.showStoreLines);
         btnLineSingle.setAttribute("aria-pressed", String(!state.showStoreLines));
@@ -1547,11 +1619,40 @@ export function mountCategory(root, { slug, payload, methodology }) {
         btnStoreLines.classList.toggle("active", state.showStoreLines);
         btnStoreLines.setAttribute("aria-pressed", String(state.showStoreLines));
       }
+      syncLegendAria();
       renderChart();
       renderChartLegend();
     };
     btnLineSingle?.addEventListener("click", () => setLineMode(false));
     btnStoreLines?.addEventListener("click", () => setLineMode(true));
+
+    $("btnMapCategories")?.addEventListener("click", () => {
+      document.getElementById("btnCmdPalette")?.click();
+    });
+    $("btnMapLegend")?.addEventListener("click", () => {
+      const hasLeg = view.classList.contains("has-mobile-legend");
+      const hiddenByOverlay =
+        view.classList.contains("has-mobile-selection") ||
+        view.classList.contains("has-mobile-help") ||
+        (view.classList.contains("has-compare-tray") && !hasLeg);
+      const currentlyVisible = !hiddenByOverlay && (hasLeg || (Boolean(state.showStoreLines) && !view.classList.contains("is-legend-hidden")));
+      if (currentlyVisible) {
+        if (state.showStoreLines) view.classList.add("is-legend-hidden");
+        setMobileLegendOpen(false);
+      } else {
+        const helpBox = $("paretoHelpBox");
+        if (helpBox && !helpBox.hidden) {
+          helpBox.hidden = true;
+          $("btnParetoHelp")?.setAttribute("aria-expanded", "false");
+          view.classList.remove("has-mobile-help");
+        }
+        if (state.mobileSelectedId) {
+          state.mobileSelectedId = null;
+          renderMobileChartSelection();
+        }
+        setMobileLegendOpen(true);
+      }
+    });
 
     $("btnZoomIn")?.addEventListener("click", () => zoomAroundPoint(0.6, 0.5, 0.5));
     $("btnZoomOut")?.addEventListener("click", () => zoomAroundPoint(1.65, 0.5, 0.5));
@@ -1749,6 +1850,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
     state.zoomBox = null;
     state.highlightStore = null;
     state.mobileSelectedId = null;
+    view.classList.remove("is-legend-hidden");
+    setMobileLegendOpen(false);
     applyFiltersAndRender();
   }
 
@@ -2344,9 +2447,56 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const tv = themeVars();
     const W = rect.width;
     const H = rect.height;
-    const isNarrow = W < 520;
-    const frontierDotR = W <= 640 ? 6.5 : 5.5;
-    const pad = isNarrow ? { l: 42, r: 12, t: 16, b: 44 } : { l: 58, r: 24, t: 20, b: 42 };
+    const isMobileMap = document.body.classList.contains("mobile-map-mode");
+    const isLandscapeMap = isMobileMap && W > H && H <= 500;
+    const isNarrow = isMobileMap || W < 520;
+    const frontierDotR = (isMobileMap || W <= 640) ? 6.5 : 5.5;
+    let pad;
+    if (isMobileMap) {
+      const defaultTop = isLandscapeMap ? 48 : 88;
+      let dynamicTop = defaultTop;
+      const canvasTop = rect.top;
+      const chipsEl = $("catChipsShell");
+      if (chipsEl) {
+        const cr = chipsEl.getBoundingClientRect();
+        if (cr.height > 0 && cr.bottom > canvasTop) {
+          dynamicTop = Math.max(dynamicTop, Math.ceil(cr.bottom - canvasTop + 6));
+        }
+      }
+      const bannersEl = $("mapBannersOverlay");
+      if (bannersEl) {
+        let bannerBottom = 0;
+        for (const child of bannersEl.children) {
+          const cs = window.getComputedStyle(child);
+          if (child.hidden || cs.display === "none") continue;
+          const br = child.getBoundingClientRect();
+          if (br.height > 0 && br.bottom > bannerBottom) bannerBottom = br.bottom;
+        }
+        if (bannerBottom > canvasTop) {
+          dynamicTop = Math.max(dynamicTop, Math.ceil(bannerBottom - canvasTop + 6));
+        }
+      }
+      const bottomPad = isLandscapeMap ? 48 : 56;
+      const maxTop = isLandscapeMap ? 124 : 160;
+      const safeMaxTop = Math.max(defaultTop, Math.min(maxTop, Math.floor(H - bottomPad - 120)));
+      dynamicTop = Math.min(dynamicTop, safeMaxTop);
+      let dynamicBottom = bottomPad;
+      const legEl = $("chartLegend");
+      if (legEl) {
+        const legStyle = window.getComputedStyle(legEl);
+        if (legStyle.display !== "none" && legStyle.visibility !== "hidden") {
+          const lr = legEl.getBoundingClientRect();
+          if (lr.height > 0 && lr.top < rect.bottom) {
+            dynamicBottom = Math.max(bottomPad, Math.ceil(rect.bottom - lr.top + (isLandscapeMap ? 18 : 20)));
+          }
+        }
+      }
+      const maxBottom = Math.max(bottomPad, Math.floor(H - dynamicTop - 120));
+      dynamicBottom = Math.min(dynamicBottom, maxBottom);
+      pad = { l: 34, r: 10, t: dynamicTop, b: dynamicBottom };
+    } else {
+      pad = isNarrow ? { l: 42, r: 12, t: 16, b: 44 } : { l: 58, r: 24, t: 20, b: 42 };
+    }
     const plotW = W - pad.l - pad.r;
     const plotH = H - pad.t - pad.b;
 
@@ -2600,7 +2750,10 @@ export function mountCategory(root, { slug, payload, methodology }) {
       ctx.moveTo(px, pad.t);
       ctx.lineTo(px, H - pad.b);
       ctx.stroke();
-      ctx.fillText(lbl, px, H - pad.b + 15);
+      const skipTickLbl = isMobileMap && !isLandscapeMap && (px + ctx.measureText(lbl).width / 2 > W - 50);
+      if (!skipTickLbl) {
+        ctx.fillText(lbl, px, pad.t + plotH + (isLandscapeMap ? 10 : (isMobileMap ? 12 : 15)));
+      }
     }
 
     // Plot area border axes (subtle left & bottom hairline so clipped points stay sharply framed)
@@ -2611,16 +2764,18 @@ export function mountCategory(root, { slug, payload, methodology }) {
     ctx.lineTo(pad.l + plotW, pad.t + plotH + 0.5);
     ctx.stroke();
 
-    // Axis Titles
-    const yOpt = yAxes.find((y) => y.id === state.yAxis) || yAxes[0];
-    ctx.fillStyle = tv.muted;
-    ctx.font = `500 ${isNarrow ? 11 : 12}px ${tv.fontSans}`;
-    ctx.fillText("Цена (₸)", pad.l + plotW / 2, H - 7);
-    ctx.save();
-    ctx.translate(isNarrow ? 11 : 14, pad.t + plotH / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.fillText(cleanText(yOpt.label), 0, 0);
-    ctx.restore();
+    // Axis Titles (omitted in full-bleed mobile map mode to maximize data canvas)
+    if (!isMobileMap) {
+      const yOpt = yAxes.find((y) => y.id === state.yAxis) || yAxes[0];
+      ctx.fillStyle = tv.muted;
+      ctx.font = `500 ${isNarrow ? 11 : 12}px ${tv.fontSans}`;
+      ctx.fillText("Цена (₸)", pad.l + plotW / 2, H - 7);
+      ctx.save();
+      ctx.translate(isNarrow ? 11 : 14, pad.t + plotH / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText(cleanText(yOpt.label), 0, 0);
+      ctx.restore();
+    }
 
     plottedPoints = [];
     const cmpSet = new Set(state.compare);
@@ -3145,6 +3300,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
           dragMode = "pinch";
           didDrag = true;
           canvasEl.style.touchAction = "none";
+          setMapGesturing(true);
         } else if (activeTouchPointers.size === 1) {
           dragStart = { x: mx, y: my };
           didDrag = false;
@@ -3213,10 +3369,14 @@ export function mountCategory(root, { slug, payload, methodology }) {
         } else if (dragMode === "pan" && dragStart && panStartBox && activeTouchPointers.size === 1) {
           const dx = mx - dragStart.x;
           const dy = my - dragStart.y;
-          if (Math.hypot(dx, dy) > 6) didDrag = true;
+          if (Math.hypot(dx, dy) > 6) {
+            didDrag = true;
+            setMapGesturing(true);
+          }
           if (didDrag) setZoomBox(panFromBox(panStartBox, dx, dy));
         } else if (dragStart && Math.hypot(mx - dragStart.x, my - dragStart.y) > 6) {
           didDrag = true;
+          setMapGesturing(true);
         }
         return;
       }
@@ -3277,6 +3437,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
           }
         }
         if (activeTouchPointers.size === 0) {
+          setMapGesturing(false);
           if (dragMode === "pan" && didDrag) suppressClick = true;
           else if (!didDrag) {
             const now = Date.now();
@@ -3312,6 +3473,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
       } else if (dragMode === "pan" && didDrag) {
         suppressClick = true;
       }
+      setMapGesturing(false);
       dragMode = null;
       dragStart = null;
       panStartBox = null;
@@ -3323,6 +3485,10 @@ export function mountCategory(root, { slug, payload, methodology }) {
 
     canvasEl.addEventListener("pointerup", endPointer);
     canvasEl.addEventListener("pointercancel", endPointer);
+    canvasEl.addEventListener("touchend", (e) => {
+      if (!e.touches || e.touches.length === 0) setMapGesturing(false);
+    }, { passive: true });
+    canvasEl.addEventListener("touchcancel", () => setMapGesturing(false), { passive: true });
 
     canvasEl.addEventListener("pointerleave", () => {
       hoveredPoint = null;
@@ -3355,6 +3521,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
             renderMobileChartSelection();
             changed = true;
           }
+          setMobileLegendOpen(false);
           const helpBox = $("paretoHelpBox");
           if (helpBox && !helpBox.hidden) {
             helpBox.hidden = true;
@@ -3672,9 +3839,17 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if (!tray) return;
     if (!state.compare.length) {
       tray.classList.remove("visible");
+      const hadTray = view.classList.contains("has-compare-tray");
+      view.classList.remove("has-compare-tray");
+      syncLegendAria();
+      if (hadTray) scheduleChartRender();
       return;
     }
+    const hadTray = view.classList.contains("has-compare-tray");
     tray.classList.add("visible");
+    view.classList.add("has-compare-tray");
+    syncLegendAria();
+    if (!hadTray) scheduleChartRender();
     $("compareChips").innerHTML = state.compare.map((id) => {
       const d = computed.find((x) => x.id === id);
       return d ? `<div class="cmp-chip"><span title="${esc(d.n)}">${esc(d.n)}</span><button type="button" data-rm="${esc(id)}" aria-label="Убрать">${uiSvg("x", 12)}</button></div>` : "";
@@ -3914,9 +4089,15 @@ export function mountCategory(root, { slug, payload, methodology }) {
     box.hidden = !box.hidden;
     if (btn) btn.setAttribute("aria-expanded", String(!box.hidden));
     view.classList.toggle("has-mobile-help", !box.hidden);
-    if (!box.hidden && mobileMapMq.matches && state.mobileSelectedId) {
-      state.mobileSelectedId = null;
-      renderMobileChartSelection();
+    if (!box.hidden && mobileMapMq.matches) {
+      setMobileLegendOpen(false);
+      if (state.mobileSelectedId) {
+        state.mobileSelectedId = null;
+        renderMobileChartSelection();
+        scheduleChartRender();
+      }
+    } else {
+      syncLegendAria();
       scheduleChartRender();
     }
   });
@@ -4002,6 +4183,24 @@ export function mountCategory(root, { slug, payload, methodology }) {
         return;
       }
       closeInspector();
+      return;
+    }
+    const helpBox = $("paretoHelpBox");
+    if (helpBox && !helpBox.hidden) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      helpBox.hidden = true;
+      $("btnParetoHelp")?.setAttribute("aria-expanded", "false");
+      view.classList.remove("has-mobile-help");
+      syncLegendAria();
+      scheduleChartRender();
+      return;
+    }
+    if (view.classList.contains("has-mobile-legend")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setMobileLegendOpen(false);
+      return;
     }
   });
   // Allows shared modules (methodology modal) to close the inspector through the real close path
@@ -4031,7 +4230,20 @@ export function mountCategory(root, { slug, payload, methodology }) {
     });
     chartWrapRO.observe(chartWrapEl);
   }
+  const onMobileMqChange = () => {
+    syncMobileMapMode();
+    scheduleChartRender();
+  };
+  if (mobileMapMq.addEventListener) {
+    mobileMapMq.addEventListener("change", onMobileMqChange);
+    globalUnsubs.push(() => mobileMapMq.removeEventListener("change", onMobileMqChange));
+  } else if (mobileMapMq.addListener) {
+    mobileMapMq.addListener(onMobileMqChange);
+    globalUnsubs.push(() => mobileMapMq.removeListener(onMobileMqChange));
+  }
+  onGlobal(window, "orientationchange", onMobileMqChange);
   onGlobal(window, "kts:themechange", () => {
+    syncSheetThemeFont();
     if (!disposed) renderChart();
   });
 
@@ -4109,8 +4321,10 @@ export function mountCategory(root, { slug, payload, methodology }) {
       try { chartWrapRO.disconnect(); } catch {}
       chartWrapRO = null;
     }
+    setMapGesturing(false);
     document.documentElement.classList.remove("mobile-map-mode");
     document.body.classList.remove("mobile-map-mode");
+    document.body.classList.remove("has-landscape-rail");
     for (const [timer, blobUrl] of pendingBlobs) {
       clearTimeout(timer);
       URL.revokeObjectURL(blobUrl);

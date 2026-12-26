@@ -1049,8 +1049,14 @@ class TestStudioBuild(unittest.TestCase):
                                         iw: window.innerWidth,
                                         docSH,
                                         winH,
+                                        canvasW: Math.round(cr.width),
                                         canvasH: Math.round(cr.height),
                                         mapModeActive,
+                                        hasBtnFont: Boolean(document.getElementById('btnFont')),
+                                        hasSbtnFont: Boolean(document.getElementById('sbtnFont')),
+                                        hasSbtnTheme: Boolean(document.getElementById('sbtnTheme')),
+                                        fontAttr: document.documentElement.dataset.font || '',
+                                        bodyFont: getComputedStyle(document.body).fontFamily || '',
                                         mSearchFont: msCs ? msCs.fontFamily : '',
                                         mSearchSize: msCs ? parseFloat(msCs.fontSize) : 0,
                                         tabsPos: tcs.position,
@@ -1065,7 +1071,48 @@ class TestStudioBuild(unittest.TestCase):
                                     };
                                 })()""")
                                 w4_mobile[vp_key] = {"hub": hub_m, "mon": mon_m}
-                            results["w4"] = {"desktop": w4_desktop, "interact": w4_interact, "mobile": w4_mobile}
+                            # Landscape phone 852x393 stays in mobile-map-mode with left rail & >=90% canvas area
+                            await set_vp(852, 393, dpr=2, mobile=True)
+                            await set_theme("dark")
+                            await spa_nav("/monitors", "window.__STUDIO_DEBUG__?.slug === 'monitors' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
+                            w4_landscape = await ev("""(async () => {
+                                const dbg = window.__STUDIO_DEBUG__;
+                                dbg.setMobileView('chart');
+                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                const cv = document.getElementById('paretoCanvas');
+                                const cr = cv.getBoundingClientRect();
+                                const tabs = document.getElementById('mobileViewTabs');
+                                const tr = tabs ? tabs.getBoundingClientRect() : null;
+                                return {
+                                    winW: window.innerWidth,
+                                    winH: window.innerHeight,
+                                    docSW: document.documentElement.scrollWidth,
+                                    docSH: document.documentElement.scrollHeight,
+                                    mapModeActive: document.body.classList.contains('mobile-map-mode') && document.documentElement.classList.contains('mobile-map-mode'),
+                                    hasLandscapeRail: document.body.classList.contains('has-landscape-rail'),
+                                    canvasW: Math.round(cr.width),
+                                    canvasH: Math.round(cr.height),
+                                    tabsRect: tr ? { x: Math.round(tr.left), y: Math.round(tr.top), w: Math.round(tr.width), h: Math.round(tr.height) } : null,
+                                    hasBtnFont: Boolean(document.getElementById('btnFont')),
+                                    hasSbtnFont: Boolean(document.getElementById('sbtnFont')),
+                                    hasSbtnTheme: Boolean(document.getElementById('sbtnTheme')),
+                                    fontAttr: document.documentElement.dataset.font || '',
+                                    bodyFont: getComputedStyle(document.body).fontFamily || '',
+                                };
+                            })()""")
+                            # Tablet 768x1024 /monitors must stay out of mobile-map-mode
+                            await set_vp(768, 1024, dpr=1, mobile=True)
+                            await spa_nav("/monitors", "window.__STUDIO_DEBUG__?.slug === 'monitors' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
+                            w4_tablet = await ev("""(() => ({
+                                mapModeBody: document.body.classList.contains('mobile-map-mode'),
+                                mapModeHtml: document.documentElement.classList.contains('mobile-map-mode'),
+                                hasLandscapeRail: document.body.classList.contains('has-landscape-rail'),
+                                hasBtnFont: Boolean(document.getElementById('btnFont')),
+                                hasSbtnFont: Boolean(document.getElementById('sbtnFont')),
+                                fontAttr: document.documentElement.dataset.font || '',
+                                bodyFont: getComputedStyle(document.body).fontFamily || '',
+                            }))()""")
+                            results["w4"] = {"desktop": w4_desktop, "interact": w4_interact, "mobile": w4_mobile, "landscape": w4_landscape, "tablet": w4_tablet}
                             await set_vp(390, 844, dpr=2, mobile=True)
                             v3_mob_tabs = await ev("""(() => {
                                 const dbg = window.__STUDIO_DEBUG__;
@@ -1103,7 +1150,12 @@ class TestStudioBuild(unittest.TestCase):
                                         const sw = document.documentElement.scrollWidth;
                                         const navInner = document.querySelector('.studio-nav-inner');
                                         const navOverflow = Boolean(navInner && navInner.scrollWidth > navInner.clientWidth + 1);
-                                        return { iw, sw, navOverflow };
+                                        const mapMode = document.body.classList.contains('mobile-map-mode') || document.documentElement.classList.contains('mobile-map-mode');
+                                        const hasLandscapeRail = document.body.classList.contains('has-landscape-rail');
+                                        const hasBtnFont = Boolean(document.getElementById('btnFont'));
+                                        const fontAttr = document.documentElement.dataset.font || '';
+                                        const bodyFont = getComputedStyle(document.body).fontFamily || '';
+                                        return { iw, sw, navOverflow, mapMode, hasLandscapeRail, hasBtnFont, fontAttr, bodyFont };
                                     })()""")
                                     if vp_key == "390x844":
                                         await set_theme("dark")
@@ -1329,7 +1381,13 @@ class TestStudioBuild(unittest.TestCase):
             self.assertLessEqual(mm4["docSH"], mm4["winH"] + 2, f"Mobile map mode must not vertically scroll at {vp_key}: {mm4}")
             min_canvas_h = 520 if vp_key == "390x844" else 460
             self.assertGreaterEqual(mm4["canvasH"], min_canvas_h, f"Mobile map canvas too short at {vp_key}: {mm4['canvasH']}")
+            self.assertGreaterEqual(mm4["canvasH"] / mm4["winH"], 0.90, f"Portrait mobile canvasH/winH < 0.90 at {vp_key}: {mm4['canvasH']}/{mm4['winH']}")
             self.assertTrue(mm4["mapModeActive"], f"mobile-map-mode missing in chart view at {vp_key}")
+            self.assertFalse(mm4["hasBtnFont"], f"#btnFont must be removed at {vp_key}")
+            self.assertFalse(mm4["hasSbtnFont"], f"#sbtnFont must be removed at {vp_key}")
+            self.assertTrue(mm4["hasSbtnTheme"], f"#sbtnTheme missing at {vp_key}")
+            self.assertEqual(mm4["fontAttr"], "plex", f"dataset.font must be locked to plex at {vp_key}")
+            self.assertIn("IBM Plex Sans", mm4["bodyFont"], f"Body font must remain IBM Plex Sans at {vp_key}: {mm4['bodyFont']}")
             self.assertIn("IBM Plex Sans", mm4["mSearchFont"], f"Category search font mismatch at {vp_key}: {mm4['mSearchFont']}")
             self.assertLessEqual(mm4["mSearchSize"], 14.5, f"Category search font too large at {vp_key}: {mm4['mSearchSize']}")
             self.assertEqual(mm4["tabsPos"], "fixed", f"Bottom tab bar must be fixed at {vp_key}")
@@ -1337,16 +1395,52 @@ class TestStudioBuild(unittest.TestCase):
             self.assertEqual(mm4["tabsRows"], 1, f"Bottom tab bar must be 1 row at {vp_key}")
             self.assertEqual(mm4["defaultMobileView"], "chart", f"Default mobile tab must be chart at {vp_key}")
             self.assertFalse(mm4["btnClipped"], f"Bottom tab label clipped at {vp_key}")
-            self.assertGreaterEqual(mm4["scrollPadBottom"], 76, f"Missing scroll-padding-bottom at {vp_key}: {mm4['scrollPadBottom']}")
+            self.assertGreaterEqual(mm4["scrollPadBottom"], 64, f"Missing scroll-padding-bottom at {vp_key}: {mm4['scrollPadBottom']}")
             self.assertTrue(mm4["cmsShown"], f"#chartMobileSelection did not appear on tap at {vp_key}")
             self.assertTrue(mm4["cmsAboveTabs"], f"#chartMobileSelection must float cleanly above bottom tabs at {vp_key}")
             self.assertTrue(mm4["ttHidden"], f"Floating .tooltip must stay hidden on mobile at {vp_key}")
+
+        wl = w4["landscape"]
+        self.assertTrue(wl["mapModeActive"], f"Landscape 852x393 must stay in mobile-map-mode: {wl}")
+        self.assertTrue(wl["hasLandscapeRail"], f"Landscape 852x393 must set has-landscape-rail: {wl}")
+        self.assertLessEqual(wl["docSW"], wl["winW"] + 1, f"Landscape 852x393 horizontal overflow: {wl}")
+        self.assertLessEqual(wl["docSH"], wl["winH"] + 2, f"Landscape 852x393 vertical overflow: {wl}")
+        self.assertGreaterEqual(wl["canvasH"], wl["winH"] - 2, f"Landscape canvasH too short: {wl}")
+        self.assertGreaterEqual(
+            (wl["canvasW"] * wl["canvasH"]) / (wl["winW"] * wl["winH"]),
+            0.90,
+            f"Landscape canvas area ratio < 0.90: {wl}",
+        )
+        self.assertIsNotNone(wl["tabsRect"], f"Landscape left tab rail missing: {wl}")
+        self.assertLessEqual(wl["tabsRect"]["x"], 1, f"Landscape rail not docked left: {wl['tabsRect']}")
+        self.assertTrue(48 <= wl["tabsRect"]["w"] <= 62, f"Landscape rail width unexpected: {wl['tabsRect']}")
+        self.assertGreaterEqual(wl["tabsRect"]["h"], wl["winH"] - 2, f"Landscape rail height incomplete: {wl['tabsRect']}")
+        self.assertFalse(wl["hasBtnFont"], "Landscape #btnFont must be removed")
+        self.assertFalse(wl["hasSbtnFont"], "Landscape #sbtnFont must be removed")
+        self.assertTrue(wl["hasSbtnTheme"], "Landscape #sbtnTheme missing")
+        self.assertEqual(wl["fontAttr"], "plex")
+        self.assertIn("IBM Plex Sans", wl["bodyFont"])
+
+        wt = w4["tablet"]
+        self.assertFalse(wt["mapModeBody"], f"768x1024 /monitors must stay out of body.mobile-map-mode: {wt}")
+        self.assertFalse(wt["mapModeHtml"], f"768x1024 /monitors must stay out of html.mobile-map-mode: {wt}")
+        self.assertFalse(wt["hasLandscapeRail"], f"768x1024 /monitors must not set has-landscape-rail: {wt}")
+        self.assertFalse(wt["hasBtnFont"])
+        self.assertFalse(wt["hasSbtnFont"])
+        self.assertEqual(wt["fontAttr"], "plex")
+        self.assertIn("IBM Plex Sans", wt["bodyFont"])
 
         # --- Responsive sweep ---
         for route_path, pr in res["responsive"].items():
             for vp in ("390x844", "768x1024", "1440x900"):
                 m = pr[vp]
                 self.assertLessEqual(m["sw"], m["iw"] + 1, f"{route_path} overflows at {vp}: {m}")
+                self.assertFalse(m["hasBtnFont"], f"{route_path} #btnFont must be removed at {vp}")
+                self.assertEqual(m["fontAttr"], "plex", f"{route_path} dataset.font != plex at {vp}")
+                self.assertIn("IBM Plex Sans", m["bodyFont"], f"{route_path} bodyFont mismatch at {vp}: {m['bodyFont']}")
+                if vp in ("768x1024", "1440x900"):
+                    self.assertFalse(m["mapMode"], f"{route_path} must stay out of mobile-map-mode at {vp}")
+                    self.assertFalse(m["hasLandscapeRail"], f"{route_path} must not set has-landscape-rail at {vp}")
             dk = pr["390x844_dark"]
             self.assertEqual(dk["theme"], "dark", f"{route_path} dark theme toggle failed")
             self.assertLessEqual(dk["sw"], dk["iw"] + 1, f"{route_path} overflows in dark 390x844: {dk}")
