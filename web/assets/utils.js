@@ -309,6 +309,8 @@ export function openMethodologyModal({
   weights = [],
   trustWeight = 0,
   presetLabel = "",
+  liveExample = null,
+  anchorModels = [],
 } = {}) {
   const modal = document.getElementById("methodologyModal");
   const titleEl = document.getElementById("methTitle");
@@ -380,15 +382,67 @@ export function openMethodologyModal({
   const hasAuditBtn = Boolean(document.getElementById("btnAudit"));
   const actionsHtml = (hasWeightsPanel || hasAuditBtn) ? `
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-      ${hasWeightsPanel ? `<button type="button" class="btn-sm" id="btnMethToWeights">${uiSvg("sliders", 14)} Настроить веса</button>` : ""}
-      ${hasAuditBtn ? `<button type="button" class="btn-sm" id="btnMethToAudit">${uiSvg("shield", 14)} Открыть аудит</button>` : ""}
+      ${hasWeightsPanel ? `<button type="button" class="btn-sm" id="btnMethToWeights">${uiSvg("sliders", 14)} Режим гика (веса)</button>` : ""}
+      ${hasAuditBtn ? `<button type="button" class="btn-sm" id="btnMethToAudit">${uiSvg("shield", 14)} Аудит данных</button>` : ""}
+    </div>` : "";
+
+  const liveExHtml = (liveExample && liveExample.winner && liveExample.dominated) ? (() => {
+    const w = liveExample.winner;
+    const dm = liveExample.dominated;
+    const diffP = Math.max(0, Math.round(Number(dm.p) - Number(w.p)));
+    const diffI = Math.max(0, Number(w.idx) - Number(dm.idx));
+    return `
+      <div class="meth-proof">
+        <div class="meth-proof-head">
+          <strong>Принцип Парето на живом примере из этой категории</strong>
+          <span>Модель справа дороже на ${esc(fmtKzt(diffP))}, но слабее на ${diffI.toFixed(1)} б. — её нет смысла рассматривать.</span>
+        </div>
+        <div class="meth-pair">
+          <div class="meth-ex-card is-win">
+            <span class="tag tag-green">${uiSvg("check", 12)} На линии Парето</span>
+            <div class="meth-ex-title">${esc(stripEmoji(w.n || ""))}</div>
+            <div class="meth-ex-metrics mono">
+              <strong>${esc(fmtKzt(w.p))}</strong>
+              <span>Индекс ${Number(w.idx || 0).toFixed(1)} / 100</span>
+            </div>
+            ${w.meta ? `<div class="meth-ex-meta">${esc(stripEmoji(w.meta))}</div>` : ""}
+          </div>
+          <div class="meth-ex-card is-lose">
+            <span class="tag tag-warn">Переплата · отсечена</span>
+            <div class="meth-ex-title">${esc(stripEmoji(dm.n || ""))}</div>
+            <div class="meth-ex-metrics mono">
+              <strong>${esc(fmtKzt(dm.p))}</strong>
+              <span>Индекс ${Number(dm.idx || 0).toFixed(1)} / 100</span>
+            </div>
+            ${dm.meta ? `<div class="meth-ex-meta">${esc(stripEmoji(dm.meta))}</div>` : ""}
+          </div>
+        </div>
+      </div>`;
+  })() : "";
+
+  const anchorsHtml = (Array.isArray(anchorModels) && anchorModels.length >= 2) ? `
+    <div class="meth-anchors-live">
+      <div class="meth-proof-head">
+        <strong>Шкала 0–100 на реальных моделях</strong>
+        <span>Сверьте порядок со своим опытом — так легче проверить, что оценка адекватна.</span>
+      </div>
+      <div class="meth-anchor-list">
+        ${anchorModels.map((am) => `
+          <div class="meth-anchor-item">
+            <span class="meth-anchor-idx mono">${Number(am.idx || 0).toFixed(1)}</span>
+            <div class="meth-anchor-info">
+              <div class="meth-anchor-name">${esc(stripEmoji(am.n || ""))}</div>
+              <div class="meth-anchor-sub">${esc(stripEmoji(am.role || ""))} · ${esc(fmtKzt(am.p))}${am.meta ? ` · ${esc(stripEmoji(am.meta))}` : ""}</div>
+            </div>
+          </div>`).join("")}
+      </div>
     </div>` : "";
 
   const formulaHtml = `
     <div class="meth-formula">
       <div class="meth-formula-top">
         <span class="meth-code">${esc(formulaStr)}</span>
-        ${presetLabel ? `<span class="tag tag-blue">Пресет: ${esc(stripEmoji(presetLabel))}</span>` : ""}
+        ${presetLabel ? `<span class="tag tag-blue">Профиль: ${esc(stripEmoji(presetLabel))}</span>` : ""}
         <span class="tag tag-green">${uiSvg("check", 12)} Цена не входит в индекс</span>
       </div>
       <div class="meth-summary">${esc(stripEmoji(m.summary || "Взвешенная сумма 8 независимых критериев качества (0–100). Цена вынесена на ось X карты Парето."))}</div>
@@ -401,7 +455,7 @@ export function openMethodologyModal({
       ${actionsHtml}
     </div>`;
 
-  bodyEl.innerHTML = `${formulaHtml}<div class="meth-list">${rowsHtml}</div>${footHtml}`;
+  bodyEl.innerHTML = `${liveExHtml}${anchorsHtml}${formulaHtml}<div class="meth-list">${rowsHtml}</div>${footHtml}`;
 
   const toW = bodyEl.querySelector("#btnMethToWeights");
   if (toW) {
@@ -409,16 +463,23 @@ export function openMethodologyModal({
       closeMethodologyModal();
       const drawer = document.getElementById("inspectorDrawer") || document.getElementById("insDrawer");
       const bd = document.getElementById("drawerBackdrop");
-      // Proper close path: category view listens and clears activeId / selected row / backdrop
       document.dispatchEvent(new CustomEvent("kts:close-inspector"));
       if (drawer) drawer.classList.remove("open");
       if (bd) bd.classList.remove("open");
       document.querySelectorAll("tr.selected-row").forEach((r) => r.classList.remove("selected-row"));
+      const gp = document.getElementById("geekPanel");
+      const bg = document.getElementById("btnGeekMode");
+      if (gp) {
+        gp.hidden = false;
+        gp.classList.add("open");
+      }
+      if (bg) {
+        bg.setAttribute("aria-expanded", "true");
+        bg.classList.add("accent-active");
+      }
       const p = document.getElementById("weightsPanel");
       if (p) {
         p.classList.add("open");
-        const bw = document.getElementById("btnWeights");
-        if (bw) bw.classList.add("accent-active");
         p.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
     });
@@ -428,6 +489,16 @@ export function openMethodologyModal({
   if (toA) {
     toA.addEventListener("click", () => {
       closeMethodologyModal();
+      const gp = document.getElementById("geekPanel");
+      const bg = document.getElementById("btnGeekMode");
+      if (gp) {
+        gp.hidden = false;
+        gp.classList.add("open");
+      }
+      if (bg) {
+        bg.setAttribute("aria-expanded", "true");
+        bg.classList.add("accent-active");
+      }
       const ba = document.getElementById("btnAudit");
       if (ba) ba.click();
     });

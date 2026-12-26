@@ -45,7 +45,8 @@
 
 - **Тема и типографика:** тёмная тема Obsidian (`#0d0e10`, `#141518`, `#1a1b1f`) по умолчанию + светлая с контрастом WCAG AA (`>= 4.5:1`); шрифты `IBM Plex` / `Inter` + `IBM Plex Mono` (без серифных заголовков), веса `400/500/600`; SVG-логотип Logo #3 (`paretoLogoSvg` в `web/assets/icons.js`).
 - **Unslop:** ноль эмодзи, ноль CSS-градиентов, ноль `transition: all`, иконки Lucide `stroke-width="1.5"`, тихий монохромный флажок `[⚑]` только в шапке инспектора.
-- **Мобильный UX (`<= 680px`):** без горизонтального скролла; 5 вкладок (`Выбор` | `Находки` | `Парето` | `Параметры` | `Каталог`); однослойный стек `Escape`: `#cmdPaletteModal` → `#filterSheet` → `#methodologyModal` → `#compareModal`/`#auditModal` → `#reportPopover` → `#inspectorDrawer`.
+- **Мобильный UX (`<= 680px`):** без горизонтального скролла; 3 вкладки в фиксированной нижней панели (`Парето` [default] | `Находки` | `Каталог`); однослойный стек `Escape`: `#cmdPaletteModal` → `#filterSheet` → `#methodologyModal` → `#compareModal`/`#auditModal` → `#reportPopover` → `#inspectorDrawer`.
+- **Чистота интерфейса (v4.2):** на ПК ноль вкладок видов анализа — крупная Карта Парето (`clamp(480px, 60vh, 660px)`) первым экраном, тумблер `Единая линия | По магазинам`; весовые профили, 8 ползунков, оси и аудит спрятаны в `#geekPanel` (`Для гиков`), на главной полосе только жёсткие ограничения совместимости (`constraints`).
 - **XSS / CSV / CSP:** обязательны `esc()`, `safeUrl()`, `csvCell()`. Запрещён `'unsafe-inline'` в `script-src` — использовать динамический SHA-256 хеш в `build_studio.py`.
 
 ---

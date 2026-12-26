@@ -225,7 +225,29 @@ export function mountHub(root, { manifest, navigate } = {}) {
         <div class="hero-inner">
           <div class="hero-badge">${heroStoreBadge}<span class="hero-badge-domain"><span style="opacity:0.45;margin-right:6px;">·</span>pareto.showalove.ru</span></div>
           <h1>Точка, где заканчивается переплата</h1>
-          <p><span class="hs-l-full">Сравниваем реальные характеристики, а не витринные скидки. ${esc(fmtInt(catCount))} категорий, ${esc(fmtInt(effStoreCount))} ${pluralStores(effStoreCount)}, независимые линии Парето по каждому магазину, перекосы цен и честный аудит каждой карточки.</span><span class="hs-l-short">Реальные характеристики по ${esc(fmtInt(catCount))} категориям и ${esc(fmtInt(effStoreCount))} ${(effStoreCount % 10 === 1 && effStoreCount % 100 !== 11) ? "магазину" : "магазинам"} РК — без рекламы и витринных скидок.</span></p>
+          <div class="hero-explainer" aria-label="Как работает Pareto">
+            <div class="he-step">
+              <div class="he-num mono">01</div>
+              <div class="he-body">
+                <strong>Индекс 0–100 — только железо</strong>
+                <span>Считаем строго по характеристикам. Цена, скидки и накрученные отзывы в оценку не входят.</span>
+              </div>
+            </div>
+            <div class="he-step">
+              <div class="he-num mono">02</div>
+              <div class="he-body">
+                <strong>Линия Парето отсекает переплату</strong>
+                <span>Товар дороже, но слабее по классу проигрывает. На линии остаются только модели, где доплата даёт прирост.</span>
+              </div>
+            </div>
+            <div class="he-step">
+              <div class="he-num mono">03</div>
+              <div class="he-body">
+                <strong>${esc(fmtInt(effStoreCount))} ${pluralStores(effStoreCount)} РК на одной карте</strong>
+                <span>${esc(storeShortLine || "Все магазины")} рядом — без уценок, витринных образцов и дублей.</span>
+              </div>
+            </div>
+          </div>
           <div class="hero-stats" id="heroStats">${heroStats}</div>
         </div>
       </section>

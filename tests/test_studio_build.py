@@ -542,8 +542,7 @@ class TestStudioBuild(unittest.TestCase):
                                     return {
                                         hasMulti: multi,
                                         storeBarHidden: isHidden('storeBar'),
-                                        btnStoreLinesHidden: isHidden('btnStoreLines'),
-                                        ladderStorePillsHidden: isHidden('ladderStorePills'),
+                                        btnStoreLinesHidden: isHidden('lineModeToggle'),
                                         consistent: multi ? !isHidden('storeBar') : isHidden('storeBar'),
                                         hasDns: dbg.getFiltered().some(x => x.st === 'DNS-Shop.kz'),
                                     };
@@ -592,7 +591,6 @@ class TestStudioBuild(unittest.TestCase):
                                 dual_store_res[slug] = await ev(f"""(async () => {{
                                     const dbg = window.__STUDIO_DEBUG__;
                                     const st = dbg.getState();
-                                    dbg.setDesktopView('chart');
                                     st.store = 'ALL';
                                     st.showStoreLines = true;
                                     st.onlyPareto = false;
@@ -613,13 +611,6 @@ class TestStudioBuild(unittest.TestCase):
                                         return {{ redPx, bluePx }};
                                     }};
                                     const idxColors = countColors();
-                                    // Verify decisionPair & paretoLadder price/ID parity
-                                    const optCard = document.querySelector('#decisionPair .dp-card.is-opt');
-                                    const optId = optCard ? optCard.dataset.open : null;
-                                    const optPriceTxt = optCard ? (optCard.querySelector('.dp-price')?.textContent || '').replace(/[^\\d]/g, '') : '';
-                                    const ladderOpt = document.querySelector('#paretoLadder .ladder-step.is-opt');
-                                    const ladderOptId = ladderOpt ? ladderOpt.dataset.open : null;
-                                    const ladderOptPriceTxt = ladderOpt ? (ladderOpt.querySelector('.ladder-price')?.textContent || '').replace(/[^\\d]/g, '') : '';
                                     // Bug #4: switch to non-idx Y-axis and confirm Pareto dots remain painted
                                     st.yAxis = {non_idx_axis!r};
                                     const selY = document.getElementById('fYAxis');
@@ -630,16 +621,11 @@ class TestStudioBuild(unittest.TestCase):
                                     return {{
                                         hasMulti: dbg.hasMultiStores(),
                                         storeBarShown: getComputedStyle(document.getElementById('storeBar')).display !== 'none',
-                                        btnStoreLinesShown: getComputedStyle(document.getElementById('btnStoreLines')).display !== 'none',
-                                        ladderPillsShown: getComputedStyle(document.getElementById('ladderStorePills')).display !== 'none',
+                                        btnStoreLinesShown: getComputedStyle(document.getElementById('lineModeToggle')).display !== 'none',
                                         idxRedPx: idxColors.redPx,
                                         idxBluePx: idxColors.bluePx,
                                         nonIdxRedPx: nonIdxColors.redPx,
                                         nonIdxBluePx: nonIdxColors.bluePx,
-                                        optId,
-                                        ladderOptId,
-                                        optPriceTxt,
-                                        ladderOptPriceTxt,
                                     }};
                                 }})()""")
                             results["dual_store"] = dual_store_res
@@ -686,6 +672,7 @@ class TestStudioBuild(unittest.TestCase):
                                     presetOverflowX: getComputedStyle(pb).overflowX,
                                     presetScrollW: pb.scrollWidth,
                                     presetClientW: pb.clientWidth,
+                                    presetHidden: getComputedStyle(pb).display === 'none',
                                     storeOverflowX: getComputedStyle(sb).overflowX,
                                     storeScrollW: sb.scrollWidth,
                                     storeClientW: sb.clientWidth,
@@ -782,6 +769,7 @@ class TestStudioBuild(unittest.TestCase):
                                 hubTitle: document.title,
                                 h1: document.querySelector('h1')?.textContent || '',
                                 hubDealCards: document.querySelectorAll('#hubDealsSection .deal-radar-card').length,
+                                explainerSteps: document.querySelectorAll('.hero-explainer .he-step').length,
                                 hasBrandFavicon: (document.querySelector('link[rel=\"icon\"]')?.getAttribute('href') || '').includes('ef4444'),
                             }))()""")
                             await spa_nav("/monitors", "window.__STUDIO_DEBUG__?.slug === 'monitors' && window.__STUDIO_DEBUG__.getFiltered().length > 0")
@@ -789,23 +777,29 @@ class TestStudioBuild(unittest.TestCase):
                             v3_mon = await ev("""(() => {
                                 const dbg = window.__STUDIO_DEBUG__;
                                 const dealCards = document.querySelectorAll('#dealRadarSection .deal-radar-card').length;
-                                dbg.setDesktopView('specs');
-                                const smPanels = document.querySelectorAll('#smallMultiplesGrid .sm-panel').length;
-                                dbg.setDesktopView('scenarios');
-                                const bumpSeries = document.querySelectorAll('#bumpChartWrap .bump-series').length;
-                                const bumpNodes = document.querySelectorAll('#bumpChartWrap circle').length;
-                                dbg.setDesktopView('chart');
+                                const geekBtn = document.getElementById('btnGeekMode');
+                                const geekPanel = document.getElementById('geekPanel');
+                                const geekHiddenInit = Boolean(geekPanel && geekPanel.hidden);
+                                if (geekBtn) geekBtn.click();
+                                const geekShownAfter = Boolean(geekPanel && !geekPanel.hidden && document.getElementById('weightsPanel') && document.getElementById('btnAudit'));
+                                if (geekBtn) geekBtn.click();
+                                const desktopTabsGone = !document.getElementById('desktopViewTabs');
                                 const items = dbg.getFiltered();
                                 dbg.openInspector(items[0].id);
                                 const hasVerdict = Boolean(document.querySelector('#insBody .ins-verdict .verdict-pill'));
                                 const hasStandout = Boolean(document.querySelector('#insBody .bd-fill-standout'));
+                                const bdAnchors = document.querySelectorAll('#insBody .bd-anchor').length;
+                                document.getElementById('insMethBtn').click();
+                                const methProofCards = document.querySelectorAll('#methBody .meth-ex-card').length;
+                                const methAnchorItems = document.querySelectorAll('#methBody .meth-anchor-item').length;
+                                dbg.closeAllOverlays();
                                 const st = dbg.getState();
                                 st.compare = [items[0].id, items[1].id];
                                 document.getElementById('btnOpenCompare').click();
                                 const hasRadar = Boolean(document.querySelector('#compareBody .radar-svg'));
                                 dbg.closeAllOverlays();
                                 st.compare = [];
-                                return { dealCards, smPanels, bumpSeries, bumpNodes, hasVerdict, hasStandout, hasRadar };
+                                return { dealCards, geekHiddenInit, geekShownAfter, desktopTabsGone, hasVerdict, hasStandout, bdAnchors, methProofCards, methAnchorItems, hasRadar };
                             })()""")
 
                             # --- 8c. Wave 4 checks: sweet zone, store legend highlight, zoom+pan, clipping, contrast, mobile fixed bar / carousel / tap preview ---
@@ -816,7 +810,6 @@ class TestStudioBuild(unittest.TestCase):
                                 await set_theme("dark")
                                 w4_desktop[w4_slug] = await ev("""(async () => {
                                     const dbg = window.__STUDIO_DEBUG__;
-                                    dbg.setDesktopView('chart');
                                     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                                     const cv = document.getElementById('paretoCanvas');
                                     const cvRect = cv.getBoundingClientRect();
@@ -825,6 +818,7 @@ class TestStudioBuild(unittest.TestCase):
                                         sweetCount: Number(cv.dataset.sweetCount || '0'),
                                         showStoreLinesDefault: dbg.getState().showStoreLines,
                                         canvasTop: Math.round(cvRect.top),
+                                        canvasHeight: Math.round(cvRect.height),
                                         rawMinP: b ? b.rawMinP : null,
                                         minP: b ? b.minP : null,
                                     };
@@ -836,9 +830,9 @@ class TestStudioBuild(unittest.TestCase):
                             w4_interact = await ev("""(async () => {
                                 const dbg = window.__STUDIO_DEBUG__;
                                 const st = dbg.getState();
-                                dbg.setDesktopView('chart');
                                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                                 const btnSL = document.getElementById('btnStoreLines');
+                                const btnSingle = document.getElementById('btnLineSingle');
                                 const slInit = st.showStoreLines;
                                 const slAriaInit = btnSL.getAttribute('aria-pressed');
                                 btnSL.click();
@@ -851,7 +845,7 @@ class TestStudioBuild(unittest.TestCase):
                                 const hlAfterClick = st.highlightStore;
                                 if (legBtn) legBtn.click();
                                 const hlAfterToggle = st.highlightStore;
-                                btnSL.click(); // restore default false
+                                btnSingle.click(); // restore default false via segmented toggle
                                 const slAriaRestore = btnSL.getAttribute('aria-pressed');
 
                                 // Focus sweet zone -> zoomBox active, reset button visible
@@ -975,21 +969,7 @@ class TestStudioBuild(unittest.TestCase):
                                         const sp = b.querySelector('span');
                                         return sp && sp.scrollWidth > sp.clientWidth + 1;
                                     });
-                                    // Small Multiples 1-row check + Bump Chart 1:1 readability check
-                                    dbg.setMobileView('specs');
-                                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-                                    const firstSm = document.querySelector('#smallMultiplesGrid .sm-bars');
-                                    const smCols = firstSm ? [...firstSm.querySelectorAll('.sm-col')] : [];
-                                    const smRows = new Set(smCols.map(c => Math.round(c.getBoundingClientRect().top))).size;
-                                    const bumpSvg = document.querySelector('#bumpChartWrap .bump-svg');
-                                    const bumpMinW = bumpSvg ? getComputedStyle(bumpSvg).minWidth : '';
-                                    const bumpRectW = bumpSvg ? bumpSvg.getBoundingClientRect().width : 0;
-                                    const bumpVbW = bumpSvg ? (bumpSvg.viewBox.baseVal.width || 960) : 960;
-                                    const bumpScale = bumpRectW / bumpVbW;
-                                    const bumpTextSizes = bumpSvg ? [...bumpSvg.querySelectorAll('text')].map(t => parseFloat(t.getAttribute('font-size') || '0') * bumpScale).filter(n => n > 0) : [];
-                                    const bumpMinFs = bumpTextSizes.length ? Number(Math.min(...bumpTextSizes).toFixed(2)) : 0;
-                                    const bumpHint = document.getElementById('bumpSwipeHint');
-                                    const bumpHintVisible = Boolean(bumpHint && !bumpHint.hidden && getComputedStyle(bumpHint).display !== 'none');
+                                    const defaultMobileView = dbg.getState().mobileView;
                                     const scrollPadBottom = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom || '0');
                                     // Pareto chart tap -> #chartMobileSelection visible below canvas
                                     dbg.setMobileView('chart');
@@ -1008,18 +988,14 @@ class TestStudioBuild(unittest.TestCase):
                                     const cmsShown = Boolean(cms && !cms.hidden && cms.textContent.trim().length > 0);
                                     const cmsBelow = cmsShown ? cms.getBoundingClientRect().top >= cr.bottom - 1 : false;
                                     const ttHidden = getComputedStyle(document.getElementById('tooltip')).display === 'none';
-                                    dbg.setMobileView('ladder');
                                     return {
                                         sw: document.documentElement.scrollWidth,
                                         iw: window.innerWidth,
                                         tabsPos: tcs.position,
+                                        tabsCount: btns.length,
                                         tabsRows: btnTops.size,
                                         btnClipped,
-                                        smColCount: smCols.length,
-                                        smRows,
-                                        bumpMinW,
-                                        bumpMinFs,
-                                        bumpHintVisible,
+                                        defaultMobileView,
                                         scrollPadBottom,
                                         cmsShown,
                                         cmsBelow,
@@ -1032,11 +1008,11 @@ class TestStudioBuild(unittest.TestCase):
                             v3_mob_tabs = await ev("""(() => {
                                 const dbg = window.__STUDIO_DEBUG__;
                                 const out = {};
-                                for (const t of ['ladder', 'deals', 'chart', 'specs', 'catalog']) {
+                                for (const t of ['chart', 'deals', 'catalog']) {
                                     dbg.setMobileView(t);
                                     out[t] = { sw: document.documentElement.scrollWidth, iw: window.innerWidth };
                                 }
-                                dbg.setMobileView('ladder');
+                                dbg.setMobileView('chart');
                                 return out;
                             })()""")
                             results["v3"] = {"hub": v3_hub, "mon": v3_mon, "mob_tabs": v3_mob_tabs}
@@ -1131,11 +1107,10 @@ class TestStudioBuild(unittest.TestCase):
             self.assertTrue(ss["hasDns"], f"{slug} missing DNS-Shop.kz records")
             if ss["hasMulti"]:
                 self.assertFalse(ss["storeBarHidden"], f"{slug} #storeBar should be visible for multi-store")
-                self.assertFalse(ss["btnStoreLinesHidden"], f"{slug} #btnStoreLines should be visible for multi-store")
+                self.assertFalse(ss["btnStoreLinesHidden"], f"{slug} #lineModeToggle should be visible for multi-store")
             else:
                 self.assertTrue(ss["storeBarHidden"], f"{slug} #storeBar should be hidden")
-                self.assertTrue(ss["btnStoreLinesHidden"], f"{slug} #btnStoreLines should be hidden")
-                self.assertTrue(ss["ladderStorePillsHidden"], f"{slug} #ladderStorePills should be hidden")
+                self.assertTrue(ss["btnStoreLinesHidden"], f"{slug} #lineModeToggle should be hidden")
 
         # --- RAM AM5 + Favorites ---
         ram = res["ram"]
@@ -1146,18 +1121,14 @@ class TestStudioBuild(unittest.TestCase):
         self.assertFalse(ram["ddr4Leaked"], "DDR4 leaked into AM5 gaming preset via Favorites")
         self.assertTrue(ram["favFilteredAllDdr5"])
 
-        # --- Dual-store Pareto curves, Bug #4, and decisionPair/paretoLadder parity ---
+        # --- Dual-store Pareto curves and Bug #4 (non-idx Y-axis) ---
         for slug, ds in res["dual_store"].items():
             self.assertTrue(ds["hasMulti"], slug)
             self.assertTrue(ds["storeBarShown"], f"{slug} #storeBar hidden")
-            self.assertTrue(ds["btnStoreLinesShown"], f"{slug} #btnStoreLines hidden")
-            self.assertTrue(ds["ladderPillsShown"], f"{slug} #ladderStorePills hidden")
+            self.assertTrue(ds["btnStoreLinesShown"], f"{slug} #lineModeToggle hidden")
             self.assertGreater(ds["idxRedPx"], 10, f"{slug} missing Kaspi red Pareto curve on idx")
             self.assertGreater(ds["idxBluePx"], 10, f"{slug} missing DNS blue Pareto curve on idx")
             self.assertGreater(ds["nonIdxRedPx"] + ds["nonIdxBluePx"], 10, f"{slug} Bug #4: Pareto dots missing on non-idx Y-axis")
-            self.assertIsNotNone(ds["optId"], f"{slug} #decisionPair missing optimum card")
-            self.assertEqual(ds["optId"], ds["ladderOptId"], f"{slug} decisionPair/paretoLadder ID mismatch")
-            self.assertEqual(ds["optPriceTxt"], ds["ladderOptPriceTxt"], f"{slug} decisionPair/paretoLadder price mismatch")
 
         # --- Mobile Hub & Monitors horizontal scroll, budget reset, onlyPareto ---
         mh = res["mob_hub"]
@@ -1166,8 +1137,7 @@ class TestStudioBuild(unittest.TestCase):
         self.assertLessEqual(mh["docSW"], mh["winW"] + 1)
 
         mm = res["mob_monitors"]
-        self.assertIn(mm["presetOverflowX"], ("auto", "scroll"))
-        self.assertGreater(mm["presetScrollW"], mm["presetClientW"], "#presetBar did not overflow horizontally on 390px")
+        self.assertTrue(mm["presetHidden"], "/monitors has no hard constraints so #presetBar should be hidden")
         self.assertIn(mm["storeOverflowX"], ("auto", "scroll"))
         self.assertLessEqual(mm["docSW"], mm["winW"] + 1)
         self.assertTrue(mm["resetHiddenInit"], "#btnResetBudget must be hidden at Любой бюджет")
@@ -1213,16 +1183,20 @@ class TestStudioBuild(unittest.TestCase):
         self.assertIn("Pareto", v3["hub"]["hubTitle"])
         self.assertIn("переплата", v3["hub"]["h1"])
         self.assertGreaterEqual(v3["hub"]["hubDealCards"], 12, "Hub Deal Radar should show all 12 cross-store deals")
+        self.assertEqual(v3["hub"]["explainerSteps"], 3, "Hub hero should render 3-step Pareto explainer")
         self.assertGreaterEqual(v3["mon"]["dealCards"], 2, "Monitors Deal Radar should show >= 2 deals")
-        self.assertEqual(v3["mon"]["smPanels"], 4, "Small Multiples should render 4 real-unit panels")
-        self.assertGreaterEqual(v3["mon"]["bumpSeries"], 2, "Bump Chart should render model series")
-        self.assertGreaterEqual(v3["mon"]["bumpNodes"], 8, "Bump Chart should render numbered rank nodes")
+        self.assertTrue(v3["mon"]["geekHiddenInit"], "#geekPanel must start collapsed")
+        self.assertTrue(v3["mon"]["geekShownAfter"], "#btnGeekMode must reveal #geekPanel with #weightsPanel and #btnAudit")
+        self.assertTrue(v3["mon"]["desktopTabsGone"], "#desktopViewTabs must be removed")
         self.assertTrue(v3["mon"]["hasVerdict"], "Inspector missing plain-language verdict")
+        self.assertGreaterEqual(v3["mon"]["bdAnchors"], 4, "Inspector missing .bd-anchor scale proofs")
+        self.assertEqual(v3["mon"]["methProofCards"], 2, "Methodology modal missing live Pareto example pair")
+        self.assertGreaterEqual(v3["mon"]["methAnchorItems"], 2, "Methodology modal missing real-model scale anchors")
         self.assertTrue(v3["mon"]["hasRadar"], "Compare modal missing 8-axis Radar SVG")
         for tab, m in v3["mob_tabs"].items():
             self.assertLessEqual(m["sw"], m["iw"] + 1, f"Mobile tab {tab!r} overflowed: {m}")
 
-        # --- Wave 4 assertions ---
+        # --- Wave 4 / v4.2 assertions ---
         w4 = res["w4"]
         for slug in ("monitors", "gpus", "laptops", "washers"):
             d = w4["desktop"][slug]
@@ -1230,6 +1204,7 @@ class TestStudioBuild(unittest.TestCase):
             self.assertFalse(d["showStoreLinesDefault"], f"{slug} showStoreLines default must be false")
         for slug in ("monitors", "gpus"):
             self.assertLess(w4["desktop"][slug]["canvasTop"], 620, f"{slug} canvas should sit above the fold on 1440x900")
+            self.assertGreaterEqual(w4["desktop"][slug]["canvasHeight"], 460, f"{slug} desktop Pareto canvas should be large (>=460px)")
         for slug in ("headphones", "mice"):
             self.assertLess(w4["desktop"][slug]["rawMinP"], 1000, f"{slug} minP must allow < 1000 KZT items without clipping")
 
@@ -1261,7 +1236,7 @@ class TestStudioBuild(unittest.TestCase):
             self.assertLessEqual(hm["sw"], hm["iw"] + 1, f"Hub overflow at {vp_key}: {hm}")
             self.assertGreaterEqual(hm["dealCards"], 12, f"Hub deals missing at {vp_key}")
             self.assertGreaterEqual(hm["minDrTrack"], 100, f"Hub .dr-track too narrow at {vp_key}: {hm['minDrTrack']}")
-            self.assertLessEqual(hm["heroH"], 310, f"Mobile hub hero too tall at {vp_key}: {hm['heroH']}")
+            self.assertLessEqual(hm["heroH"], 440, f"Mobile hub hero too tall at {vp_key}: {hm['heroH']}")
             self.assertFalse(hm["coreTruncated"], f".hs-core .l truncated at {vp_key}")
             self.assertFalse(hm["dealsCntTruncated"], f".hub-deals-section .hub-section-cnt truncated at {vp_key}: {hm['dealsCntText']!r}")
             self.assertRegex(hm["dealsCntText"], r"до\s*−\d+%", f"Deal discount hidden at {vp_key}: {hm['dealsCntText']!r}")
@@ -1269,13 +1244,10 @@ class TestStudioBuild(unittest.TestCase):
             self.assertFalse(hm["storesOverflow"], f".hero-stats-stores clipped at {vp_key}")
             self.assertLessEqual(mm4["sw"], mm4["iw"] + 1, f"Monitors overflow at {vp_key}: {mm4}")
             self.assertEqual(mm4["tabsPos"], "fixed", f"Bottom tab bar must be fixed at {vp_key}")
+            self.assertEqual(mm4["tabsCount"], 3, f"Bottom tab bar must have 3 tabs at {vp_key}")
             self.assertEqual(mm4["tabsRows"], 1, f"Bottom tab bar must be 1 row at {vp_key}")
+            self.assertEqual(mm4["defaultMobileView"], "chart", f"Default mobile tab must be chart at {vp_key}")
             self.assertFalse(mm4["btnClipped"], f"Bottom tab label clipped at {vp_key}")
-            self.assertEqual(mm4["smColCount"], 8, f"Small Multiples should have 8 columns at {vp_key}")
-            self.assertEqual(mm4["smRows"], 1, f"Small Multiples 8 bars must stay in 1 row at {vp_key}")
-            self.assertEqual(mm4["bumpMinW"], "960px", f"Mobile Bump Chart must stay 1:1 (960px) at {vp_key}: {mm4['bumpMinW']}")
-            self.assertGreaterEqual(mm4["bumpMinFs"], 11.0, f"Mobile Bump Chart effective font size < 11px at {vp_key}: {mm4['bumpMinFs']}")
-            self.assertTrue(mm4["bumpHintVisible"], f"Mobile Bump Chart swipe hint missing at {vp_key}")
             self.assertGreaterEqual(mm4["scrollPadBottom"], 76, f"Missing scroll-padding-bottom at {vp_key}: {mm4['scrollPadBottom']}")
             self.assertTrue(mm4["cmsShown"], f"#chartMobileSelection did not appear on tap at {vp_key}")
             self.assertTrue(mm4["cmsBelow"], f"#chartMobileSelection must sit below canvas at {vp_key}")

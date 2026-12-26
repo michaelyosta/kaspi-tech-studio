@@ -16,7 +16,6 @@ import {
   computeStoreParetos,
   computePeerVerdict,
   renderRadarSvg,
-  computeMultiScenarioRanks,
 } from "./utils.js";
 import { uiSvg } from "./icons.js";
 
@@ -43,30 +42,6 @@ function pluralModels(n) {
   if (m10 === 1) return "модель";
   if (m10 >= 2 && m10 <= 4) return "модели";
   return "моделей";
-}
-
-function formatBumpHeader(rawLabel) {
-  let s = cleanText(rawLabel || "").replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s{2,}/g, " ").trim();
-  if (!s) s = cleanText(rawLabel || "");
-  if (s.length <= 16) return [s];
-  const words = s.split(/\s+/);
-  if (words.length >= 2) {
-    let line1 = "";
-    let line2 = "";
-    for (const w of words) {
-      if (!line1 || (!line2 && line1.length + 1 + w.length <= 15)) {
-        line1 = line1 ? `${line1} ${w}` : w;
-      } else {
-        line2 = line2 ? `${line2} ${w}` : w;
-      }
-    }
-    if (line1 && line2) {
-      if (line1.length > 16) line1 = line1.slice(0, 15).trim() + "…";
-      if (line2.length > 16) line2 = line2.slice(0, 15).trim() + "…";
-      return [line1, line2];
-    }
-  }
-  return [s.slice(0, 15).trim() + "…"];
 }
 
 function fmtShortKzt(p) {
@@ -270,7 +245,7 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
   const iconSvg = uiSvg(cfg.icon || slug, 18);
   const searchPlaceholder = cleanText(cfg.search_placeholder || "Поиск по модели, бренду или характеристикам");
 
-  return `<div class="view-cat" data-mobile-view="ladder" data-desktop-view="chart">
+  return `<div class="view-cat" data-mobile-view="chart">
   <header>
     <div class="header-inner">
       <div class="cat-title-wrap">
@@ -281,40 +256,65 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
         </div>
       </div>
       <div class="header-actions">
-        <button type="button" class="pill-btn" id="btnWeights">${uiSvg("sliders", 14)} Веса</button>
-        <button type="button" class="pill-btn" id="btnMethodology" title="Из каких характеристик и формул складывается индекс 0–100">${uiSvg("book", 14)} Методика</button>
+        <button type="button" class="pill-btn" id="btnMethodology" title="Живые примеры и ориентиры индекса 0–100">${uiSvg("book", 14)} Как считается</button>
         <button type="button" class="pill-btn" id="btnFavFilter">${uiSvg("star", 14)} Избранное <span class="badge-count" id="favCount">0</span></button>
-        <button type="button" class="pill-btn" id="btnAudit">${uiSvg("shield", 14)} Аудит</button>
+        <button type="button" class="pill-btn" id="btnGeekMode" aria-expanded="false" aria-controls="geekPanel" title="Свои веса, профили, оси и аудит данных">${uiSvg("sliders", 14)} Для гиков</button>
       </div>
     </div>
   </header>
 
   <main>
-    <section class="weights-panel" id="weightsPanel">
-      <div class="weights-head">
-        <div class="weights-title-row">
-          <strong>Тонкая настройка весов индекса</strong>
-          <span class="hint">Веса нормируются до 100%, Парето пересчитывается сразу</span>
-          <button type="button" class="meth-link" id="btnWeightsMethodology">Как считаются баллы 0–100 ↗</button>
-        </div>
-        <div class="weights-controls">
-          <label class="trust-slider-lbl">
-            Вес доверия/отзывов:
-            <input type="range" id="wTrust" min="0" max="25" value="0" />
-            <span class="trust-slider-val" id="wTrustVal">0%</span>
-          </label>
-          <button type="button" class="btn-sm" id="btnResetWeights">${uiSvg("rotate", 14)} Сбросить</button>
+    <section class="geek-panel" id="geekPanel" hidden aria-label="Настройки для гиков">
+      <div class="geek-panel-head">
+        <strong>Режим гика: профили, веса и настройки карты</strong>
+        <span class="hint">Базовый индекс зафиксирован ради объективности. Здесь можно менять формулу под свои задачи — на главном экране появится пометка.</span>
+      </div>
+      <div class="geek-row" id="geekPresetRow">
+        <span class="geek-lbl">Профиль весов:</span>
+        <div class="geek-preset-group" id="geekPresetBar"></div>
+      </div>
+      <div class="geek-row">
+        <span class="geek-lbl">График:</span>
+        <div class="geek-chart-tools">
+          <div class="fg">
+            <label for="fYAxis">Ось Y:</label>
+            <select id="fYAxis"></select>
+          </div>
+          <button type="button" class="pill-btn" id="btnOnlyPareto" title="Показывать на графике только точки границы Парето (каталог не фильтруется)"><span><span class="only-pareto-prefix">Только </span>Парето</span></button>
+          <button type="button" class="pill-btn accent-active" id="btnLogScale">Лог. цена</button>
+          <button type="button" class="pill-btn accent-active" id="btnShowLabels">Подписи</button>
+          <button type="button" class="btn-sm chart-ico-btn" id="btnChartPng" title="Скачать PNG графика" aria-label="Скачать PNG графика">${uiSvg("image", 14)}</button>
+          <button type="button" class="btn-sm chart-ico-btn" id="btnChartShare" title="Скопировать ссылку с фильтрами" aria-label="Скопировать ссылку">${uiSvg("link", 14)}</button>
+          <button type="button" class="btn-sm" id="btnAudit">${uiSvg("shield", 14)} Аудит данных</button>
         </div>
       </div>
-      <div class="weights-grid" id="weightsGrid"></div>
+      <div class="weights-panel open" id="weightsPanel">
+        <div class="weights-head">
+          <div class="weights-title-row">
+            <strong>Ручные веса 8 критериев</strong>
+            <span class="hint">Нормируются до 100%, Парето пересчитывается сразу</span>
+            <button type="button" class="meth-link" id="btnWeightsMethodology">Как считаются баллы 0–100 ↗</button>
+          </div>
+          <div class="weights-controls">
+            <label class="trust-slider-lbl">
+              Вес доверия/отзывов:
+              <input type="range" id="wTrust" min="0" max="25" value="0" />
+              <span class="trust-slider-val" id="wTrustVal">0%</span>
+            </label>
+            <button type="button" class="btn-sm" id="btnResetWeights">${uiSvg("rotate", 14)} Базовый индекс</button>
+          </div>
+        </div>
+        <div class="weights-grid" id="weightsGrid"></div>
+      </div>
     </section>
 
-    <div class="control-rail">
-      <div class="preset-group" id="presetBar"></div>
+    <div class="control-rail" id="controlRail">
+      <div class="preset-group" id="presetBar" style="display:none;"></div>
       <div class="store-bar" id="storeBar" style="display:none;"></div>
     </div>
     <div class="segment-bar" id="segmentBar"></div>
     <div class="constraint-banner" id="presetConstraintBanner" style="display:none;"></div>
+    <div class="constraint-banner geek-active-banner" id="customWeightsBanner" hidden></div>
 
     <div class="mobile-filter-bar" id="mobileFilterBar">
       <div class="mobile-search-wrap">
@@ -328,20 +328,10 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
       </button>
     </div>
 
-    <div class="view-switcher-row">
-      <div class="mobile-view-tabs" id="mobileViewTabs" role="tablist" aria-label="Режим просмотра">
-        <button type="button" class="vt-btn active" data-mobile-view="ladder" role="tab" aria-selected="true">${uiSvg("ladder", 15)} <span>Выбор</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="deals" role="tab" aria-selected="false">${uiSvg("radar", 15)} <span>Находки</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="chart" role="tab" aria-selected="false">${uiSvg("chart", 15)} <span>Парето</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="specs" role="tab" aria-selected="false" aria-label="Параметры">${uiSvg("layers", 15)} <span>Парам.</span></button>
-        <button type="button" class="vt-btn" data-mobile-view="catalog" role="tab" aria-selected="false">${uiSvg("list", 15)} <span>Каталог</span></button>
-      </div>
-      <div class="desktop-view-tabs" id="desktopViewTabs" role="tablist" aria-label="Вид анализа">
-        <button type="button" class="vt-btn active" data-desktop-view="chart" role="tab" aria-selected="true">${uiSvg("chart", 14)} <span>Карта Парето</span></button>
-        <button type="button" class="vt-btn" data-desktop-view="specs" role="tab" aria-selected="false">${uiSvg("layers", 14)} <span>По параметрам</span></button>
-        <button type="button" class="vt-btn" data-desktop-view="scenarios" role="tab" aria-selected="false">${uiSvg("sliders", 14)} <span>По сценариям</span></button>
-        <button type="button" class="vt-btn" data-desktop-view="ladder" role="tab" aria-selected="false">${uiSvg("ladder", 14)} <span>Лестница</span></button>
-      </div>
+    <div class="mobile-view-tabs" id="mobileViewTabs" role="tablist" aria-label="Режим просмотра">
+      <button type="button" class="vt-btn active" data-mobile-view="chart" role="tab" aria-selected="true">${uiSvg("chart", 16)} <span>Парето</span></button>
+      <button type="button" class="vt-btn" data-mobile-view="deals" role="tab" aria-selected="false">${uiSvg("radar", 16)} <span>Находки</span></button>
+      <button type="button" class="vt-btn" data-mobile-view="catalog" role="tab" aria-selected="false">${uiSvg("list", 16)} <span>Каталог</span></button>
     </div>
 
     <section class="card chart-card" id="chartSection">
@@ -351,28 +341,17 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
           <div class="card-subtitle">Выше — лучше, левее — дешевле. Выделите область мышью или щипком для приближения</div>
         </div>
         <div class="card-tools" id="chartToolsBar">
-          <div class="chart-tools-primary">
-            <div class="fg">
-              <label for="fYAxis">Ось Y:</label>
-              <select id="fYAxis"></select>
-            </div>
-            <div class="chart-zoom-group" role="group" aria-label="Масштаб графика">
-              <button type="button" class="btn-sm chart-ico-btn zoom-btn" id="btnZoomIn" title="Приблизить" aria-label="Приблизить">+</button>
-              <button type="button" class="btn-sm chart-ico-btn zoom-btn" id="btnZoomOut" title="Отдалить" aria-label="Отдалить">−</button>
-              <button type="button" class="pill-btn" id="btnFocusSweet" title="Приблизить к точке оптимального баланса"><span>Фокус<span class="btn-focus-long">: Выгодная зона</span></span></button>
-              <button type="button" class="pill-btn accent-active" id="btnResetZoom" hidden><span>Сбросить<span class="btn-reset-long"> масштаб</span></span></button>
-            </div>
-            <button type="button" class="pill-btn" id="btnOnlyPareto" title="Показывать на графике только точки границы Парето (каталог не фильтруется)"><span><span class="only-pareto-prefix">Только </span>Парето</span></button>
-            <button type="button" class="btn-sm chart-tools-toggle" id="btnChartToolsToggle" aria-expanded="false" aria-controls="chartToolsExtra">${uiSvg("sliders", 14)} <span>Опции</span></button>
+          <div class="line-mode-toggle" id="lineModeToggle" role="group" aria-label="Отображение линий Парето" style="display:none;">
+            <button type="button" class="lm-btn active" id="btnLineSingle" data-line-mode="single" aria-pressed="true">Единая линия</button>
+            <button type="button" class="lm-btn" id="btnStoreLines" data-line-mode="stores" aria-pressed="false">По магазинам</button>
           </div>
-          <div class="chart-tools-extra" id="chartToolsExtra">
-            <button type="button" class="pill-btn" id="btnStoreLines" aria-pressed="false" style="display:none;">Кривые магазинов</button>
-            <button type="button" class="pill-btn accent-active" id="btnLogScale">Лог. цена</button>
-            <button type="button" class="pill-btn accent-active" id="btnShowLabels">Подписи</button>
-            <button type="button" class="btn-sm chart-ico-btn" id="btnParetoHelp" title="Что такое линия Парето?" aria-label="Что такое линия Парето?" aria-expanded="false">${uiSvg("help", 14)}</button>
-            <button type="button" class="btn-sm chart-ico-btn" id="btnChartPng" title="Скачать PNG графика" aria-label="Скачать PNG графика">${uiSvg("image", 14)}</button>
-            <button type="button" class="btn-sm chart-ico-btn" id="btnChartShare" title="Скопировать ссылку с фильтрами" aria-label="Скопировать ссылку">${uiSvg("link", 14)}</button>
+          <div class="chart-zoom-group" role="group" aria-label="Масштаб графика">
+            <button type="button" class="btn-sm chart-ico-btn zoom-btn" id="btnZoomIn" title="Приблизить" aria-label="Приблизить">+</button>
+            <button type="button" class="btn-sm chart-ico-btn zoom-btn" id="btnZoomOut" title="Отдалить" aria-label="Отдалить">−</button>
+            <button type="button" class="pill-btn" id="btnFocusSweet" title="Приблизить к точке оптимального баланса"><span>Фокус<span class="btn-focus-long">: Выгодная зона</span></span></button>
+            <button type="button" class="pill-btn accent-active" id="btnResetZoom" hidden><span>Сбросить<span class="btn-reset-long"> масштаб</span></span></button>
           </div>
+          <button type="button" class="btn-sm chart-ico-btn" id="btnParetoHelp" title="Что такое линия Парето и как управлять полотном?" aria-label="Что такое линия Парето?" aria-expanded="false">${uiSvg("help", 14)}</button>
         </div>
       </div>
 
@@ -381,8 +360,8 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
       </div>
 
       <div class="filter-box" id="filterBox">
-        <div class="filter-row" id="budgetRow"></div>
-        <div class="filter-row" id="extraFilterRow"></div>
+        <div class="filter-row filter-row-compact" id="budgetRow"></div>
+        <div class="filter-row" id="extraFilterRow" hidden></div>
       </div>
 
       <div class="chart-wrap">
@@ -402,8 +381,6 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
 
       <div class="legend" id="chartLegend"></div>
     </section>
-
-    <div class="picks-grid" id="picksGrid"></div>
 
     <section class="card deal-radar-section" id="dealRadarSection" hidden>
       <div class="card-header">
@@ -431,38 +408,6 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
         </div>
       </div>
       <div class="decision-pair" id="decisionPair"></div>
-    </section>
-
-    <section class="card ladder-card" id="paretoLadderCard">
-      <div class="card-header">
-        <div>
-          <div class="card-title">Лестница Парето</div>
-          <div class="card-subtitle" id="ladderSubtitle">Модели с максимальным индексом за каждый бюджет</div>
-        </div>
-        <div class="ladder-store-pills" id="ladderStorePills" style="display:none;"></div>
-      </div>
-      <div class="pareto-ladder" id="paretoLadder"></div>
-    </section>
-
-    <section class="card small-mult-card" id="smallMultiplesSection">
-      <div class="card-header">
-        <div>
-          <div class="card-title">По параметрам: реальные характеристики</div>
-          <div class="card-subtitle">Топ-8 моделей текущей выборки в физических единицах — белая шапка выделяет Sweet Spot / выбранную</div>
-        </div>
-      </div>
-      <div class="sm-grid" id="smallMultiplesGrid"></div>
-    </section>
-
-    <section class="card bump-card" id="bumpChartSection">
-      <div class="card-header">
-        <div>
-          <div class="card-title">Рейтинг по сценариям</div>
-          <div class="card-subtitle">Как меняются места топ-8 моделей при переключении приоритетов — наведите для подсветки</div>
-        </div>
-      </div>
-      <div class="bump-swipe-hint" id="bumpSwipeHint" hidden>Свайпните график влево-вправо →</div>
-      <div class="bump-wrap" id="bumpChartWrap"></div>
     </section>
 
     <section class="card catalog-card" id="catalogSection">
@@ -657,8 +602,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     favorites: new Set(Array.isArray(savedFav) ? savedFav : []),
     compare: (Array.isArray(savedCmp) ? savedCmp : []).filter((id) => RAW_DATA.some((d) => d.id === id)).slice(0, 4),
     activeId: null,
-    mobileView: "ladder",
-    desktopView: "chart",
+    mobileView: "chart",
     ladderStore: "ALL",
     decisionBudget: null,
   };
@@ -1099,7 +1043,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
   }
 
   function setMobileView(nextView) {
-    const valid = ["ladder", "deals", "chart", "specs", "catalog"].includes(nextView) ? nextView : "ladder";
+    const valid = ["chart", "deals", "catalog"].includes(nextView) ? nextView : "chart";
     state.mobileView = valid;
     view.dataset.mobileView = valid;
     view.querySelectorAll("#mobileViewTabs [data-mobile-view]").forEach((btn) => {
@@ -1111,29 +1055,6 @@ export function mountCategory(root, { slug, payload, methodology }) {
       requestAnimationFrame(() => {
         if (!disposed) renderChart();
       });
-    } else if (valid === "specs") {
-      renderSmallMultiples();
-      renderBumpChart();
-    }
-  }
-
-  function setDesktopView(nextView) {
-    const valid = ["chart", "specs", "scenarios", "ladder"].includes(nextView) ? nextView : "chart";
-    state.desktopView = valid;
-    view.dataset.desktopView = valid;
-    view.querySelectorAll("#desktopViewTabs [data-desktop-view]").forEach((btn) => {
-      const active = btn.dataset.desktopView === valid;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", String(active));
-    });
-    if (valid === "chart") {
-      requestAnimationFrame(() => {
-        if (!disposed) renderChart();
-      });
-    } else if (valid === "specs") {
-      renderSmallMultiples();
-    } else if (valid === "scenarios") {
-      renderBumpChart();
     }
   }
 
@@ -1146,12 +1067,74 @@ export function mountCategory(root, { slug, payload, methodology }) {
     }
     renderBudgetSliderUI();
     renderDecisionPair();
-    renderParetoLadder();
     renderChart();
+  }
+
+  function computeLiveMethodologyProofs() {
+    const pool = filtered.length >= 2 ? filtered : computed.filter((d) => d.main && !d.dup && !d.susp);
+    const frontier = paretoList.length >= 2
+      ? paretoList
+      : computeStoreParetos(pool, (d) => d.p, (d) => d.idx).combined;
+
+    const itemMeta = (d) => [HAS_MULTI_STORES && d.st ? getStoreMeta(d.st).short : "", cleanText(d.c1), cleanText(d.c2)].filter(Boolean).join(" · ");
+
+    let liveExample = null;
+    if (frontier.length) {
+      const preferredWinners = sweetSpotItem
+        ? [sweetSpotItem, ...frontier.slice().sort((a, b) => Math.abs(a.idx - sweetSpotItem.idx) - Math.abs(b.idx - sweetSpotItem.idx))]
+        : frontier;
+      for (const w of preferredWinners) {
+        if (liveExample) break;
+        const doms = pool
+          .filter((x) => !x.pareto && x.id !== w.id && x.p >= w.p * 1.1 && x.p <= w.p * 1.45 && x.idx <= w.idx - 3 && x.idx >= w.idx - 22)
+          .sort((a, b) => (b.idx - a.idx) || (a.p - b.p));
+        if (doms.length) {
+          const dm = doms[0];
+          liveExample = {
+            winner: { n: w.n, p: w.p, idx: w.idx, meta: itemMeta(w) },
+            dominated: { n: dm.n, p: dm.p, idx: dm.idx, meta: itemMeta(dm) },
+          };
+        }
+      }
+      if (!liveExample) {
+        for (const w of preferredWinners) {
+          const dm = pool.find((x) => !x.pareto && x.id !== w.id && x.p > w.p && x.idx < w.idx - 1.5);
+          if (dm) {
+            liveExample = {
+              winner: { n: w.n, p: w.p, idx: w.idx, meta: itemMeta(w) },
+              dominated: { n: dm.n, p: dm.p, idx: dm.idx, meta: itemMeta(dm) },
+            };
+            break;
+          }
+        }
+      }
+    }
+
+    const anchorModels = [];
+    const seen = new Set();
+    const pushAnchor = (d, role) => {
+      if (!d || seen.has(d.id)) return;
+      seen.add(d.id);
+      anchorModels.push({ n: d.n, p: d.p, idx: d.idx, role, meta: itemMeta(d) });
+    };
+    if (frontier.length >= 2) {
+      pushAnchor(frontier[0], "Базовый старт");
+      if (frontier.length >= 4) pushAnchor(frontier[Math.floor(frontier.length * 0.35)], "Средний класс");
+      if (sweetSpotItem) pushAnchor(sweetSpotItem, "Оптимум (Sweet Spot)");
+      pushAnchor(frontier[frontier.length - 1], "Флагман линии");
+    } else if (pool.length >= 2) {
+      const byIdx = [...pool].sort((a, b) => a.idx - b.idx);
+      pushAnchor(byIdx[0], "Базовый старт");
+      pushAnchor(byIdx[Math.floor(byIdx.length / 2)], "Средний класс");
+      pushAnchor(byIdx[byIdx.length - 1], "Максимум");
+    }
+    anchorModels.sort((a, b) => a.idx - b.idx);
+    return { liveExample, anchorModels };
   }
 
   function openCatMethodology() {
     const activePr = getActivePreset();
+    const { liveExample, anchorModels } = computeLiveMethodologyProofs();
     openMethodologyModal({
       title: cleanTitle,
       methodology: METH,
@@ -1159,15 +1142,33 @@ export function mountCategory(root, { slug, payload, methodology }) {
       weights: state.weights,
       trustWeight: state.trustWeight,
       presetLabel: activePr ? cleanText(activePr.label) : "Свои веса",
+      liveExample,
+      anchorModels,
     });
   }
 
+  function isUsingCustomWeights() {
+    if (state.trustWeight > 0) return true;
+    const base = presets[0];
+    if (!base || !Array.isArray(base.w)) return false;
+    const bs = base.w.reduce((a, b) => a + b, 0) || 1;
+    const cs = state.weights.reduce((a, b) => a + b, 0) || 1;
+    for (let i = 0; i < base.w.length; i++) {
+      if (Math.abs((state.weights[i] || 0) / cs - (base.w[i] || 0) / bs) > 0.005) return true;
+    }
+    return false;
+  }
+
   function syncPresetButtons() {
-    const pb = $("presetBar");
-    if (!pb) return;
-    pb.querySelectorAll("[data-preset]").forEach((b) => {
+    view.querySelectorAll("[data-preset]").forEach((b) => {
       b.classList.toggle("active", b.dataset.preset === state.preset);
     });
+    const pb = $("presetBar");
+    if (pb) {
+      const activePr = getActivePreset();
+      const allBtn = pb.querySelector('[data-hard-all="1"]');
+      if (allBtn) allBtn.classList.toggle("active", !activePr || !activePr.constraints);
+    }
   }
 
   function topImprovements(curr, prev, maxChips = 3) {
@@ -1245,9 +1246,49 @@ export function mountCategory(root, { slug, payload, methodology }) {
     togglePair(["btnCleanOnly", "sbtnCleanOnly"], "green-active", state.cleanOnly);
     togglePair(["btnFavFilter", "sbtnOnlyFav"], "gold-active", state.onlyFav);
     togglePair(["btnOnlyPareto"], "red-active", state.onlyPareto);
-    togglePair(["btnStoreLines"], "accent-active", state.showStoreLines);
     const bsl = $("btnStoreLines");
-    if (bsl) bsl.setAttribute("aria-pressed", String(Boolean(state.showStoreLines)));
+    const bsng = $("btnLineSingle");
+    if (bsl) {
+      bsl.classList.toggle("active", Boolean(state.showStoreLines));
+      bsl.setAttribute("aria-pressed", String(Boolean(state.showStoreLines)));
+    }
+    if (bsng) {
+      bsng.classList.toggle("active", !state.showStoreLines);
+      bsng.setAttribute("aria-pressed", String(!state.showStoreLines));
+    }
+
+    const extraCnt = [state.f1 !== "ALL", state.f2 !== "ALL", state.f3 !== "ALL", state.b1, state.b2, state.onlyTrusted, !state.cleanOnly].filter(Boolean).length;
+    const eBadge = $("extraFilterBadge");
+    if (eBadge) {
+      eBadge.textContent = String(extraCnt);
+      eBadge.hidden = extraCnt === 0;
+    }
+
+    const customBanner = $("customWeightsBanner");
+    if (customBanner) {
+      const custom = isUsingCustomWeights();
+      customBanner.hidden = !custom;
+      if (custom) {
+        const activePr = getActivePreset();
+        const label = activePr ? cleanText(activePr.label) : "Свои ползунки";
+        const trNote = state.trustWeight > 0 ? ` · доверие ${state.trustWeight}%` : "";
+        customBanner.innerHTML = `<span class="constraint-msg">${uiSvg("sliders", 14)}<span><strong>Режим гика:</strong> активны изменённые веса («${esc(label)}»${esc(trNote)}).</span></span>
+          <button type="button" id="btnRestoreBaseIndex">Вернуть базовый индекс</button>`;
+        $("btnRestoreBaseIndex")?.addEventListener("click", () => {
+          const base = presets[0];
+          if (!base) return;
+          state.preset = base.id;
+          state.weights = [...base.w];
+          state.trustWeight = 0;
+          if ($("wTrust")) $("wTrust").value = 0;
+          if ($("wTrustVal")) $("wTrustVal").textContent = "0%";
+          renderWeightsGrid();
+          applyFiltersAndRender();
+        });
+      } else {
+        customBanner.innerHTML = "";
+      }
+    }
 
     const cnt = countActiveSecondaryFilters();
     const badge = $("mobileFilterBadge");
@@ -1336,33 +1377,57 @@ export function mountCategory(root, { slug, payload, methodology }) {
   }
 
   function buildStaticUI() {
-    const pb = $("presetBar");
-    pb.innerHTML = presets.map((p, idx) =>
-      `<button type="button" class="preset-btn ${idx === 0 ? "active" : ""}" data-preset="${esc(p.id)}">${esc(cleanText(p.label))}</button>`
-    ).join("");
+    const applyPresetObj = (pr) => {
+      if (!pr) return;
+      state.preset = pr.id;
+      state.weights = [...pr.w];
+      state.zoomBox = null;
+      syncPresetButtons();
+      if (pr.constraints && state.segment !== "ALL_MAIN") {
+        const hasAnyInSeg = computed.some(
+          (d) =>
+            passesClean(d) &&
+            (state.store === "ALL" || (d.st || "Kaspi.kz") === state.store) &&
+            d.seg === state.segment &&
+            matchesPresetConstraints(d, pr)
+        );
+        if (!hasAnyInSeg) state.segment = "ALL_MAIN";
+      }
+      renderWeightsGrid();
+      applyFiltersAndRender();
+    };
 
-    pb.querySelectorAll("[data-preset]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const pr = presets.find((x) => x.id === btn.dataset.preset);
-        if (!pr) return;
-        state.preset = pr.id;
-        state.weights = [...pr.w];
-        state.zoomBox = null;
-        syncPresetButtons();
-        if (pr.constraints && state.segment !== "ALL_MAIN") {
-          const hasAnyInSeg = computed.some(
-            (d) =>
-              passesClean(d) &&
-              (state.store === "ALL" || (d.st || "Kaspi.kz") === state.store) &&
-              d.seg === state.segment &&
-              matchesPresetConstraints(d, pr)
-          );
-          if (!hasAnyInSeg) state.segment = "ALL_MAIN";
-        }
-        renderWeightsGrid();
-        applyFiltersAndRender();
+    // Main strip: show ONLY hard compatibility presets (with real constraints) so index never "jumps" unexpectedly
+    const hardPresets = presets.filter((p) => Boolean(p.constraints));
+    const pb = $("presetBar");
+    if (pb) {
+      if (hardPresets.length) {
+        pb.style.display = "flex";
+        pb.innerHTML =
+          `<button type="button" class="preset-btn active" data-hard-all="1">Все совместимые</button>` +
+          hardPresets.map((p) =>
+            `<button type="button" class="preset-btn" data-preset="${esc(p.id)}">${esc(cleanText(p.label))}</button>`
+          ).join("");
+        pb.querySelector('[data-hard-all="1"]')?.addEventListener("click", () => applyPresetObj(presets[0]));
+        pb.querySelectorAll("[data-preset]").forEach((btn) => {
+          btn.addEventListener("click", () => applyPresetObj(presets.find((x) => x.id === btn.dataset.preset)));
+        });
+      } else {
+        pb.style.display = "none";
+        pb.innerHTML = "";
+      }
+    }
+
+    // Geek panel: all weight/scenario presets remain available for exploration
+    const gpb = $("geekPresetBar");
+    if (gpb) {
+      gpb.innerHTML = presets.map((p, idx) =>
+        `<button type="button" class="preset-btn ${idx === 0 ? "active" : ""}" data-preset="${esc(p.id)}">${esc(cleanText(p.label))}</button>`
+      ).join("");
+      gpb.querySelectorAll("[data-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => applyPresetObj(presets.find((x) => x.id === btn.dataset.preset)));
       });
-    });
+    }
 
     const fy = $("fYAxis");
     fy.innerHTML = yAxes.map((y) => `<option value="${esc(y.id)}">${esc(cleanText(y.label))}</option>`).join("");
@@ -1373,53 +1438,53 @@ export function mountCategory(root, { slug, payload, methodology }) {
       renderChart();
     });
 
+    const lineToggle = $("lineModeToggle");
+    const btnLineSingle = $("btnLineSingle");
     const btnStoreLines = $("btnStoreLines");
-    if (btnStoreLines) {
-      btnStoreLines.style.display = HAS_MULTI_STORES ? "" : "none";
-      btnStoreLines.classList.toggle("accent-active", state.showStoreLines);
-      btnStoreLines.setAttribute("aria-pressed", String(Boolean(state.showStoreLines)));
-      btnStoreLines.addEventListener("click", () => {
-        state.showStoreLines = !state.showStoreLines;
-        btnStoreLines.classList.toggle("accent-active", state.showStoreLines);
-        btnStoreLines.setAttribute("aria-pressed", String(Boolean(state.showStoreLines)));
-        renderChart();
-        renderChartLegend();
-      });
-    }
+    if (lineToggle) lineToggle.style.display = HAS_MULTI_STORES ? "inline-flex" : "none";
+    const setLineMode = (multi) => {
+      state.showStoreLines = Boolean(multi);
+      if (btnLineSingle) {
+        btnLineSingle.classList.toggle("active", !state.showStoreLines);
+        btnLineSingle.setAttribute("aria-pressed", String(!state.showStoreLines));
+      }
+      if (btnStoreLines) {
+        btnStoreLines.classList.toggle("active", state.showStoreLines);
+        btnStoreLines.setAttribute("aria-pressed", String(state.showStoreLines));
+      }
+      renderChart();
+      renderChartLegend();
+    };
+    btnLineSingle?.addEventListener("click", () => setLineMode(false));
+    btnStoreLines?.addEventListener("click", () => setLineMode(true));
 
     $("btnZoomIn")?.addEventListener("click", () => zoomAroundPoint(0.6, 0.5, 0.5));
     $("btnZoomOut")?.addEventListener("click", () => zoomAroundPoint(1.65, 0.5, 0.5));
     $("btnFocusSweet")?.addEventListener("click", focusSweetZone);
     $("btnResetZoom")?.addEventListener("click", () => setZoomBox(null));
-    $("btnChartToolsToggle")?.addEventListener("click", (e) => {
-      const bar = $("chartToolsExtra");
-      if (!bar) return;
-      const open = bar.classList.toggle("open");
-      e.currentTarget.setAttribute("aria-expanded", String(open));
-      e.currentTarget.classList.toggle("accent-active", open);
-    });
 
     const searchPlaceholder = cleanText(CFG.search_placeholder || "Поиск по модели, бренду или характеристикам");
     const br = $("budgetRow");
-    br.innerHTML = `<div class="budget-chips-strip"><span style="font-size:12px;font-weight:500;color:var(--muted);flex-shrink:0;">Бюджет:</span>
-      <button type="button" class="budget-chip text-chip active" data-max="">Любой</button>` +
-      budgetChips.map((b) => `<button type="button" class="budget-chip" data-max="${esc(b.val)}">${esc(cleanText(b.label))}</button>`).join("") +
-      `</div>
-      <div class="fg price-range-fg">
-        <input type="number" id="fMinPrice" placeholder="От ₸" step="5000" style="width:92px;" />
-        <span style="color:var(--muted);">—</span>
-        <input type="number" id="fMaxPrice" placeholder="До ₸" step="5000" style="width:96px;" />
-      </div>
+    br.innerHTML = `
       <div class="fg search-fg" style="flex:1;min-width:200px;">
         <input type="text" id="fSearch" placeholder="${esc(searchPlaceholder)}" style="width:100%;" />
-      </div>`;
+      </div>
+      <div class="fg price-range-fg">
+        <span style="font-size:12px;font-weight:500;color:var(--muted);">Цена:</span>
+        <input type="number" id="fMinPrice" placeholder="От ₸" step="5000" style="width:94px;" />
+        <span style="color:var(--muted);">—</span>
+        <input type="number" id="fMaxPrice" placeholder="До ₸" step="5000" style="width:98px;" />
+      </div>
+      <button type="button" class="pill-btn" id="btnToggleExtraFilters" aria-expanded="false" aria-controls="extraFilterRow">
+        ${uiSvg("filter", 13)} <span>Фильтры</span> <span class="filter-badge" id="extraFilterBadge" hidden>0</span>
+      </button>`;
 
-    br.querySelectorAll(".budget-chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const v = btn.dataset.max ? Number(btn.dataset.max) : null;
-        state.maxPrice = v;
-        applyFiltersAndRender();
-      });
+    $("btnToggleExtraFilters")?.addEventListener("click", (e) => {
+      const erEl = $("extraFilterRow");
+      if (!erEl) return;
+      erEl.hidden = !erEl.hidden;
+      e.currentTarget.setAttribute("aria-expanded", String(!erEl.hidden));
+      e.currentTarget.classList.toggle("accent-active", !erEl.hidden);
     });
     $("fMinPrice").addEventListener("input", (e) => {
       state.minPrice = e.target.value ? Number(e.target.value) : null;
@@ -1497,9 +1562,6 @@ export function mountCategory(root, { slug, payload, methodology }) {
     view.querySelectorAll("#mobileViewTabs [data-mobile-view]").forEach((btn) => {
       btn.addEventListener("click", () => setMobileView(btn.dataset.mobileView));
     });
-    view.querySelectorAll("#desktopViewTabs [data-desktop-view]").forEach((btn) => {
-      btn.addEventListener("click", () => setDesktopView(btn.dataset.desktopView));
-    });
 
     $("budgetSlider").addEventListener("input", (e) => {
       const v = Number(e.target.value);
@@ -1536,10 +1598,13 @@ export function mountCategory(root, { slug, payload, methodology }) {
       });
     });
 
-    $("btnWeights").addEventListener("click", (e) => {
-      const p = $("weightsPanel");
-      p.classList.toggle("open");
-      e.currentTarget.classList.toggle("accent-active", p.classList.contains("open"));
+    $("btnGeekMode")?.addEventListener("click", (e) => {
+      const gp = $("geekPanel");
+      if (!gp) return;
+      gp.hidden = !gp.hidden;
+      gp.classList.toggle("open", !gp.hidden);
+      e.currentTarget.setAttribute("aria-expanded", String(!gp.hidden));
+      e.currentTarget.classList.toggle("accent-active", !gp.hidden);
     });
     $("wTrust").addEventListener("input", (e) => {
       state.trustWeight = Number(e.target.value);
@@ -1547,8 +1612,9 @@ export function mountCategory(root, { slug, payload, methodology }) {
       applyFiltersAndRender();
     });
     $("btnResetWeights").addEventListener("click", () => {
-      const pr = presets.find((x) => x.id === state.preset) || presets[0];
-      state.weights = [...pr.w];
+      const base = presets[0];
+      state.preset = base.id;
+      state.weights = [...base.w];
       state.trustWeight = 0;
       $("wTrust").value = 0;
       $("wTrustVal").textContent = "0%";
@@ -1638,17 +1704,22 @@ export function mountCategory(root, { slug, payload, methodology }) {
     banner.innerHTML = `<span class="constraint-msg">${uiSvg("lock", 14)}<span><strong>Совместимость «${esc(cleanText(pr.label))}»:</strong> ${esc(note)}${esc(favHiddenNote)}</span></span>
       <button type="button" id="btnClearPresetLock">Снять ограничение</button>`;
     $("btnClearPresetLock").addEventListener("click", () => {
-      const firstBtn = view.querySelector("#presetBar [data-preset]");
-      if (firstBtn) firstBtn.click();
+      const allBtn = view.querySelector('#presetBar [data-hard-all="1"]');
+      if (allBtn) allBtn.click();
     });
   }
 
   function renderStoreBar() {
     const bar = $("storeBar");
+    const rail = $("controlRail");
+    const pb = $("presetBar");
+    const hasHard = Boolean(pb && pb.style.display !== "none");
     if (!HAS_MULTI_STORES) {
       bar.style.display = "none";
+      if (rail) rail.style.display = hasHard ? "flex" : "none";
       return;
     }
+    if (rail) rail.style.display = "flex";
     const activePr = getActivePreset();
     const counts = { ALL: 0 };
     for (const st of AVAILABLE_STORES) counts[st] = 0;
@@ -1878,143 +1949,6 @@ export function mountCategory(root, { slug, payload, methodology }) {
     });
   }
 
-  function renderParetoLadder() {
-    const pillsEl = $("ladderStorePills");
-    const listEl = $("paretoLadder");
-    const subEl = $("ladderSubtitle");
-    if (!listEl) return;
-
-    const avail = storeParetos.stores || [];
-    if (state.ladderStore !== "ALL" && !avail.includes(state.ladderStore)) {
-      state.ladderStore = "ALL";
-    }
-
-    if (pillsEl) {
-      if (avail.length >= 2) {
-        pillsEl.style.display = "flex";
-        const pills = [{ id: "ALL", lbl: "Общая", cnt: paretoList.length, dot: "" }];
-        avail.forEach((st) => {
-          const m = getStoreMeta(st);
-          pills.push({ id: st, lbl: m.name, cnt: (storeParetos.byStore[st] || []).length, dot: cssStoreVar(st) });
-        });
-        pillsEl.innerHTML = pills.map((p) =>
-          `<button type="button" class="ladder-pill ${state.ladderStore === p.id ? "active" : ""}" data-lstore="${esc(p.id)}">${p.dot ? `<span class="sdot" style="background:${p.dot};"></span>` : ""}${esc(p.lbl)} <span class="cnt">${p.cnt}</span></button>`
-        ).join("");
-        pillsEl.querySelectorAll("[data-lstore]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            state.ladderStore = btn.dataset.lstore;
-            renderDecisionPair();
-            renderParetoLadder();
-          });
-        });
-      } else {
-        pillsEl.style.display = "none";
-        pillsEl.innerHTML = "";
-      }
-    }
-
-    const steps = (state.ladderStore !== "ALL" && storeParetos.byStore[state.ladderStore])
-      ? storeParetos.byStore[state.ladderStore]
-      : paretoList;
-
-    if (subEl) {
-      const storeTxt = state.ladderStore === "ALL"
-        ? (avail.length === 1 ? `${getStoreMeta(avail[0]).name} · ` : "Все магазины · ")
-        : `${getStoreMeta(state.ladderStore).name} · `;
-      subEl.textContent = `${storeTxt}${steps.length} ступеней от дешёвой к флагману`;
-    }
-
-    if (!steps.length) {
-      listEl.innerHTML = `<div class="ladder-empty">По текущим фильтрам ступеней Парето нет. Ослабьте фильтры или нажмите «Сбросить».</div>`;
-      return;
-    }
-
-    const { optimum, stepUp } = computeDecisionPair();
-    listEl.innerHTML = steps.map((d, i) => {
-      const prev = i > 0 ? steps[i - 1] : null;
-      const dPrice = prev ? d.p - prev.p : 0;
-      const dIdx = prev ? d.idx - prev.idx : 0;
-      const chips = prev ? topImprovements(d, prev, 3) : [];
-      const cm = confMeta(d);
-      const isOpt = optimum && optimum.id === d.id;
-      const isUp = stepUp && stepUp.id === d.id;
-      const isReachable = state.decisionBudget != null && d.p <= state.decisionBudget;
-      const isAbove = state.decisionBudget != null && d.p > state.decisionBudget;
-      const stateCls = [
-        isOpt ? "is-opt" : "",
-        isUp ? "is-up" : "",
-        isReachable ? "reachable" : "",
-        isAbove ? "above-budget" : "",
-      ].filter(Boolean).join(" ");
-
-      const statusTag = isOpt
-        ? `<span class="tag tag-blue">Оптимум</span>`
-        : (isUp ? `<span class="tag tag-green">Шаг вверх</span>` : (sweetSpotItem && sweetSpotItem.id === d.id ? `<span class="tag tag-sweet">Sweet Spot</span>` : ""));
-
-      const deltaHtml = prev
-        ? `<span class="delta-pill price">+${fmtPrice(dPrice)}\u00a0₸</span><span class="delta-pill score">+${dIdx.toFixed(1)} б.</span>`
-        : `<span class="delta-pill muted">Старт границы</span>`;
-
-      const chipsHtml = chips.length
-        ? `<div class="ladder-chips">${chips.map((c) => `<span class="imp-chip">${esc(c.label)} +${c.delta}</span>`).join("")}</div>`
-        : "";
-
-      const specs = [cleanText(d.grp), cleanText(d.c1), cleanText(d.c2)].filter(Boolean).join(" · ");
-      const stDot = HAS_MULTI_STORES ? `<span class="ladder-store-dot" style="background:${cssStoreVar(d.st)};" title="${esc(storeLabel(d))}"></span>` : "";
-
-      return `
-        <article class="ladder-step ${stateCls}" data-open="${esc(d.id)}" role="button" tabindex="0">
-          <div class="ladder-rail" aria-hidden="true">
-            <span class="ladder-num">${i + 1}</span>
-            ${i < steps.length - 1 ? `<span class="ladder-line"></span>` : ""}
-          </div>
-          <div class="ladder-body">
-            <div class="ladder-top">
-              <div class="ladder-title-wrap">
-                ${stDot}
-                <span class="ladder-title">${esc(d.n)}</span>
-              </div>
-              <span class="ladder-idx mono">${d.idx.toFixed(1)}<span class="den">/100</span></span>
-            </div>
-            <div class="ladder-price-row">
-              <span class="ladder-price mono">${fmtPrice(d.p)}\u00a0₸</span>
-              ${discountInlineHtml(d)}
-              ${deltaHtml}
-            </div>
-            <div class="ladder-meta-row">
-              ${storeBadge(d)}
-              ${statusTag}
-              <span class="tag ${cm.cls}" title="${esc(cleanText(d.cfn || ""))}"><span class="sdot" style="background:${cm.dot};"></span>${esc(cm.short)}</span>
-              <span class="ladder-specs">${esc(specs)}</span>
-            </div>
-            ${chipsHtml}
-          </div>
-        </article>`;
-    }).join("");
-
-    listEl.querySelectorAll(".ladder-step[data-open]").forEach((el) => {
-      el.addEventListener("click", () => openInspector(el.dataset.open));
-      el.addEventListener("mouseenter", () => {
-        state.hoverLadderId = el.dataset.open;
-        const cv = $("paretoCanvas");
-        if (cv && cv.getBoundingClientRect().width > 0) scheduleChartRender();
-      });
-      el.addEventListener("mouseleave", () => {
-        if (state.hoverLadderId === el.dataset.open) {
-          state.hoverLadderId = null;
-          const cv = $("paretoCanvas");
-          if (cv && cv.getBoundingClientRect().width > 0) scheduleChartRender();
-        }
-      });
-      el.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          openInspector(el.dataset.open);
-        }
-      });
-    });
-  }
-
   function renderChartLegend() {
     const lg = $("chartLegend");
     if (!lg) return;
@@ -2165,12 +2099,8 @@ export function mountCategory(root, { slug, payload, methodology }) {
     syncFilterControlsUI();
     syncZoomUI();
     renderBudgetSliderUI();
-    renderPicks();
     renderDealRadar();
     renderDecisionPair();
-    renderParetoLadder();
-    renderSmallMultiples();
-    renderBumpChart();
     renderChartLegend();
     renderMobileChartSelection();
     renderChart();
@@ -2284,265 +2214,6 @@ export function mountCategory(root, { slug, payload, methodology }) {
 
     sec.hidden = true;
     grid.innerHTML = "";
-  }
-
-  function pickTopChartModels(maxN = 8) {
-    const out = [];
-    const seen = new Set();
-    const pushUnique = (d) => {
-      if (!d || seen.has(d.id)) return;
-      seen.add(d.id);
-      out.push(d);
-    };
-    const focal = (state.activeId && filtered.find((x) => x.id === state.activeId)) || sweetSpotItem;
-    if (focal) pushUnique(focal);
-    for (const d of [...paretoList].reverse()) {
-      if (out.length >= maxN) break;
-      pushUnique(d);
-    }
-    if (out.length < maxN) {
-      for (const d of [...filtered].sort((a, b) => b.idx - a.idx || a.p - b.p)) {
-        if (out.length >= maxN) break;
-        pushUnique(d);
-      }
-    }
-    return out;
-  }
-
-  function shortModelLabel(name, maxLen = 14) {
-    let s = cleanText(name || "").replace(GENERIC_NOUN_RE, "");
-    s = s.replace(/\s*(черный|белый|серый|серебристый|синий|розовый|золотой|зеленый|фиолетовый|оранжевый|красный)\b/gi, "").trim();
-    return s.length > maxLen ? s.slice(0, maxLen - 1) + "…" : s;
-  }
-
-  function renderSmallMultiples() {
-    const grid = $("smallMultiplesGrid");
-    if (!grid) return;
-    const models = pickTopChartModels(8);
-    if (models.length < 2) {
-      grid.innerHTML = `<div class="sm-empty">Недостаточно моделей в выборке для сравнения характеристик.</div>`;
-      return;
-    }
-    const focalId = (state.activeId && models.some((m) => m.id === state.activeId))
-      ? state.activeId
-      : (sweetSpotItem ? sweetSpotItem.id : models[0].id);
-
-    // Pick highest-variance criterion among s[0..7] for chart 3
-    let bestCritIdx = 0;
-    let bestVar = -1;
-    for (let i = 0; i < Math.min(8, scoreLabels.length); i++) {
-      const vals = models.map((m) => Number((m.s || [])[i]) || 0);
-      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
-      const v = vals.reduce((a, x) => a + (x - mean) ** 2, 0);
-      if (v > bestVar) {
-        bestVar = v;
-        bestCritIdx = i;
-      }
-    }
-
-    const m1Lbl = cleanText(yAxes[1]?.label || "Параметр 1");
-    const m2Lbl = cleanText(yAxes[2]?.label || "Параметр 2");
-    const m1Lower = /шум|дб|вес|задерж|время/i.test(m1Lbl);
-    const m2Lower = /шум|дб|вес|задерж|время/i.test(m2Lbl);
-    const hasM1 = models.some((m) => Number(m.m1) > 0);
-    const hasM2 = models.some((m) => Number(m.m2) > 0);
-
-    const panels = [
-      hasM1
-        ? { title: m1Lbl, hint: m1Lower ? "Ниже — лучше" : "Выше — лучше", get: (m) => Number(m.m1) || 0, fmt: (v) => String(Math.round(v)) }
-        : { title: "Индекс качества", hint: "Выше — лучше", get: (m) => Number(m.idx) || 0, fmt: (v) => v.toFixed(0) },
-      hasM2
-        ? { title: m2Lbl, hint: m2Lower ? "Ниже — лучше" : "Выше — лучше", get: (m) => Number(m.m2) || 0, fmt: (v) => String(Math.round(v)) }
-        : { title: "Доверие / Отзывы", hint: "Выше — лучше", get: (m) => Number(m.tr) || 0, fmt: (v) => String(Math.round(v)) },
-      {
-        title: cleanText(scoreLabels[bestCritIdx] || "Ключевой критерий"),
-        hint: "Выше — лучше (0–100)",
-        get: (m) => Number((m.s || [])[bestCritIdx]) || 0,
-        fmt: (v) => String(Math.round(v)),
-      },
-      {
-        title: "Цена (₸)",
-        hint: "Ниже — лучше",
-        get: (m) => Number(m.p) || 0,
-        fmt: (v) => fmtShortKzt(v),
-      },
-    ];
-
-    grid.innerHTML = panels.map((pn) => {
-      const sorted = [...models].sort((a, b) =>
-        pn.hint.startsWith("Ниже") ? pn.get(a) - pn.get(b) : pn.get(b) - pn.get(a)
-      );
-      const maxV = Math.max(1, ...sorted.map(pn.get));
-      const barsHtml = sorted.map((m) => {
-        const val = pn.get(m);
-        const hPct = Math.max(8, Math.round((val / maxV) * 100));
-        const isFocal = m.id === focalId;
-        const sm = getStoreMeta(m.st);
-        const lbl = shortModelLabel(m.n, 11);
-        return `
-          <button type="button" class="sm-col${isFocal ? " is-focal" : ""}" data-open="${esc(m.id)}" title="${esc(m.n)} · ${esc(pn.fmt(val))}">
-            <span class="sm-val mono">${esc(pn.fmt(val))}</span>
-            <span class="sm-bar-track">
-              <span class="sm-bar${isFocal ? " is-focal" : ""}" style="height:${hPct}%;${!isFocal ? `background:${cssStoreVar(m.st)};opacity:0.44;` : ""}"></span>
-            </span>
-            <span class="sm-lbl">${esc(lbl)}</span>
-          </button>`;
-      }).join("");
-      return `
-        <div class="sm-panel">
-          <div class="sm-head">
-            <span class="sm-title">${esc(pn.title)}</span>
-            <span class="sm-hint">${esc(pn.hint)}</span>
-          </div>
-          <div class="sm-bars">${barsHtml}</div>
-        </div>`;
-    }).join("");
-
-    grid.querySelectorAll(".sm-col[data-open]").forEach((el) => {
-      el.addEventListener("click", () => openInspector(el.dataset.open));
-    });
-  }
-
-  function renderBumpChart() {
-    const wrap = $("bumpChartWrap");
-    if (!wrap) return;
-    const models = pickTopChartModels(8);
-    const { scenarios } = computeMultiScenarioRanks(models, presets, 8);
-    if (models.length < 2 || scenarios.length < 2) {
-      wrap.innerHTML = `<div class="sm-empty">Недостаточно сценариев или моделей для построения рейтинга.</div>`;
-      return;
-    }
-
-    const BUMP_COLORS = ["#4cc38a", "#60a5fa", "#f87171", "#e5a93c", "#a78bfa", "#38bdf8", "#fb923c", "#94a3b8"];
-    const nRows = models.length;
-    const nCols = scenarios.length;
-    const W = 960;
-    const padL = 68;
-    const padR = 192;
-    const padT = 46;
-    const padB = 32;
-    const rowGap = 34;
-    const H = padT + padB + Math.max(1, nRows - 1) * rowGap;
-    const colW = (W - padL - padR) / Math.max(1, nCols - 1);
-
-    const xAt = (ci) => padL + ci * colW;
-    const yAt = (rank) => padT + (rank - 1) * rowGap;
-
-    const colHeaders = scenarios.map((sc, ci) => {
-      const lines = formatBumpHeader(sc.label);
-      const x = xAt(ci).toFixed(1);
-      if (lines.length === 2) {
-        return `<text x="${x}" y="14" text-anchor="middle" fill="var(--text-2)" font-size="11.5" font-weight="500"><title>${esc(sc.label)}</title><tspan x="${x}" dy="0">${esc(lines[0])}</tspan><tspan x="${x}" dy="13">${esc(lines[1])}</tspan></text>`;
-      }
-      return `<text x="${x}" y="22" text-anchor="middle" fill="var(--text-2)" font-size="11.5" font-weight="500"><title>${esc(sc.label)}</title>${esc(lines[0])}</text>`;
-    }).join("");
-
-    const seriesSvg = models.map((m, mi) => {
-      const col = BUMP_COLORS[mi % BUMP_COLORS.length];
-      let pathD = "";
-      let nodesSvg = "";
-      scenarios.forEach((sc, ci) => {
-        const rk = sc.rankById[m.id] || nRows;
-        const x = xAt(ci);
-        const y = yAt(rk);
-        if (ci === 0) {
-          pathD = `M ${x.toFixed(1)} ${y.toFixed(1)}`;
-        } else {
-          const prevRk = scenarios[ci - 1].rankById[m.id] || nRows;
-          const px = xAt(ci - 1);
-          const py = yAt(prevRk);
-          const mx = (px + x) / 2;
-          pathD += ` C ${mx.toFixed(1)} ${py.toFixed(1)}, ${mx.toFixed(1)} ${y.toFixed(1)}, ${x.toFixed(1)} ${y.toFixed(1)}`;
-        }
-        nodesSvg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="10.5" fill="var(--card)" stroke="${col}" stroke-width="2"/>` +
-          `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="middle" fill="var(--text)" font-size="11" font-weight="600" font-family="var(--font-mono)">${rk}</text>`;
-      });
-      const lastRank = scenarios[nCols - 1].rankById[m.id] || nRows;
-      const ly = yAt(lastRank);
-      const lbl = shortModelLabel(m.n, 21);
-      return `
-        <g class="bump-series" data-open="${esc(m.id)}" data-mid="${esc(m.id)}" tabindex="0" role="button" aria-label="${esc(m.n)}">
-          <path d="${pathD}" fill="none" stroke="transparent" stroke-width="14" stroke-linecap="round" class="bump-hit"/>
-          <path d="${pathD}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round"/>
-          ${nodesSvg}
-          <text x="${(xAt(nCols - 1) + 18).toFixed(1)}" y="${(ly + 4).toFixed(1)}" fill="var(--text)" font-size="11.5" font-weight="500">${esc(lbl)}</text>
-        </g>`;
-    }).join("");
-
-    wrap.innerHTML = `<svg class="bump-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Рейтинг топ-моделей по сценариям">${colHeaders}${seriesSvg}</svg>`;
-    const hintEl = $("bumpSwipeHint");
-    if (hintEl) {
-      const updateHint = () => {
-        if (!disposed) hintEl.hidden = !(wrap.scrollWidth > wrap.clientWidth + 2);
-      };
-      requestAnimationFrame(updateHint);
-    }
-    const allGroups = wrap.querySelectorAll(".bump-series");
-    allGroups.forEach((g) => {
-      const mid = g.dataset.mid;
-      const highlight = () => allGroups.forEach((x) => x.classList.toggle("dim", x.dataset.mid !== mid));
-      const clear = () => allGroups.forEach((x) => x.classList.remove("dim"));
-      g.addEventListener("mouseenter", highlight);
-      g.addEventListener("mouseleave", clear);
-      g.addEventListener("click", () => openInspector(g.dataset.open));
-      g.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          openInspector(g.dataset.open);
-        }
-      });
-    });
-  }
-
-  function renderPicks() {
-    const bestMax = [...filtered].sort((a, b) => b.idx - a.idx || a.p - b.p)[0];
-    const peopleChoice = [...filtered]
-      .filter((d) => d.rev >= 15 && d.rat >= 4.7)
-      .sort((a, b) => (b.idx - Math.log10(Math.max(10, b.p)) * 8) - (a.idx - Math.log10(Math.max(10, a.p)) * 8))[0]
-      || [...filtered].filter((d) => d.rev >= 5).sort((a, b) => b.idx - a.idx)[0];
-    const prices = filtered.map((d) => d.p).sort((a, b) => a - b);
-    const medP = prices.length ? prices[Math.floor(prices.length / 2)] : null;
-    const minP = prices.length ? prices[0] : null;
-    const maxP = prices.length ? prices[prices.length - 1] : null;
-
-    function cardHTML(cls, lbl, dotCol, item, empty, isSweet) {
-      const tagHTML = `<div class="pick-tag ${cls}"><span class="sdot" style="background:${dotCol};"></span>${esc(lbl)}</div>`;
-      if (!item) return `<div class="pick-card static">${tagHTML}<div class="pick-specs">${esc(empty)}</div></div>`;
-      const scoreCls = isSweet ? "sweet" : (item.pareto ? "pareto" : "");
-      const specsParts = [HAS_MULTI_STORES && item.st ? getStoreMeta(item.st).short : "", cleanText(item.grp), cleanText(item.c1), cleanText(item.c2)].filter(Boolean).join(" · ");
-      const rev = Number(item.rev) || 0;
-      const rat = Number(item.rat) || 0;
-      const revBit = rev > 0 ? `<span class="rev-inline" style="flex-shrink:0;"><span class="star-ico">${starSvg(12, true)}</span>${rat.toFixed(1)} (${fmtInt(rev)})</span>` : "0 отз.";
-      const pct = discountPct(item);
-      const discBit = pct ? `<span class="discount-badge">−${pct}%</span>` : "";
-      return `<div class="pick-card" data-open="${esc(item.id)}">
-        ${tagHTML}
-        <div class="pick-title" title="${esc(item.n)}">${esc(item.n)}</div>
-        <div class="pick-meta">
-          <div class="pick-price">${fmtPrice(item.p)}\u00a0₸ ${discBit}</div>
-          <div class="pick-score ${scoreCls}">${item.idx.toFixed(1)} / 100<span class="cal-bar" style="width:${Math.min(100, item.idx)}%;"></span></div>
-        </div>
-        <div class="pick-specs"><span style="overflow:hidden;text-overflow:ellipsis;">${esc(specsParts)}</span> · ${revBit}</div>
-      </div>`;
-    }
-
-    const grid = $("picksGrid");
-    grid.innerHTML =
-      cardHTML("gold", "Sweet Spot · колено Парето", "var(--gold)", sweetSpotItem, "Нет моделей", true) +
-      cardHTML("blue", "Максимум индекса", "var(--accent)", bestMax, "Нет моделей", false) +
-      cardHTML("green", "Народный выбор", "var(--green)", peopleChoice, "Нет моделей с ≥5 отз.", false) +
-      `<div class="pick-card static">
-        <div class="pick-tag muted">Сводка выборки</div>
-        <div class="pick-specs mono">${minP != null ? `${fmtPrice(minP)} – ${fmtPrice(maxP)}\u00a0₸` : "Нет диапазона"}</div>
-        <div class="pick-meta">
-          <div class="pick-price">${fmtNum(filtered.length)} <span class="unit">моделей</span></div>
-          <div class="pick-score pareto-pill">Парето: ${paretoList.length}</div>
-        </div>
-        <div class="pick-specs mono">Медиана: ${medP ? fmtPrice(medP) + "\u00a0₸" : "—"} · ${state.segment === "ALL_MAIN" ? "Все сегменты" : esc(cleanText(state.segment))}</div>
-      </div>`;
-    grid.querySelectorAll(".pick-card[data-open]").forEach((el) => {
-      el.addEventListener("click", () => openInspector(el.dataset.open));
-    });
   }
 
   function getYVal(d) {
@@ -3684,12 +3355,16 @@ export function mountCategory(root, { slug, payload, methodology }) {
       const wp = Math.round((hw[i] || 0) * 100);
       const c = critList[i];
       const tip = c ? `${c.specs} · ${c.anchors}` : "";
+      const anchorHint = c && c.anchors ? `<div class="bd-anchor">${esc(cleanText(c.anchors))}</div>` : "";
       const fillCls = val >= 92 ? "bd-fill bd-fill-standout" : "bd-fill";
-      return `<div class="bd-row">
-        <span class="${tip ? "has-tip" : ""}" style="color:var(--text-2);font-weight:500;" title="${esc(tip)}">${esc(cleanText(lbl))}</span>
-        <div class="bd-track"><div class="${fillCls}" style="width:${val}%"></div></div>
-        <span class="num" style="text-align:right;font-weight:500;">${val.toFixed(0)}</span>
-        <span class="num" style="color:var(--muted);text-align:right;">+${contrib} (${wp}%)</span>
+      return `<div class="bd-item">
+        <div class="bd-row">
+          <span class="${tip ? "has-tip" : ""}" style="color:var(--text-2);font-weight:500;" title="${esc(tip)}">${esc(cleanText(lbl))}</span>
+          <div class="bd-track"><div class="${fillCls}" style="width:${val}%"></div></div>
+          <span class="num" style="text-align:right;font-weight:500;">${val.toFixed(0)}</span>
+          <span class="num" style="color:var(--muted);text-align:right;">+${contrib} (${wp}%)</span>
+        </div>
+        ${anchorHint}
       </div>`;
     }).join("");
     if (tr > 0) {
@@ -4144,9 +3819,6 @@ export function mountCategory(root, { slug, payload, methodology }) {
       rafId = null;
       if (!disposed) {
         renderChart();
-        const hintEl = $("bumpSwipeHint");
-        const bWrap = $("bumpChartWrap");
-        if (hintEl && bWrap) hintEl.hidden = !(bWrap.scrollWidth > bWrap.clientWidth + 2);
       }
     });
   });
@@ -4167,7 +3839,6 @@ export function mountCategory(root, { slug, payload, methodology }) {
     recomputeScores,
     closeAllOverlays,
     setMobileView,
-    setDesktopView,
     openFilterSheet,
     closeFilterSheet,
     setBudgetSlider: setDecisionBudget,
