@@ -226,18 +226,19 @@ def analyze_smartphones():
         diag = parse_num(diag_raw)
         wt = parse_num(wt_raw)
 
-        # Scam / Fake phone detection!
-        is_scam = False
+        # Scam / Fake phone detection (split hardware vs price anomalies so price NEVER mutates s[])
+        is_hw_scam = False
+        is_price_anomaly = False
         if is_scam_chip and ((ram and ram >= 8) or (rom and rom >= 256) or has_5g):
-            is_scam = True
+            is_hw_scam = True
             flags.append("scam_specs_detected")
             rec_aud("scam_specs_detected", title, price, f"Фейк-характеристики ({ram}ГБ/{rom}ГБ) на древнем чипе {cpu}")
         if price < 85000 and ((ram and ram >= 16) or (rom and rom >= 512)) and b_low not in PHONE_BRANDS:
-            is_scam = True
+            is_price_anomaly = True
             flags.append("scam_memory_detected")
             rec_aud("scam_memory_detected", title, price, f"Нереальные {ram}ГБ/{rom}ГБ за {price:,} ₸ у неизвестного бренда")
         if ("iphone" in t_low and b_low != "apple") or ("galaxy s2" in t_low and b_low != "samsung"):
-            is_scam = True
+            is_hw_scam = True
             flags.append("replica_suspected")
             rec_aud("replica_suspected", title, price, "Подозрение на подделку флагмана")
 
@@ -250,9 +251,10 @@ def analyze_smartphones():
             re.search(r"\+\s*(?:зонт|наушник|кабель|колонк|повербанк|рюкзак|сумк)|рго\b", t_low)
             or price >= 450000
         ):
-            is_scam = True
+            is_price_anomaly = True
             flags.append("scam_bundle_detected")
             rec_aud("scam_bundle_detected", title, price, f"Аномально завышенная цена ({price:,} ₸) / бандл с подарками для бюджетного SoC ({soc_lbl})")
+        is_scam = is_hw_scam or is_price_anomaly
 
         # Screen score (LTPO OLED 120Hz > AMOLED 120Hz > OLED 60Hz > IPS 120Hz > IPS 60-90Hz)
         is_oled = any(k in full for k in ("oled", "amoled", "super retina", "dynamic amoled", "p-oled", "ltpo"))
@@ -281,12 +283,12 @@ def analyze_smartphones():
         else:
             score_disp = 32.0  # 720p HD IPS
 
-        # Memory score (with iOS RAM parity + scam clamp)
+        # Memory score (with iOS RAM parity + hardware-only scam clamp)
         eff_ram = (ram * 1.5 if is_ios else ram) if ram else 6.0
-        if is_scam:
+        if is_hw_scam:
             eff_ram = 3.0
         ram_sc = min(100.0, max(20.0, (eff_ram / 16.0) * 100.0))
-        rom_v = 64.0 if is_scam else (rom if rom else 128.0)
+        rom_v = 64.0 if is_hw_scam else (rom if rom else 128.0)
         rom_sc = min(100.0, max(20.0, (math.log2(max(32.0, rom_v)) - 5.0) / 5.0 * 100.0))  # 32GB=0 .. 1TB=100
         score_mem = round(0.55 * ram_sc + 0.45 * rom_sc, 1)
 
@@ -306,7 +308,7 @@ def analyze_smartphones():
         elif has_4k: score_cam += 8.0
         if b_low in ("apple", "samsung", "google", "vivo", "oppo", "xiaomi", "huawei", "honor", "sony") and soc_sc >= 75:
             score_cam += 14.0
-        if is_scam: score_cam = 15.0
+        if is_hw_scam: score_cam = 15.0
         score_cam = min(100.0, score_cam)
 
         # Battery & Charging (capped sensibly so 22000mAh rugged bricks don't break normal scale)
@@ -327,7 +329,7 @@ def analyze_smartphones():
         # Connectivity (5G + NFC + eSIM + USB-C)
         esim_n = int(parse_num(esim_cnt_raw) or 0)
         has_esim = esim_n > 0 or ("esim" in (sim + " " + title).lower())
-        score_conn = 30.0 + (26.0 if has_5g and not is_scam else 0.0) + (22.0 if has_nfc else 0.0) + (16.0 if has_esim else 0.0) + (6.0 if "type-c" in full else 0.0)
+        score_conn = 30.0 + (26.0 if has_5g and not is_hw_scam else 0.0) + (22.0 if has_nfc else 0.0) + (16.0 if has_esim else 0.0) + (6.0 if "type-c" in full else 0.0)
         score_conn = min(100.0, score_conn)
 
         # Ergonomics / compactness (165-210g sweet spot)
@@ -532,8 +534,9 @@ def analyze_tablets():
         wt = parse_num(wt_raw)
         depth = parse_num(depth_raw)
 
-        # AGGRESSIVE SCAM TABLET DETECTOR (the #1 Kaspi tablet plague!)
-        is_scam = False
+        # AGGRESSIVE SCAM TABLET DETECTOR (split hardware vs price anomalies so price NEVER mutates s[])
+        is_hw_scam = False
+        is_price_anomaly = False
         is_known_tab = b_low in TABLET_BRANDS
         is_scam_bundle = bool(re.search(r"клавиатур.*мыш.*наушник|мыш.*клавиатур.*стилус|клавиатура.*стилус.*мышь", full)) and price < 120000 and not is_known_tab
         scam_brand_hay = f"{b_low} {t_low}"
@@ -545,36 +548,37 @@ def analyze_tablets():
         if (b_low == "oem" or b_low == "без бренда") and ((ram and ram >= 16) or (rom and rom >= 1000)):
             is_scam_brand_hit = True
         if is_scam_chip and ((ram and ram >= 6) or (rom and rom >= 128) or "5g" in net_raw.lower() or "3000x" in res_raw.lower()):
-            is_scam = True
+            is_hw_scam = True
             flags.append("scam_tablet_detected")
             rec_aud("scam_tablet_detected", title, price, f"Скам-планшет: {ram}ГБ/{rom}ГБ/5G на древнем чипе {cpu}")
         elif b_low != "apple" and bool(re.search(r"\bapple\b|\bm[1-5]\b|\ba1[0-9]\s*(?:fusion|bionic|pro)\b", cpu.lower())):
-            is_scam = True
+            is_hw_scam = True
             flags.append("scam_tablet_detected")
             rec_aud("scam_tablet_detected", title, price, f"Фейк-процессор «{cpu}» на не-Apple планшете")
         elif is_scam_brand_hit:
-            is_scam = True
+            is_hw_scam = True
             flags.append("scam_tablet_detected")
             rec_aud("scam_tablet_detected", title, price, f"Известный скам-бренд планшетов ({brand or title[:25]}) за {price:,} ₸")
         elif not is_known_tab and price < 140000 and (soc_sc >= 68 or (ram and ram >= 12) or (rom and rom >= 512) or "3000x" in res_raw.lower() or "5g" in net_raw.lower()):
-            is_scam = True
+            is_price_anomaly = True
             flags.append("scam_tablet_detected")
             rec_aud("scam_tablet_detected", title, price, f"Скам-карточка ноунейма: нереальный чип/память/5G ({soc_lbl}, {ram}/{rom}ГБ) за {price:,} ₸")
         elif price < 110000 and ((ram and ram >= 12) or (rom and rom >= 512)) and not is_known_tab:
-            is_scam = True
+            is_price_anomaly = True
             flags.append("scam_memory_detected")
             rec_aud("scam_memory_detected", title, price, f"Фейк-память {ram}ГБ/{rom}ГБ за {price:,} ₸")
         elif is_scam_bundle:
-            is_scam = True
+            is_price_anomaly = True
             flags.append("scam_bundle_detected")
             rec_aud("scam_bundle_detected", title, price, "Классический ноунейм скам-комплект (клавиатура+мышь+наушники+стилус)")
         elif (not is_known_tab) and price < 85000 and (
             (price < 60000 and ((ram and ram >= 6) or (rom and rom >= 128)))
             or any(k in cpu.lower() for k in ("deca-core", "mt8775", "10-ядер", "cortex a35", "cortex-a7", "cortex a7", "mtk, 1.6"))
         ):
-            is_scam = True
+            is_price_anomaly = True
             flags.append("scam_tablet_detected")
             rec_aud("scam_tablet_detected", title, price, f"Подозрительный ультрабюджетный ноунейм ({ram or '?'}ГБ/{rom or '?'}ГБ, {cpu or '—'}) за {price:,} ₸")
+        is_scam = is_hw_scam or is_price_anomaly
 
         is_kids = (kids_raw in ("да", "есть", "true")) or any(k in t_low for k in ("детск", "kids", "для детей"))
         is_main = not is_kids
@@ -592,7 +596,7 @@ def analyze_tablets():
         pix = (int(m_res.group(1)) * int(m_res.group(2))) if m_res else None
         is_hi_hz = bool(re.search(r"120\s*(?:гц|hz)|144\s*(?:гц|hz)|ipad\s*pro|pro\s*m[1-5]|(?:xiaomi|redmi|poco|oneplus|honor)\s*pad\s*[6-9]|poco\s*pad|tab\s*s[89]|tab\s*s1[0-9]|matepad\s*(?:11\.5|pro|air)|magicpad|legion\s*y700|oneplus\s*pad|xiaoxin\s*pad\s*pro", full))
 
-        if is_scam and not fake_oled_suspected:
+        if is_hw_scam and not fake_oled_suspected:
             score_disp = 22.0
         elif is_oled:
             score_disp = 98.0 if is_hi_hz else 88.0
@@ -601,20 +605,20 @@ def analyze_tablets():
             score_disp = min(92.0, res_sc + (10.0 if is_hi_hz else 0.0) + (6.0 if is_pm else 0.0))
 
         # Memory
-        eff_ram = 2.0 if is_scam else ((ram * 1.5 if is_ipados else ram) if ram else 4.0)
-        rom_v = 32.0 if is_scam else (rom if rom else 128.0)
+        eff_ram = 2.0 if is_hw_scam else ((ram * 1.5 if is_ipados else ram) if ram else 4.0)
+        rom_v = 32.0 if is_hw_scam else (rom if rom else 128.0)
         ram_sc = min(100.0, max(20.0, (eff_ram / 12.0) * 100.0))
         rom_sc = min(100.0, max(20.0, (math.log2(max(32.0, rom_v)) - 5.0) / 5.0 * 100.0))
         score_mem = round(0.55 * ram_sc + 0.45 * rom_sc, 1)
 
         # Stylus & Productivity
-        has_stylus = (stylus_raw and not is_scam) or (not is_scam and any(k in t_low for k in ("s pen", "стилус", "m-pencil", "ipad pro", "ipad air", "ipad mini", "tab s9", "tab s10", "tab s11", "tab s12", "matepad", "xiaomi pad", "poco pad", "oneplus pad")))
-        has_kb_opt = any(k in full for k in ("клавиатур", "keyboard", "pogo", "dex", "pc mode")) and not is_scam
+        has_stylus = (stylus_raw and not is_hw_scam) or (not is_hw_scam and any(k in t_low for k in ("s pen", "стилус", "m-pencil", "ipad pro", "ipad air", "ipad mini", "tab s9", "tab s10", "tab s11", "tab s12", "matepad", "xiaomi pad", "poco pad", "oneplus pad")))
+        has_kb_opt = any(k in full for k in ("клавиатур", "keyboard", "pogo", "dex", "pc mode")) and not is_hw_scam
         score_work = 35.0 + (35.0 if has_stylus else 0.0) + (20.0 if has_kb_opt else 0.0) + (10.0 if (diag and diag >= 11.0) else 0.0)
         score_work = min(100.0, score_work)
 
         # Battery
-        bat_v = bat if (bat and not is_scam) else 6000.0
+        bat_v = bat if (bat and not is_hw_scam) else 6000.0
         score_bat = round(float(np.clip((bat_v - 4000.0) / 7000.0 * 100.0, 20.0, 100.0)), 1)
 
         # Speakers & multimedia
@@ -622,8 +626,8 @@ def analyze_tablets():
         score_snd = 92.0 if has_quad else (66.0 if "стерео" in sound_raw.lower() else 42.0)
 
         # Connectivity (5G / LTE / Wi-Fi 6)
-        has_5g = "5g" in net_raw.lower() and not is_scam
-        has_lte = ("lte" in net_raw.lower() or "4g" in net_raw.lower() or "cellular" in t_low) and not is_scam
+        has_5g = "5g" in net_raw.lower() and not is_hw_scam
+        has_lte = ("lte" in net_raw.lower() or "4g" in net_raw.lower() or "cellular" in t_low) and not is_hw_scam
         score_conn = 95.0 if has_5g else (80.0 if has_lte else 60.0)
 
         # Body & Portability

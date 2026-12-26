@@ -192,7 +192,7 @@ STUDIO_NAV: list[dict] = [
 
 _NAV_BY_SLUG = {item["slug"]: item for item in STUDIO_NAV}
 
-_INLINE_SCRIPT_RE = re.compile(r"<script>([\s\S]*?)</script>", re.I)
+_INLINE_SCRIPT_RE = re.compile(r"<script\b(?![^>]*\bsrc\b)[^>]*>([\s\S]*?)</script>", re.I)
 
 
 def compute_inline_script_csp_hashes(index_html: str) -> list[str]:
@@ -287,16 +287,29 @@ def _compute_assets_version(assets_dir: Path) -> str:
 
 
 def _version_index_html(index_html: str, version: str) -> str:
-    """Append ?v=<version> to local /assets/*.css and /assets/*.js tags in built index.html."""
-    out = re.sub(r'(href="/assets/[^"?]+\.css)"', rf'\1?v={version}"', index_html)
-    out = re.sub(r'(src="/assets/[^"?]+\.js)"', rf'\1?v={version}"', out)
+    """Append ?v=<version> to local /assets/* links and scripts in built index.html."""
+    out = re.sub(r'(href=(["\'])/assets/[^"\'?]+\.(?:css|js|mjs))\2', rf'\1?v={version}\2', index_html)
+    out = re.sub(r'(src=(["\'])/assets/[^"\'?]+\.(?:js|mjs))\2', rf'\1?v={version}\2', out)
     return out
 
 
 def _version_js_imports(js_text: str, version: str) -> str:
     """Append shared ?v=<version> to relative ES module specifiers inside built JS assets."""
-    out = re.sub(r'(from\s+["\'])(\./[^"\'?]+\.js)(["\'])', rf'\1\2?v={version}\3', js_text)
-    out = re.sub(r'(import\(\s*["\'])(\./[^"\'?]+\.js)(["\']\s*\))', rf'\1\2?v={version}\3', out)
+    out = re.sub(
+        r'(from\s+(["\']))(\.\.?/[^"\'?]+\.(?:js|mjs))\2',
+        rf'\1\3?v={version}\2',
+        js_text,
+    )
+    out = re.sub(
+        r'(\bimport\s+(["\']))(\.\.?/[^"\'?]+\.(?:js|mjs))\2',
+        rf'\1\3?v={version}\2',
+        out,
+    )
+    out = re.sub(
+        r'(\bimport\(\s*(["\']))(\.\.?/[^"\'?]+\.(?:js|mjs))\2',
+        rf'\1\3?v={version}\2',
+        out,
+    )
     return out
 
 
@@ -311,7 +324,7 @@ def _sync_assets_dir(src_dir: Path, dst_dir: Path, *, js_version: str | None = N
         if any(part.startswith(".") or part == "__pycache__" for part in rel.parts):
             continue
         expected_rel.add(rel)
-        if js_version and entry.suffix.lower() == ".js":
+        if js_version and entry.suffix.lower() in {".js", ".mjs"}:
             versioned = _version_js_imports(entry.read_text(encoding="utf-8"), js_version)
             _atomic_write_text(dst_dir / rel, versioned)
         else:
@@ -630,13 +643,14 @@ _DEAL_TOK_RE = re.compile(r"[a-z]{1,8}\d+[a-z0-9\-]{0,28}|\d+[a-z]{1,6}[a-z0-9\-
 _DEAL_MPN_RE = re.compile(r"\b[a-z0-9]+(?:-[a-z0-9]+){1,5}\b|\b(?=[a-z0-9]*[a-z])(?=[a-z0-9]*\d)[a-z0-9]{7,}\b")
 _DEAL_MOD_TOKENS = (
     "pro", "max", "plus", "ultra", "mini", "lite", "air", "fe", "se",
-    "v2", "v3", "v4", "wood", "horizon", "display", "mono", "stereo",
+    "v1", "v2", "v3", "v4", "wood", "horizon", "display", "mono", "stereo",
     "rgb", "argb", "sfx", "eatx", "matx", "microatx", "itx", "he",
     "mc", "nl", "lemon", "blush", "titanium",
 )
 _DEAL_MOD_RE = re.compile(r"\b(?:" + "|".join(_DEAL_MOD_TOKENS) + r")\b")
 _DEAL_BUNDLE_RE = re.compile(
     r"комплект|набор|кепк|bt\s*speaker|колонк|коврик|мышь\s*\+|jbl\s*go\s*4|stacking|"
+    r"\b(?:twin|duo|multipack|[2-9]\s*-?\s*(?:pack|pcs))\b|\b[2-9]\s*шт\b|"
     r"\+\s*(?:чехол|подарок|стилус|клавиатур|кепк|колонк|коврик|мыш|сумк|рюкзак|наушник|блокнот|бутылк|зонт|планшет)",
     re.I,
 )
@@ -686,7 +700,7 @@ _CRITICAL_M1_SLUGS = frozenset({
     "smartphones", "tablets", "laptops", "cpus", "gpus", "coolers", "cases",
 })
 _CRITICAL_M2_SLUGS = frozenset({
-    "monitors", "tvs", "washers", "kettles", "meat_grinders",
+    "monitors", "tvs", "washers", "kettles", "meat_grinders", "gpus", "ssds", "ram",
 })
 
 
@@ -723,25 +737,34 @@ def _deal_model_key(rec: dict, slug: str = "") -> tuple[str, tuple[str, ...]] | 
     return (brand, tuple(sig[:2]))
 
 
-def _extract_deal_mem(rec: dict) -> tuple[set[tuple[int, int]], set[int]]:
+def _extract_deal_mem(rec: dict, slug: str = "") -> tuple[set[tuple[int, int]], set[int]]:
     text = " ".join(str(rec.get(k) or "") for k in ("n", "c1", "c2", "c3", "c4")).lower()
     pairs: set[tuple[int, int]] = set()
     roms: set[int] = set()
-    for ram_s, rom_s, unit in re.findall(r"\b(\d{1,2})\s*/\s*(\d{2,4})\s*(tb|тб|gb|гб)?\b", text):
+    for ram_s, rom_s, unit in re.findall(r"\b(\d{1,2})\s*(?:гб|gb)?\s*/\s*(\d{1,4})\s*(tb|тб|gb|гб)?\b", text):
         ram_i, rom_i = int(ram_s), int(rom_s)
-        if ram_i in (2, 3, 4, 6, 8, 12, 16, 24, 32, 64) and (rom_i in (16, 32, 64, 128, 256, 512, 1000, 1024, 2000, 2048) or rom_i in (1, 2)):
-            if unit in ("tb", "тб") or rom_i in (1, 2):
+        if ram_i in (2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96) and (rom_i in (16, 32, 64, 128, 256, 512, 1000, 1024, 2000, 2048, 4000, 4096) or rom_i in (1, 2, 4)):
+            if unit in ("tb", "тб") or rom_i in (1, 2, 4):
                 rom_i *= 1024
-            if rom_i == 1000:
-                rom_i = 1024
+            if rom_i in (1000, 2000, 4000):
+                rom_i = {1000: 1024, 2000: 2048, 4000: 4096}[rom_i]
             pairs.add((ram_i, rom_i))
             roms.add(rom_i)
+    for cnt_s, sz_s in re.findall(r"\b([1-8])\s*[xх×]\s*(4|8|12|16|24|32|48|64)\s*(?:gb|гб)?\b", text):
+        cnt_i, sz_i = int(cnt_s), int(sz_s)
+        pairs.add((cnt_i, sz_i))
+        roms.add(cnt_i * sz_i)
+    allowed_gb = (
+        (4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256, 512, 1000, 1024, 2000, 2048, 4000, 4096)
+        if slug in ("ram", "ssds", "hdds")
+        else (32, 64, 128, 256, 512, 1000, 1024, 2000, 2048, 4000, 4096)
+    )
     for num_s, unit in re.findall(r"\b(\d{1,4})\s*(tb|тб|gb|гб)\b", text):
         val = int(num_s)
-        if unit in ("tb", "тб") and val <= 8:
+        if unit in ("tb", "тб") and 1 <= val <= 40:
             roms.add(val * 1024)
-        elif unit in ("gb", "гб") and val in (32, 64, 128, 256, 512, 1000, 1024, 2048):
-            roms.add(1024 if val == 1000 else val)
+        elif unit in ("gb", "гб") and val in allowed_gb:
+            roms.add({1000: 1024, 2000: 2048, 4000: 4096}.get(val, val))
     return pairs, roms
 
 
@@ -780,6 +803,9 @@ def _extract_distinctive_mpns(title_low: str, brand_words: set[str]) -> set[str]
             continue
         if re.search(r"\d", mc) and re.search(r"[a-z]", mc):
             out.add(mc)
+    # Catch purely numeric hyphenated SKUs like Logitech 910-007739 vs 910-007747
+    for m in re.findall(r"\b\d{3,6}-\d{4,8}\b", title_low):
+        out.add(m.replace("-", ""))
     return out
 
 
@@ -821,6 +847,10 @@ def _extract_cpu_sku(title_low: str) -> tuple[str, str]:
 
 
 def _deals_compatible(ra: dict, rb: dict, slug: str) -> bool:
+    ba = re.sub(r"[^a-z0-9]", "", str(ra.get("b") or "").lower())
+    bb = re.sub(r"[^a-z0-9]", "", str(rb.get("b") or "").lower())
+    if ba and bb and ba != bb:
+        return False
     if abs(ra["_idx"] - rb["_idx"]) > 4.5:
         return False
 
@@ -890,8 +920,8 @@ def _deals_compatible(ra: dict, rb: dict, slug: str) -> bool:
 
     # Storage / RAM capacity guard (smartphones, tablets, laptops, ssds, hdds, ram)
     if slug in ("smartphones", "tablets", "laptops", "ssds", "hdds", "ram"):
-        pairs_a, roms_a = _extract_deal_mem(ra)
-        pairs_b, roms_b = _extract_deal_mem(rb)
+        pairs_a, roms_a = _extract_deal_mem(ra, slug)
+        pairs_b, roms_b = _extract_deal_mem(rb, slug)
         if pairs_a and pairs_b and pairs_a != pairs_b:
             return False
         if roms_a and roms_b and roms_a != roms_b:
@@ -938,14 +968,32 @@ def _deals_compatible(ra: dict, rb: dict, slug: str) -> bool:
         if bool(re.search(r"\bwifi\s*7\b", na.replace("wi-fi", "wifi"))) != bool(re.search(r"\bwifi\s*7\b", nb.replace("wi-fi", "wifi"))):
             return False
 
+    # Connectivity / panel / cellular guards
+    if slug in ("mice", "keyboards", "headphones", "cases", "monitors"):
+        f2a, f2b = str(ra.get("f2") or "").strip().lower(), str(rb.get("f2") or "").strip().lower()
+        if f2a and f2b and f2a != f2b:
+            return False
+    if slug in ("tablets", "smartphones"):
+        if bool(ra.get("b2")) != bool(rb.get("b2")):
+            # Allow mismatch only when neither title names cellular/wifi explicitly
+            cell_re = re.compile(r"\b(?:5g|lte|4g|cellular|wi-?fi)\b", re.I)
+            if cell_re.search(na) or cell_re.search(nb):
+                return False
+
     # Systemic distinctive-word guard: reject if either card carries a unique model/series word
     # (ace vs godlike, eagle vs aorus, tune vs live, lcd vs inf/capellix, digital, tuf, view, left, ii, ds, xt, evo...)
-    # unless both cards share an exact full MPN (>= 10 chars, avoiding short prefixes like zm850tmx2).
+    # unless both cards share an exact full MPN (>= 10 chars, avoiding short prefixes like zm850tmx2)
+    # AND agree on critical panel/form tokens.
     has_shared_long_mpn = any(len(m) >= 10 for m in (mpns_a & mpns_b))
     if not has_shared_long_mpn:
         words_a = _extract_deal_words(na, brand_words)
         words_b = _extract_deal_words(nb, brand_words)
         if words_a != words_b:
+            return False
+    elif slug in ("monitors", "tvs"):
+        crit_panel = re.compile(r"\b(?:oled|qd-oled|woled|mini-led|ips|va|tn|qled)\b")
+        pa, pb = set(crit_panel.findall(na)), set(crit_panel.findall(nb))
+        if pa and pb and pa != pb:
             return False
 
     return True
@@ -1089,27 +1137,7 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
     if not assets_src.is_dir():
         raise FileNotFoundError(f"Missing SPA assets directory: {assets_src}")
 
-    studio_path.mkdir(parents=True, exist_ok=True)
-    asset_ver = _compute_assets_version(assets_src)
-    built_index_html = _version_index_html(index_src.read_text(encoding="utf-8"), asset_ver)
-    _atomic_write_text(studio_path / "index.html", built_index_html)
-    asset_count = _sync_assets_dir(assets_src, studio_path / "assets", js_version=asset_ver)
-    functions_src = web_path / "functions"
-    functions_count = 0
-    if functions_src.is_dir():
-        functions_count = _sync_assets_dir(functions_src, studio_path / "functions")
-
-    # Explicitly clean legacy monolithic HTML files and deprecated global_monitors artifacts.
-    for legacy_path in [
-        *(studio_path / f"{slug}.html" for slug in CATEGORY_SLUGS),
-        studio_path / "global_monitors.html",
-        studio_path / "404.html",
-        studio_path / "data" / "global_monitors.json",
-        studio_path / "assets" / "monitors-db.js",
-    ]:
-        if legacy_path.exists():
-            legacy_path.unlink()
-
+    # Validate ALL source datasets before writing studio/index.html or assets (atomic-safe order)
     bundles: list[tuple[dict, list[dict], dict]] = []
     missing_sources: list[str] = []
     for slug in CATEGORY_SLUGS:
@@ -1132,6 +1160,27 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
             f"Missing required category dataset(s) ({len(missing_sources)}/{len(CATEGORY_SLUGS)}): "
             + ", ".join(missing_sources)
         )
+
+    studio_path.mkdir(parents=True, exist_ok=True)
+    asset_ver = _compute_assets_version(assets_src)
+    built_index_html = _version_index_html(index_src.read_text(encoding="utf-8"), asset_ver)
+    _atomic_write_text(studio_path / "index.html", built_index_html)
+    asset_count = _sync_assets_dir(assets_src, studio_path / "assets", js_version=asset_ver)
+    functions_src = web_path / "functions"
+    functions_count = 0
+    if functions_src.is_dir():
+        functions_count = _sync_assets_dir(functions_src, studio_path / "functions")
+
+    # Explicitly clean legacy monolithic HTML files and deprecated global_monitors artifacts.
+    for legacy_path in [
+        *(studio_path / f"{slug}.html" for slug in CATEGORY_SLUGS),
+        studio_path / "global_monitors.html",
+        studio_path / "404.html",
+        studio_path / "data" / "global_monitors.json",
+        studio_path / "assets" / "monitors-db.js",
+    ]:
+        if legacy_path.exists():
+            legacy_path.unlink()
 
     categories_dir = studio_path / "data" / "categories"
     categories_dir.mkdir(parents=True, exist_ok=True)
@@ -1211,6 +1260,15 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
     meth_out = studio_path / "data" / "methodology.json"
     meth_bytes = _atomic_write_json(meth_out, methodology_map)
 
+    data_hasher = hashlib.sha256()
+    for slug in sorted(CATEGORY_SLUGS):
+        data_hasher.update(slug.encode("utf-8"))
+        data_hasher.update(b"\0")
+        data_hasher.update((categories_dir / f"{slug}.json").read_bytes())
+        data_hasher.update(b"\0")
+    data_hasher.update(meth_out.read_bytes())
+    data_ver = data_hasher.hexdigest()[:10]
+
     # Pick top 12 cross-store arbitrage deals across categories (max 2 per category for diversity)
     all_deals_pool.sort(key=lambda x: (-(min(x["save_pct"], 45) * (0.5 + x["idx"] / 100.0)), -x["save_kzt"]))
     top_deals: list[dict] = []
@@ -1226,6 +1284,7 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
     manifest = {
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "asset_version": asset_ver,
+        "data_version": data_ver,
         "category_count": len(categories_meta),
         "groups": CATEGORY_GROUPS,
         "totals": {

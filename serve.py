@@ -134,6 +134,7 @@ MIME_TYPES = {
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",
     ".woff": "font/woff",
+    ".ttf": "font/ttf",
     ".xml": "application/xml; charset=utf-8",
     ".wasm": "application/wasm",
 }
@@ -267,6 +268,17 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
                 self._send_404(head_only=head_only)
                 return
 
+            if raw_path == "/api/report":
+                self._send_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    {"ok": False, "error": "method_not_allowed"},
+                    {"Allow": "POST, OPTIONS"},
+                )
+                return
+            if raw_path.startswith("/api/"):
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+                return
+
             if raw_path == "/index.html":
                 self._send_redirect(f"/{query_suffix}", head_only=head_only)
                 return
@@ -307,7 +319,7 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
                 self._send_404(head_only=head_only)
                 return
 
-            first_seg = raw_segments[0]
+            first_seg = raw_segments[0].lower()
             if first_seg == "functions":
                 self._send_404(head_only=head_only)
                 return
@@ -392,13 +404,15 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
                     if crlf not in (b"\r\n", b"\n"):
                         return None, HTTPStatus.BAD_REQUEST, "invalid_json"
                 if not buf:
-                    return None, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "payload_too_large"
+                    return None, HTTPStatus.BAD_REQUEST, "empty_body"
                 return bytes(buf), None, None
             try:
                 content_len = int(self.headers.get("Content-Length") or "0")
             except ValueError:
                 return None, HTTPStatus.BAD_REQUEST, "invalid_length"
-            if content_len <= 0 or content_len > MAX_REPORT_BODY_BYTES:
+            if content_len == 0:
+                return None, HTTPStatus.BAD_REQUEST, "empty_body"
+            if content_len < 0 or content_len > MAX_REPORT_BODY_BYTES:
                 return None, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "payload_too_large"
             return self.rfile.read(content_len), None, None
 
@@ -407,6 +421,25 @@ def _make_handler(studio_root: Path, *, quiet: bool = False) -> type[BaseHTTPReq
 
         def do_HEAD(self) -> None:
             self._dispatch(head_only=True)
+
+        def _send_method_not_allowed_api(self) -> None:
+            if unquote(urlsplit(self.path).path) == "/api/report":
+                self._send_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    {"ok": False, "error": "method_not_allowed"},
+                    {"Allow": "POST, OPTIONS"},
+                )
+            else:
+                self._send_404(head_only=False)
+
+        def do_PUT(self) -> None:
+            self._send_method_not_allowed_api()
+
+        def do_DELETE(self) -> None:
+            self._send_method_not_allowed_api()
+
+        def do_PATCH(self) -> None:
+            self._send_method_not_allowed_api()
 
         def do_OPTIONS(self) -> None:
             split = urlsplit(self.path)

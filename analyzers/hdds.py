@@ -261,6 +261,8 @@ def analyze_hdds():
             elif db_rpm == 5400 and cap_tb >= 8.0 and "ironwolf" in series_lbl.lower() and "vn002" not in t_low:
                 db_rpm = 7200
             audit_c["cmr_model_db_rescued"] += 1
+            if "cmr" not in rec_spec_raw.lower() and "smr" not in rec_spec_raw.lower():
+                flags.append("cmr_model_db_rescued")
         else:
             series_lbl = ""
             rs_up = rec_spec_raw.upper()

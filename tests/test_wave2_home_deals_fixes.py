@@ -304,7 +304,13 @@ class TestDealsMatcherAndInfra(unittest.TestCase):
             studio.mkdir()
             inline_js = "console.log(1);"
             good_hash = f"'sha256-{base64.b64encode(hashlib.sha256(inline_js.encode()).digest()).decode()}'"
-            (studio / "index.html").write_text(f"<!doctype html><script>{inline_js}</script>", encoding="utf-8")
+            (studio / "index.html").write_text(
+                f"<!doctype html><link rel='stylesheet' href='/assets/theme.css?v=0123456789'>"
+                f"<link rel='stylesheet' href='/assets/app.css?v=0123456789'>"
+                f"<script src='/assets/app.js?v=0123456789'></script>"
+                f"<script>{inline_js}</script>",
+                encoding="utf-8",
+            )
             (studio / "_redirects").write_text("/gpus.html /gpus 301\n", encoding="utf-8")
             (studio / "_headers").write_text(f"/*\n  Content-Security-Policy: default-src 'self'; script-src 'self' {good_hash}\n", encoding="utf-8")
             (studio / "robots.txt").write_text("User-agent: *\nAllow: /\n", encoding="utf-8")
@@ -313,7 +319,7 @@ class TestDealsMatcherAndInfra(unittest.TestCase):
                 (studio / "assets" / a).write_text("/*ok*/", encoding="utf-8")
             (studio / "data" / "categories").mkdir(parents=True)
             (studio / "data" / "manifest.json").write_text(
-                json.dumps({"category_count": 25, "categories": [{"slug": s} for s in publish.EXPECTED_CATEGORY_SLUGS]}),
+                json.dumps({"asset_version": "0123456789", "category_count": 25, "categories": [{"slug": s} for s in publish.EXPECTED_CATEGORY_SLUGS]}),
                 encoding="utf-8",
             )
             (studio / "data" / "methodology.json").write_text(

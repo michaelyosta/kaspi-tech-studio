@@ -197,7 +197,7 @@ def validate_studio_dir(
         norm = " ".join(raw_line.split())
         if not norm or norm.startswith("#"):
             continue
-        if norm == "/index.html / 301" or norm == "/* /index.html 200":
+        if re.match(r"^/index\.html\s+/\s+30[12]!?\s*$", norm) or re.match(r"^/\*\s+/index\.html\s+200!?\s*$", norm):
             raise ValueError(f"Forbidden redirect rule in _redirects: {norm}")
 
     headers_text = (studio_path / "_headers").read_text(encoding="utf-8")
@@ -206,14 +206,13 @@ def validate_studio_dir(
         raise ValueError("Missing Content-Security-Policy header in _headers")
     csp_val = csp_match.group(1)
     script_src_match = re.search(r"(?:^|;)\s*script-src\s+([^;]+)", csp_val, re.I)
-    if script_src_match:
-        script_src = script_src_match.group(1)
-        if "'unsafe-inline'" in script_src.lower():
-            raise ValueError("Forbidden 'unsafe-inline' in script-src CSP directive in _headers")
-    else:
-        script_src = ""
+    if not script_src_match:
+        raise ValueError("Missing script-src directive in Content-Security-Policy in _headers")
+    script_src = script_src_match.group(1)
+    if "'unsafe-inline'" in script_src.lower():
+        raise ValueError("Forbidden 'unsafe-inline' in script-src CSP directive in _headers")
     index_html_text = (studio_path / "index.html").read_text(encoding="utf-8")
-    for inline_m in re.finditer(r"<script>([\s\S]*?)</script>", index_html_text, re.I):
+    for inline_m in re.finditer(r"<script\b(?![^>]*\bsrc\b)[^>]*>([\s\S]*?)</script>", index_html_text, re.I):
         digest = hashlib.sha256(inline_m.group(1).encode("utf-8")).digest()
         expected_hash = f"'sha256-{base64.b64encode(digest).decode('ascii')}'"
         if expected_hash not in script_src:
@@ -223,15 +222,24 @@ def validate_studio_dir(
 
     report_js_text = (studio_path / "functions" / "api" / "report.js").read_text(encoding="utf-8")
     allowed_m = re.search(r"ALLOWED_CATEGORIES\s*=\s*new\s+Set\s*\(\s*\[([\s\S]*?)\]\s*\)", report_js_text)
-    if allowed_m:
-        js_slugs = set(re.findall(r'"([a-z0-9_]+)"|\'([a-z0-9_]+)\'', allowed_m.group(1)))
-        report_slugs = {a or b for a, b in js_slugs}
-        expected_set = set(EXPECTED_CATEGORY_SLUGS)
-        if report_slugs != expected_set:
-            raise ValueError(
-                f"ALLOWED_CATEGORIES mismatch in studio/functions/api/report.js: "
-                f"missing={sorted(expected_set - report_slugs)}, extra={sorted(report_slugs - expected_set)}"
-            )
+    if not allowed_m:
+        raise ValueError("Missing ALLOWED_CATEGORIES declaration in studio/functions/api/report.js")
+    js_slugs = set(re.findall(r'"([a-z0-9_]+)"|\'([a-z0-9_]+)\'', allowed_m.group(1)))
+    report_slugs = {a or b for a, b in js_slugs}
+    expected_set = set(EXPECTED_CATEGORY_SLUGS)
+    if report_slugs != expected_set:
+        raise ValueError(
+            f"ALLOWED_CATEGORIES mismatch in studio/functions/api/report.js: "
+            f"missing={sorted(expected_set - report_slugs)}, extra={sorted(report_slugs - expected_set)}"
+        )
+
+    # Reject unexpected extra files in studio/assets/ or studio/data/categories/
+    actual_assets = {p.name for p in (studio_path / "assets").iterdir() if p.is_file()}
+    if actual_assets != set(EXPECTED_ASSET_FILES):
+        raise ValueError(f"Unexpected assets mismatch in studio/assets/: {sorted(actual_assets)}")
+    actual_cat_stems = {p.stem for p in (studio_path / "data" / "categories").glob("*.json")}
+    if actual_cat_stems != expected_set:
+        raise ValueError(f"Unexpected categories mismatch in studio/data/categories/: {sorted(actual_cat_stems)}")
 
     parsed_data: dict[str, dict] = {}
     all_json_paths = (
@@ -261,6 +269,18 @@ def validate_studio_dir(
         raise ValueError(
             f"manifest.json categories length mismatch: got {got_len!r}, expected {expected_count}"
         )
+    cat_slugs_set = {str(c.get("slug") or "") for c in cats if isinstance(c, dict)}
+    if cat_slugs_set != set(EXPECTED_CATEGORY_SLUGS):
+        raise ValueError(
+            f"manifest.json categories slug mismatch: missing={sorted(set(EXPECTED_CATEGORY_SLUGS) - cat_slugs_set)}, "
+            f"extra={sorted(cat_slugs_set - set(EXPECTED_CATEGORY_SLUGS))}"
+        )
+    asset_ver = str(manifest.get("asset_version") or "")
+    if not re.fullmatch(r"[0-9a-f]{10}", asset_ver):
+        raise ValueError(f"manifest.json missing valid 10-hex asset_version: {asset_ver!r}")
+    for req_ref in (f"/assets/theme.css?v={asset_ver}", f"/assets/app.css?v={asset_ver}", f"/assets/app.js?v={asset_ver}"):
+        if req_ref not in index_html_text:
+            raise ValueError(f"studio/index.html missing cache-busted asset ref: {req_ref}")
 
     methodology = parsed_data["data/methodology.json"]
     meth_keys = set(methodology.keys())

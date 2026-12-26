@@ -9,10 +9,18 @@ import unittest
 
 import publish
 
-SAMPLE_HTML = b"<!doctype html><html><body>ok</body></html>"
+SAMPLE_ASSET_VER = "0123456789"
+SAMPLE_HTML = (
+    f"<!doctype html><html><head>"
+    f'<link rel="stylesheet" href="/assets/theme.css?v={SAMPLE_ASSET_VER}">'
+    f'<link rel="stylesheet" href="/assets/app.css?v={SAMPLE_ASSET_VER}">'
+    f'<script type="module" src="/assets/app.js?v={SAMPLE_ASSET_VER}"></script>'
+    f"</head><body>ok</body></html>"
+).encode("utf-8")
 SAMPLE_JSON = b'{"ok":true,"items":[]}'
 SAMPLE_MANIFEST_JSON = json.dumps(
     {
+        "asset_version": SAMPLE_ASSET_VER,
         "category_count": len(publish.EXPECTED_CATEGORY_SLUGS),
         "categories": [{"slug": slug} for slug in publish.EXPECTED_CATEGORY_SLUGS],
     },
@@ -28,7 +36,7 @@ SAMPLE_HEADERS = (
     b"/*\n"
     b"  X-Content-Type-Options: nosniff\n"
     b"  X-Frame-Options: DENY\n"
-    b"  Content-Security-Policy: default-src 'self'\n"
+    b"  Content-Security-Policy: default-src 'self'; script-src 'self'\n"
     b"\n"
     b"/index.html\n"
     b"  Cache-Control: public, max-age=0, must-revalidate\n"
@@ -63,7 +71,12 @@ def _create_valid_studio(studio_dir: Path) -> None:
         (cat_dir / f"{slug}.json").write_bytes(SAMPLE_JSON)
     fn_dir = studio_dir / "functions" / "api"
     fn_dir.mkdir(parents=True, exist_ok=True)
-    (fn_dir / "report.js").write_text("export async function onRequestPost() { return new Response('{}'); }\n", encoding="utf-8")
+    cats_js = json.dumps(list(publish.EXPECTED_CATEGORY_SLUGS))
+    (fn_dir / "report.js").write_text(
+        f"const ALLOWED_CATEGORIES = new Set({cats_js});\n"
+        "export async function onRequestPost() { return new Response('{}'); }\n",
+        encoding="utf-8",
+    )
 
 
 def _git(repo: Path, *args: str) -> str:

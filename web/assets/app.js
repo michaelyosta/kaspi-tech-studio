@@ -45,7 +45,7 @@ let cmdActiveIdx = 0;
 
 function normalizePath(rawPath) {
   let path = String(rawPath || "/").split(/[?#]/, 1)[0];
-  if (!path.startsWith("/")) path = "/" + path;
+  path = "/" + path.replace(/^\/+/, "");
   if (path.length > 1 && path.endsWith("/")) path = path.replace(/\/+$/, "");
   if (path.toLowerCase() === "/index.html") return "/";
   const lower = path.toLowerCase();
@@ -393,12 +393,17 @@ function renderNotFound(path) {
   if (sb) sb.addEventListener("click", () => openPalette());
 }
 
+function dataVersionQuery() {
+  const v = manifest?.data_version || manifest?.asset_version || "";
+  return v ? `?v=${encodeURIComponent(String(v))}` : "";
+}
+
 async function ensureMethodology() {
   if (methodologyLoaded) return methodologyMap;
   if (methodologyPromise) return methodologyPromise;
   methodologyPromise = (async () => {
     try {
-      const resp = await fetch("/data/methodology.json");
+      const resp = await fetch(`/data/methodology.json${dataVersionQuery()}`);
       if (!resp.ok) return methodologyMap;
       const data = await resp.json();
       if (data && typeof data === "object") {
@@ -462,7 +467,7 @@ async function renderRoute(rawPath) {
   if (route.type === "category") {
     const catMeta = categoryBySlug.get(route.slug);
     const title = stripEmoji(catMeta?.title || catMeta?.label || route.slug);
-    const url = `/data/categories/${encodeURIComponent(route.slug)}.json`;
+    const url = `/data/categories/${encodeURIComponent(route.slug)}.json${dataVersionQuery()}`;
     if (!dataCache.has(url)) {
       teardownCurrentView();
       renderLoading(title);
@@ -483,6 +488,8 @@ async function renderRoute(rawPath) {
       activeCleanup = mod.mountCategory(appRoot, { slug: route.slug, payload, methodology: meth, navigate });
     } catch (err) {
       if (err?.name === "AbortError" || seq !== navSeq) return;
+      document.documentElement.classList.remove("mobile-map-mode");
+      document.body.classList.remove("mobile-map-mode");
       console.error(`[app] Failed to load category ${route.slug}:`, err);
       teardownCurrentView();
       renderError(err?.message, () => renderRoute(route.path));
@@ -565,7 +572,7 @@ async function boot() {
 
   try {
     const [mResp] = await Promise.all([
-      fetch("/data/manifest.json"),
+      fetch("/data/manifest.json", { cache: "no-cache" }),
       ensureMethodology(),
     ]);
     if (!mResp.ok) throw new Error(`HTTP ${mResp.status} (/data/manifest.json)`);

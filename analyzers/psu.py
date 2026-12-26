@@ -229,19 +229,15 @@ def analyze_psu():
             flags.append("datasheet_corrected")
             rec_aud("datasheet_corrected", title, price, "В карточке указан 80+ Titanium, но модель имеет сертификат 80+ Platinum")
         elif "titanium" in c_low:
+            cert, score_eff = "80+ Titanium", 100.0
             if price < 75000 and b_low not in ("seasonic", "be quiet", "be quiet!", "super flower", "corsair", "asus", "fsp", "fsp group"):
-                cert, score_eff = "80+ Bronze", 52.0
                 flags.append("psu_fake_cert")
-                rec_aud("psu_fake_cert", title, price, f"Подозрительный 80+ Titanium за {price:,} ₸ — скорректировано")
-            else:
-                cert, score_eff = "80+ Titanium", 100.0
+                rec_aud("psu_fake_cert", title, price, f"Подозрительный 80+ Titanium за {price:,} ₸ (помечено в доверии, без искажения индекса)")
         elif "platinum" in c_low:
+            cert, score_eff = "80+ Platinum", 94.0
             if price < 48000 and b_low not in PSU_TIER1_BRANDS:
-                cert, score_eff = "80+ Bronze", 54.0
                 flags.append("psu_fake_cert")
-                rec_aud("psu_fake_cert", title, price, f"Подозрительный 80+ Platinum за {price:,} ₸ — скорректировано")
-            else:
-                cert, score_eff = "80+ Platinum", 94.0
+                rec_aud("psu_fake_cert", title, price, f"Подозрительный 80+ Platinum за {price:,} ₸ (помечено в доверии, без искажения индекса)")
         elif "gold" in c_low:
             cert, score_eff = "80+ Gold", 86.0
         elif "silver" in c_low:
@@ -366,7 +362,7 @@ def analyze_psu():
         rc_raw = r.get("reviews_count")
         rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, PSU_TIER1_BRANDS)
-        is_susp = is_ind or ("psu_danger_bomb" in flags) or ("psu_weak_tier" in flags) or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
+        is_susp = is_ind or ("psu_danger_bomb" in flags) or ("psu_weak_tier" in flags) or ("psu_fake_cert" in flags) or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
         hl_parts = []
         if is_atx31:

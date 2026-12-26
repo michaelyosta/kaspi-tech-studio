@@ -61,7 +61,7 @@ export const SVG_PATHS = {
 };
 
 export function uiSvg(name, size = 16, cls = "") {
-  const body = SVG_PATHS[name] || SVG_PATHS.monitors;
+  const body = Object.hasOwn(SVG_PATHS, name) ? SVG_PATHS[name] : SVG_PATHS.monitors;
   const c = cls ? ` class="${cls}"` : "";
   return (
     `<svg${c} width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" ` +

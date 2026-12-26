@@ -806,17 +806,27 @@ def analyze_headphones():
         add = gspec(r, "headphones*additional information", "Дополнительно")
         full = f"{title} | {form} | {htype} | {purp} | {conn} | {acoust} | {feats} | {add}".lower()
 
-        # Replica / counterfeit detector!
-        is_replica = False
-        if re.search(r"airpods|air\s*pods|\bpods\s*pro\b", t_low) and (b_low != "apple" or price < 40000):
-            if "earpods" not in t_low:
-                is_replica = True
-        elif re.search(r"marshall\s*(major|monitor|minor|motif)", t_low) and (b_low != "marshall" or price < 25000):
-            is_replica = True
-        elif re.search(r"wh-1000xm|wf-1000xm", t_low) and (b_low != "sony" or price < 45000):
-            is_replica = True
+        # Replica / counterfeit detector (split hardware vs price anomalies so price NEVER mutates s[])
+        is_hw_replica = False
+        is_price_replica = False
+        if re.search(r"airpods|air\s*pods|\bpods\s*pro\b", t_low) and "earpods" not in t_low:
+            if b_low != "apple":
+                is_hw_replica = True
+            elif price < 40000:
+                is_price_replica = True
+        elif re.search(r"marshall\s*(major|monitor|minor|motif)", t_low):
+            if b_low != "marshall":
+                is_hw_replica = True
+            elif price < 25000:
+                is_price_replica = True
+        elif re.search(r"wh-1000xm|wf-1000xm", t_low):
+            if b_low != "sony":
+                is_hw_replica = True
+            elif price < 45000:
+                is_price_replica = True
         elif re.search(r"реплик|копия|люкс\s*копия|1:1|люкс\s*качество", t_low):
-            is_replica = True
+            is_hw_replica = True
+        is_replica = is_hw_replica or is_price_replica
         if is_replica:
             flags.append("replica_suspected")
             rec_aud("replica_suspected", title, price, "Признаки реплики/копии бренда по цене или продавцу")
@@ -914,15 +924,15 @@ def analyze_headphones():
             r"hyperx\s*cloud|blackshark\s*v2\s*pro|moondrop|fiio|shure|akg|koss|grado|technics|jabra\s*elite",
             re.I,
         )
-        is_flagship_audio = bool(FLAGSHIP_AUDIO_RE.search(t_low)) and not is_replica
-        is_mid_audio = bool(MID_AUDIO_RE.search(t_low)) and not is_replica
+        is_flagship_audio = bool(FLAGSHIP_AUDIO_RE.search(t_low)) and not is_hw_replica
+        is_mid_audio = bool(MID_AUDIO_RE.search(t_low)) and not is_hw_replica
         is_budget_brand = b_low in ("baseus", "ugreen", "qcy", "remax", "hoco", "borofone", "haylou", "lenovo", "redmi", "realme", "cmf", "anker") and not is_mid_audio
 
         has_ldac = bool(re.search(r"ldac|lhdc|aptx\s*lossless|aptx\s*adaptive|aptx\s*hd", full))
         is_planar = bool(re.search(r"планар|planar|магнитопланар|изодинам|hifiman|audeze|s12\s*pro", full))
         is_hybrid = bool(re.search(r"арматур|balanced\s*armature|гибрид|2dd|1dd\+|\b\d+ba\b", full))
 
-        if is_replica:
+        if is_hw_replica:
             score_audio = 15.0
         elif is_flagship_audio or is_planar:
             score_audio = 96.0 if (is_planar or has_ldac or is_open or "xm5" in t_low or "xm6" in t_low or "max" in t_low or "ultra" in t_low or "momentum 4" in t_low) else 92.0
@@ -936,7 +946,7 @@ def analyze_headphones():
             score_audio = min(56.0, 44.0 + (6.0 if (has_ldac or hires) else 0.0))
 
         # 2. ANC & isolation (real acoustic tiering!)
-        if has_anc and not is_replica:
+        if has_anc and not is_hw_replica:
             if is_flagship_audio:
                 score_anc = 98.0
             elif is_mid_audio or any(k in t_low for k in ("space q45", "space one", "liberty 4", "wh950nb", "freebuds", "buds pro", "airpods 4 active")):
@@ -1194,16 +1204,23 @@ def analyze_controllers():
         wheel_d = gspec(r, "controllers*steering wheel diameter", "Диаметр руля")
         full = f"{title} | {ctype} | {conn} | {compat} | {feats}".lower()
 
-        # Replica knockoff DualShock 3/4 / DualSense / Xbox guard (allow official Sony SIEE distributor!)
-        is_replica = False
+        # Replica knockoff DualShock 3/4 / DualSense / Xbox guard (split hardware vs price so price NEVER mutates s[])
+        is_hw_replica = False
+        is_price_replica = False
         sony_ok = b_low in ("sony", "playstation", "siee", "sony interactive")
-        if re.search(r"dualshock\s*[34]|ps3|ps4", t_low) and ((not sony_ok) or price < 16000):
-            if b_low not in CTRL_BRANDS or b_low == "без бренда" or price < 12000:
-                is_replica = True
-        elif re.search(r"dualsense", t_low) and ((not sony_ok) or price < 25000):
-            is_replica = True
+        if re.search(r"dualshock\s*[34]|ps3|ps4", t_low):
+            if (not sony_ok) and (b_low not in CTRL_BRANDS or b_low == "без бренда"):
+                is_hw_replica = True
+            elif (price < 12000) or ((not sony_ok) and price < 16000):
+                is_price_replica = True
+        elif re.search(r"dualsense", t_low):
+            if not sony_ok:
+                is_hw_replica = True
+            elif price < 25000:
+                is_price_replica = True
         elif re.search(r"xbox\s*(series|one|wireless)", t_low) and b_low not in ("microsoft", "xbox", "gamesir", "razer", "powera", "8bitdo", "turtle beach", "nacon", "scuf", "hori") and price < 20000:
-            is_replica = True
+            is_price_replica = True
+        is_replica = is_hw_replica or is_price_replica
         if is_replica:
             flags.append("replica_suspected")
             rec_aud("replica_suspected", title, price, "Подозрение на неоригинальную копию DualShock/DualSense/Xbox")
@@ -1235,8 +1252,8 @@ def analyze_controllers():
         factory_hall = factory_tmr or ("холл" in stick_low) or ("hall" in stick_low)
         is_tmr = factory_tmr or bool(TMR_MODELS.search(full))
         is_hall = factory_hall or bool(HALL_MODELS.search(full)) or is_tmr
-        is_dualsense = "dualsense" in t_low and not is_replica
-        is_official_xbox = (b_low in ("microsoft", "xbox") or "xbox" in t_low) and not is_replica and b_low in CTRL_BRANDS
+        is_dualsense = "dualsense" in t_low and not is_hw_replica
+        is_official_xbox = (b_low in ("microsoft", "xbox") or "xbox" in t_low) and not is_hw_replica and b_low in CTRL_BRANDS
         is_switch_pro = "nintendo" in b_low and "pro" in t_low
 
         if is_tmr:
@@ -1251,14 +1268,14 @@ def analyze_controllers():
                 rec_aud("hall_tmr_rescued", title, price, "Обнаружены стики/триггеры на датчиках Холла")
         elif is_dualsense:
             stick_lbl, score_stick = "Адаптивные триггеры", 82.0
-        elif is_official_xbox or is_switch_pro or (b_low in CTRL_BRANDS and not is_replica):
+        elif is_official_xbox or is_switch_pro or (b_low in CTRL_BRANDS and not is_hw_replica):
             stick_lbl, score_stick = "Фирменные ALPS", 70.0
         elif is_wheel:
             is_dd = any(k in full for k in ("direct drive", "moza", "r3", "r5", "r9", "r12", "fanatec", "simagic", "t818"))
             stick_lbl = "Direct Drive" if is_dd else "Force Feedback"
             score_stick = 98.0 if is_dd else 76.0
         else:
-            stick_lbl, score_stick = "Обычные стики", 38.0 if not is_replica else 18.0
+            stick_lbl, score_stick = "Обычные стики", 38.0 if not is_hw_replica else 18.0
 
         # Connection & 1000Hz polling (respect explicit wired conn & word-bounded \bbt\b!)
         conn_l = conn.lower()
@@ -1301,7 +1318,7 @@ def analyze_controllers():
             score_bat = 58.0
 
         # Build / brand
-        score_build = 84.0 if (b_low in CTRL_BRANDS and not is_replica) else (20.0 if is_replica else 46.0)
+        score_build = 84.0 if (b_low in CTRL_BRANDS and not is_hw_replica) else (20.0 if is_hw_replica else 46.0)
 
         # Controls / buttons
         btns = parse_num(btns_raw)

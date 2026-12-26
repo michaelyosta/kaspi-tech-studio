@@ -258,6 +258,7 @@ export function mountHub(root, { manifest, navigate } = {}) {
           <div class="hub-search-wrap">
             <span class="hub-search-ico" aria-hidden="true">${uiSvg("search", 14)}</span>
             <input type="text" class="hub-search" id="hubSearch" placeholder="Найти категорию или модель (GPU, OLED, кофе…)" autocomplete="off" />
+            <button type="button" class="search-clear-btn" id="btnClearHubSearch" hidden aria-label="Очистить поиск">${uiSvg("x", 13)}</button>
           </div>
         </section>
         <div id="hubCatContainer"></div>
@@ -267,6 +268,16 @@ export function mountHub(root, { manifest, navigate } = {}) {
   const containerEl = root.querySelector("#hubCatContainer");
   const groupsEl = root.querySelector("#hubGroups");
   const searchEl = root.querySelector("#hubSearch");
+  const clearSearchBtn = root.querySelector("#btnClearHubSearch");
+  const syncClearSearch = () => { if (clearSearchBtn) clearSearchBtn.hidden = !searchQuery; };
+  if (clearSearchBtn) {
+    clearSearchBtn.addEventListener("click", () => {
+      searchQuery = "";
+      if (searchEl) { searchEl.value = ""; searchEl.focus(); }
+      syncClearSearch();
+      renderGrid();
+    }, { signal });
+  }
 
   function renderGrid() {
     const q = searchQuery.trim().toLowerCase();
@@ -334,6 +345,7 @@ export function mountHub(root, { manifest, navigate } = {}) {
 
   searchEl.addEventListener("input", (e) => {
     searchQuery = e.target.value || "";
+    syncClearSearch();
     renderGrid();
   }, { signal });
 

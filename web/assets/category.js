@@ -52,7 +52,7 @@ function fmtShortKzt(p) {
   return String(Math.round(n));
 }
 
-const GENERIC_NOUN_RE = /^(?:Видеокарта|Монитор|Холодильник|Ноутбук|Телевизор|Стиральная машина|Пылесос|Робот-пылесос|Кофемашина|Кофеварка|Электрочайник|Мясорубка)\s+/i;
+const GENERIC_NOUN_RE = /^(?:Видеокарта|Монитор|Холодильник|Ноутбук|Телевизор|Стиральная машина|Пылесос|Робот-пылесос|Кофемашина|Кофеварка|Электрочайник|Мясорубка|Оперативная память(?:\s+DDR[345]\s*(?:UDIMM|SODIMM|DIMM)?)?|Жесткий диск|Твердотельный накопитель|Блок питания|Материнская плата|Процессор|Корпус|Система (?:водяного |жидкостного )?охлаждения)\s+/i;
 
 const COMMON_FLAG_TEXT = {
   missing_brightness: "Не указана яркость (кд/м²)",
@@ -325,6 +325,7 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
       <div class="mobile-search-wrap">
         <span class="mobile-search-ico" aria-hidden="true">${uiSvg("search", 15)}</span>
         <input type="text" id="mSearch" class="mobile-search-input" placeholder="${esc(`${cleanTitle} · поиск модели, бренда…`)}" autocomplete="off" />
+        <button type="button" class="search-clear-btn" id="btnClearMSearch" hidden aria-label="Очистить поиск">${uiSvg("x", 13)}</button>
       </div>
       <button type="button" class="pill-btn mobile-sheet-trigger" id="btnOpenFilterSheet" aria-haspopup="dialog" aria-expanded="false" aria-controls="filterSheet">
         ${uiSvg("filter", 15)}
@@ -371,6 +372,10 @@ function buildViewMarkup(slug, cfg, cleanTitle) {
 
       <div class="chart-wrap">
         <canvas id="paretoCanvas"></canvas>
+        <div class="chart-empty-overlay" id="chartEmptyOverlay" hidden>
+          <div class="chart-empty-msg">По текущим фильтрам моделей нет — ослабьте условия или сбросьте фильтры</div>
+          <button type="button" class="pill-btn accent-active" id="btnResetFiltersEmpty">${uiSvg("rotate", 13)} Сбросить фильтры</button>
+        </div>
         <div class="tooltip" id="tooltip"></div>
       </div>
 
@@ -757,10 +762,25 @@ export function mountCategory(root, { slug, payload, methodology }) {
 
   function renderMobileChartSelection() {
     const box = $("chartMobileSelection");
+    const chartCard = $("chartSection");
     if (!box) return;
+    const syncCmsLayout = (visible) => {
+      view.classList.toggle("has-mobile-selection", Boolean(visible));
+      if (!chartCard) return;
+      chartCard.classList.toggle("has-mobile-selection", Boolean(visible));
+      if (visible) {
+        requestAnimationFrame(() => {
+          if (disposed || box.hidden) return;
+          chartCard.style.setProperty("--cms-h", `${Math.ceil(box.getBoundingClientRect().height)}px`);
+        });
+      } else {
+        chartCard.style.removeProperty("--cms-h");
+      }
+    };
     if (!state.mobileSelectedId) {
       box.hidden = true;
       box.innerHTML = "";
+      syncCmsLayout(false);
       return;
     }
     const d = filtered.find((x) => x.id === state.mobileSelectedId);
@@ -768,7 +788,15 @@ export function mountCategory(root, { slug, payload, methodology }) {
       state.mobileSelectedId = null;
       box.hidden = true;
       box.innerHTML = "";
+      syncCmsLayout(false);
       return;
+    }
+    // Mutually exclusive with #paretoHelpBox on mobile
+    const helpBox = $("paretoHelpBox");
+    if (helpBox && !helpBox.hidden && mobileMapMq.matches) {
+      helpBox.hidden = true;
+      $("btnParetoHelp")?.setAttribute("aria-expanded", "false");
+      view.classList.remove("has-mobile-help");
     }
     const v = computePeerVerdict(d, filtered, scoreLabels);
     const isSweet = sweetSpotItem && d.id === sweetSpotItem.id;
@@ -794,6 +822,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
         </div>
         <button type="button" class="btn-primary cms-open-btn" id="btnCmsOpenInspector">Разбор →</button>
       </div>`;
+    syncCmsLayout(true);
     $("btnCloseCms")?.addEventListener("click", () => {
       state.mobileSelectedId = null;
       renderMobileChartSelection();
@@ -1049,8 +1078,21 @@ export function mountCategory(root, { slug, payload, methodology }) {
     renderTable();
   }
 
+  function setGeekOpen(open) {
+    const gp = $("geekPanel");
+    const btn = $("btnGeekMode");
+    if (!gp) return;
+    gp.hidden = !open;
+    gp.classList.toggle("open", open);
+    if (btn) {
+      btn.setAttribute("aria-expanded", String(open));
+      btn.classList.toggle("accent-active", open);
+    }
+  }
+
   function closeAllOverlays() {
     closeFilterSheet();
+    setGeekOpen(false);
     closeInspector();
     closeModals();
     document.body.classList.remove("modal-open");
@@ -1060,6 +1102,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const valid = ["chart", "deals", "catalog"].includes(nextView) ? nextView : "chart";
     state.mobileView = valid;
     view.dataset.mobileView = valid;
+    if (mobileMapMq.matches) setGeekOpen(false);
     view.querySelectorAll("#mobileViewTabs [data-mobile-view]").forEach((btn) => {
       const active = btn.dataset.mobileView === valid;
       btn.classList.toggle("active", active);
@@ -1166,12 +1209,13 @@ export function mountCategory(root, { slug, payload, methodology }) {
 
   function isUsingCustomWeights() {
     if (state.trustWeight > 0) return true;
-    const base = presets[0];
-    if (!base || !Array.isArray(base.w)) return false;
-    const bs = base.w.reduce((a, b) => a + b, 0) || 1;
+    // Compare against the active preset's weights so main-strip hard-constraint chips never trigger "Режим гика".
+    const refPr = getActivePreset() || presets[0];
+    if (!refPr || !Array.isArray(refPr.w)) return false;
+    const bs = refPr.w.reduce((a, b) => a + b, 0) || 1;
     const cs = state.weights.reduce((a, b) => a + b, 0) || 1;
-    for (let i = 0; i < base.w.length; i++) {
-      if (Math.abs((state.weights[i] || 0) / cs - (base.w[i] || 0) / bs) > 0.005) return true;
+    for (let i = 0; i < refPr.w.length; i++) {
+      if (Math.abs((state.weights[i] || 0) / cs - (refPr.w[i] || 0) / bs) > 0.005) return true;
     }
     return false;
   }
@@ -1236,8 +1280,19 @@ export function mountCategory(root, { slug, payload, methodology }) {
     setVal($("chartMinPrice"), minStr);
     setVal($("chartMaxPrice"), maxStr);
 
+    const clearMS = $("btnClearMSearch");
+    if (clearMS) clearMS.hidden = !state.search;
     const clearSlice = $("btnClearPriceSlice");
     if (clearSlice) clearSlice.hidden = !(state.minPrice != null || state.maxPrice != null);
+
+    const lineToggle = $("lineModeToggle");
+    if (lineToggle) {
+      const canMulti = HAS_MULTI_STORES && (storeParetos.stores || []).length >= 2;
+      lineToggle.style.display = HAS_MULTI_STORES ? "inline-flex" : "none";
+      const bslBtn = $("btnStoreLines");
+      if (bslBtn) bslBtn.disabled = !canMulti;
+      lineToggle.classList.toggle("is-single-store", !canMulti);
+    }
 
     setVal($("selF1"), state.f1);
     setVal($("selF2"), state.f2);
@@ -1542,6 +1597,12 @@ export function mountCategory(root, { slug, payload, methodology }) {
       state.search = e.target.value;
       applyFiltersAndRender();
     });
+    $("btnClearMSearch")?.addEventListener("click", () => {
+      state.search = "";
+      if ($("mSearch")) { $("mSearch").value = ""; $("mSearch").focus(); }
+      applyFiltersAndRender();
+    });
+    $("btnResetFiltersEmpty")?.addEventListener("click", resetFilters);
 
     $("chartMinPrice").addEventListener("input", (e) => {
       state.minPrice = e.target.value ? Number(e.target.value) : null;
@@ -1638,17 +1699,6 @@ export function mountCategory(root, { slug, payload, methodology }) {
       });
     });
 
-    const setGeekOpen = (open) => {
-      const gp = $("geekPanel");
-      const btn = $("btnGeekMode");
-      if (!gp) return;
-      gp.hidden = !open;
-      gp.classList.toggle("open", open);
-      if (btn) {
-        btn.setAttribute("aria-expanded", String(open));
-        btn.classList.toggle("accent-active", open);
-      }
-    };
     $("btnGeekMode")?.addEventListener("click", () => {
       const gp = $("geekPanel");
       if (!gp) return;
@@ -2257,6 +2307,12 @@ export function mountCategory(root, { slug, payload, methodology }) {
       }).join("");
       grid.querySelectorAll("[data-open]").forEach((el) => {
         el.addEventListener("click", () => openInspector(el.dataset.open));
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openInspector(el.dataset.open);
+          }
+        });
       });
       return;
     }
@@ -2294,12 +2350,26 @@ export function mountCategory(root, { slug, payload, methodology }) {
     const plotW = W - pad.l - pad.r;
     const plotH = H - pad.t - pad.b;
 
+    const emptyOverlay = $("chartEmptyOverlay");
+    const zoomBtns = ["btnZoomIn", "btnZoomOut", "btnFocusSweet"];
     ctx.clearRect(0, 0, W, H);
     if (!filtered.length) {
-      ctx.fillStyle = tv.muted;
-      ctx.font = `500 13px ${tv.fontSans}`;
-      ctx.textAlign = "center";
-      ctx.fillText("По текущим фильтрам моделей нет — ослабьте условия или нажмите «Сброс»", W / 2, H / 2);
+      if (emptyOverlay) emptyOverlay.hidden = false;
+      for (const bid of zoomBtns) {
+        const bEl = $(bid);
+        if (bEl) bEl.disabled = true;
+      }
+      canvas.dataset.sweetCount = "0";
+      plottedPoints = [];
+      lastChartBounds = null;
+      return;
+    }
+    if (emptyOverlay) emptyOverlay.hidden = true;
+    for (const bid of zoomBtns) {
+      const bEl = $(bid);
+      if (bEl) bEl.disabled = false;
+    }
+    if (plotW < 80 || plotH < 60) {
       canvas.dataset.sweetCount = "0";
       plottedPoints = [];
       lastChartBounds = null;
@@ -2321,12 +2391,25 @@ export function mountCategory(root, { slug, payload, methodology }) {
       ? filtered.filter((d) => anyFrontierIds.has(d.id))
       : filtered;
 
+    // Keep sweet-zone reference bounds strictly anchored to FULL filtered catalog (invariant to onlyPareto & zoom/pan!)
+    const allPrices = filtered.map((d) => Number(d.p)).filter((p) => Number.isFinite(p) && p > 0);
+    const fullMinP = allPrices.length ? Math.max(100, Math.min(...allPrices) * 0.88) : 100;
+    const fullMaxP = allPrices.length ? Math.max(fullMinP * 1.15, Math.max(...allPrices) * 1.12) : 1000;
+    const allYVals = filtered.map(getYVal).filter((v) => Number.isFinite(v));
+    let fullMinY = allYVals.length ? Math.min(...allYVals) : 0;
+    let fullMaxY = allYVals.length ? Math.max(...allYVals) : 100;
+    if (state.yAxis === "idx" || state.yAxis === "tr") {
+      fullMinY = Math.max(0, Math.floor((fullMinY - 4) / 5) * 5);
+      fullMaxY = Math.min(100, Math.ceil((fullMaxY + 4) / 5) * 5);
+    }
+    if (fullMaxY <= fullMinY) fullMaxY = fullMinY + 10;
+
     const prices = scaleSrc.map((d) => Number(d.p)).filter((p) => Number.isFinite(p) && p > 0);
-    const rawMinP = prices.length ? Math.max(100, Math.min(...prices) * 0.88) : 100;
-    const rawMaxP = prices.length ? Math.max(rawMinP * 1.15, Math.max(...prices) * 1.12) : 1000;
+    const rawMinP = prices.length ? Math.max(100, Math.min(...prices) * 0.88) : fullMinP;
+    const rawMaxP = prices.length ? Math.max(rawMinP * 1.15, Math.max(...prices) * 1.12) : fullMaxP;
     const yVals = scaleSrc.map(getYVal).filter((v) => Number.isFinite(v));
-    let rawMinY = yVals.length ? Math.min(...yVals) : 0;
-    let rawMaxY = yVals.length ? Math.max(...yVals) : 100;
+    let rawMinY = yVals.length ? Math.min(...yVals) : fullMinY;
+    let rawMaxY = yVals.length ? Math.max(...yVals) : fullMaxY;
     if (state.yAxis === "idx" || state.yAxis === "tr") {
       rawMinY = Math.max(0, Math.floor((rawMinY - 4) / 5) * 5);
       rawMaxY = Math.min(100, Math.ceil((rawMaxY + 4) / 5) * 5);
@@ -2373,12 +2456,12 @@ export function mountCategory(root, { slug, payload, methodology }) {
       const anchorItem = sweetSpotItem || (paretoList.length ? paretoList[Math.floor(paretoList.length / 2)] : null);
       if (anchorItem) {
         const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-        const rawLogMinP = Math.log10(Math.max(1, rawMinP));
-        const rawLogMaxP = Math.log10(Math.max(rawMinP + 1, rawMaxP));
+        const rawLogMinP = Math.log10(Math.max(1, fullMinP));
+        const rawLogMaxP = Math.log10(Math.max(fullMinP + 1, fullMaxP));
         const rawLogSpan = Math.max(1e-6, rawLogMaxP - rawLogMinP);
-        const rawYSpan = Math.max(1e-6, rawMaxY - rawMinY);
+        const rawYSpan = Math.max(1e-6, fullMaxY - fullMinY);
         const uAnchor = (Math.log10(Math.max(1, anchorItem.p)) - rawLogMinP) / rawLogSpan;
-        const vAnchor = (rawMaxY - getYVal(anchorItem)) / rawYSpan;
+        const vAnchor = (fullMaxY - getYVal(anchorItem)) / rawYSpan;
         let uEdge = clamp(uAnchor + 0.08, 0.24, 0.72);
         let vEdge = clamp(vAnchor + 0.08, 0.24, 0.68);
         if (uAnchor + 0.025 > uEdge && uAnchor < 0.99) {
@@ -2388,7 +2471,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
           vEdge = Math.min(0.99, Math.max(vEdge, vAnchor + 0.03));
         }
         const zoneMaxP = Math.pow(10, rawLogMinP + uEdge * rawLogSpan);
-        const zoneMinY = rawMaxY - vEdge * rawYSpan;
+        const zoneMinY = fullMaxY - vEdge * rawYSpan;
 
         for (const d of filtered) {
           if (d.p <= zoneMaxP && getYVal(d) >= zoneMinY) {
@@ -2504,16 +2587,20 @@ export function mountCategory(root, { slug, payload, methodology }) {
     }
     ctx.textAlign = "center";
     let lastTickX = -999;
+    let lastTickLbl = "";
     for (const t of ticks) {
       const px = Math.round(xScale(t)) + 0.5;
       if (px < pad.l + 4 || px > W - pad.r - 4) continue;
       if (px - lastTickX < (isNarrow ? 48 : 54)) continue;
+      const lbl = fmtTick(t) + (isNarrow ? "" : " ₸");
+      if (lbl === lastTickLbl) continue;
       lastTickX = px;
+      lastTickLbl = lbl;
       ctx.beginPath();
       ctx.moveTo(px, pad.t);
       ctx.lineTo(px, H - pad.b);
       ctx.stroke();
-      ctx.fillText(fmtTick(t) + (isNarrow ? "" : " ₸"), px, H - pad.b + 15);
+      ctx.fillText(lbl, px, H - pad.b + 15);
     }
 
     // Plot area border axes (subtle left & bottom hairline so clipped points stay sharply framed)
@@ -3041,6 +3128,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
     }, { passive: false });
 
     canvasEl.addEventListener("pointerdown", (e) => {
+      suppressClick = false;
       lastPointerType = e.pointerType || "mouse";
       const rect = canvasEl.getBoundingClientRect();
       const mx = e.clientX - rect.left;
@@ -3271,6 +3359,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
           if (helpBox && !helpBox.hidden) {
             helpBox.hidden = true;
             $("btnParetoHelp")?.setAttribute("aria-expanded", "false");
+            view.classList.remove("has-mobile-help");
           }
           if (changed) scheduleChartRender();
         }
@@ -3761,6 +3850,10 @@ export function mountCategory(root, { slug, payload, methodology }) {
   $("btnLogScale").addEventListener("click", (e) => {
     state.logScale = !state.logScale;
     e.currentTarget.classList.toggle("accent-active", state.logScale);
+    if (state.zoomBox && lastChartBounds) {
+      setZoomBox(clampZoomBox(state.zoomBox, lastChartBounds));
+      return;
+    }
     renderChart();
   });
   $("btnShowLabels").addEventListener("click", (e) => {
@@ -3773,6 +3866,9 @@ export function mountCategory(root, { slug, payload, methodology }) {
     state.onlyPareto = !state.onlyPareto;
     e.currentTarget.classList.toggle("red-active", state.onlyPareto);
     renderChart();
+    if (state.zoomBox && lastChartBounds) {
+      setZoomBox(clampZoomBox(state.zoomBox, lastChartBounds));
+    }
   });
   $("fSort").addEventListener("change", (e) => {
     state.sortBy = e.target.value;
@@ -3817,26 +3913,35 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if (!box) return;
     box.hidden = !box.hidden;
     if (btn) btn.setAttribute("aria-expanded", String(!box.hidden));
+    view.classList.toggle("has-mobile-help", !box.hidden);
+    if (!box.hidden && mobileMapMq.matches && state.mobileSelectedId) {
+      state.mobileSelectedId = null;
+      renderMobileChartSelection();
+      scheduleChartRender();
+    }
   });
   $("btnChartPng")?.addEventListener("click", () => {
     const src = $("paretoCanvas");
     if (!src || !src.width || !src.height) return;
+    const dpr = window.devicePixelRatio || 1;
     const footerH = 44;
     const out = document.createElement("canvas");
     out.width = src.width;
-    out.height = src.height + footerH * (window.devicePixelRatio || 1);
+    out.height = src.height + footerH * dpr;
     const ctx = out.getContext("2d");
     const tv = themeVars();
-    const dpr = window.devicePixelRatio || 1;
     ctx.fillStyle = tv.card;
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(src, 0, 0);
     ctx.fillStyle = tv.muted;
     ctx.font = `500 ${12 * dpr}px ${tv.fontSans}`;
-    ctx.textAlign = "left";
-    ctx.fillText(`${cleanTitle} · Pareto`, 16 * dpr, src.height + 26 * dpr);
     ctx.textAlign = "right";
-    ctx.fillText("pareto.showalove.ru", out.width - 16 * dpr, src.height + 26 * dpr);
+    const rightTxt = "pareto.showalove.ru";
+    const rightW = ctx.measureText(rightTxt).width;
+    ctx.fillText(rightTxt, out.width - 16 * dpr, src.height + 26 * dpr);
+    ctx.textAlign = "left";
+    const maxLeftW = Math.max(60 * dpr, out.width - rightW - 44 * dpr);
+    ctx.fillText(`${cleanTitle} · Pareto`, 16 * dpr, src.height + 26 * dpr, maxLeftW);
     const a = document.createElement("a");
     a.href = out.toDataURL("image/png");
     a.download = `pareto-${activeSlug}.png`;
@@ -3845,7 +3950,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
   $("btnChartShare")?.addEventListener("click", async () => {
     const btn = $("btnChartShare");
     const sp = new URLSearchParams();
-    if (state.preset && state.preset !== presets[0]?.id) sp.set("preset", state.preset);
+    if (state.preset && state.preset !== "custom" && state.preset !== presets[0]?.id) sp.set("preset", state.preset);
     if (state.store && state.store !== "ALL") sp.set("store", state.store);
     if (state.decisionBudget != null) sp.set("budget", String(state.decisionBudget));
     if (state.activeId) sp.set("item", state.activeId);
@@ -3873,6 +3978,12 @@ export function mountCategory(root, { slug, payload, methodology }) {
       e.preventDefault();
       e.stopImmediatePropagation();
       closeFilterSheet();
+      return;
+    }
+    if (mobileMapMq.matches && $("geekPanel") && !$("geekPanel").hidden) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setGeekOpen(false);
       return;
     }
     if (document.getElementById("methodologyModal")?.classList.contains("open")) return;
@@ -3957,9 +4068,18 @@ export function mountCategory(root, { slug, payload, methodology }) {
     if (pr && Array.isArray(pr.w)) state.weights = [...pr.w];
   }
   const qStore = urlParams.get("store");
-  if (qStore && AVAILABLE_STORES.includes(qStore)) state.store = qStore;
+  if (qStore) {
+    const qsLow = qStore.trim().toLowerCase();
+    const matchedStore = AVAILABLE_STORES.find(
+      (s) => s.toLowerCase() === qsLow || getStoreMeta(s).short.toLowerCase() === qsLow
+    );
+    if (matchedStore) state.store = matchedStore;
+  }
   const qBudget = Number(urlParams.get("budget"));
-  if (Number.isFinite(qBudget) && qBudget > 0) state.decisionBudget = Math.round(qBudget);
+  if (Number.isFinite(qBudget) && qBudget > 0) {
+    const maxDataP = Math.max(0, ...RAW_DATA.map((d) => Number(d.p) || 0));
+    state.decisionBudget = maxDataP > 0 && qBudget >= maxDataP ? null : Math.round(qBudget);
+  }
 
   // Boot view
   syncMobileMapMode();

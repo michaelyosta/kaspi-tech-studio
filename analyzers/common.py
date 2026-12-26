@@ -156,6 +156,9 @@ _EXTRA_MARKDOWN_USED_RE = re.compile(
 
 
 def _is_extra_markdown_or_used(rec: dict[str, Any]) -> bool:
+    av_low = str(rec.get("avail") or "").lower()
+    if "аналог" in av_low or "уведом" in av_low or "/product/analog/" in str(rec.get("url") or "").lower():
+        return True
     return ("+" in str(rec.get("id") or "")) or bool(_EXTRA_MARKDOWN_USED_RE.search(str(rec.get("title") or "")))
 
 
@@ -387,7 +390,10 @@ def compute_spec_confidence(rec: dict[str, Any]) -> tuple[str, int, str]:
         if cv in ("—", "-") or "неизвестн" in cvl:
             partial_missing += 1
 
-    inferred_flags = [f for f in flags if any(t in f for t in ("rescued", "estimated", "datasheet", "corrected"))]
+    inferred_flags = [
+        f for f in flags
+        if any(t in f for t in ("rescued", "estimated", "datasheet", "corrected")) or f == "missing_suction_spec"
+    ]
     error_flags = [
         f for f in flags
         if any(t in f for t in ("scam", "fake", "danger", "typo", "unverified", "mismatch", "inflated", "spam", "incomplete", "fixed", "weak", "trap", "replica"))

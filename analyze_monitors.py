@@ -521,37 +521,21 @@ def main():
             records.append(rec)
 
     kaspi_cnt = len(records)
-    extra_sources = [
-        ("DNS-Shop.kz", DNS_INPUT_JSONL),
-        ("Technodom.kz", "data/technodom_monitors_raw.jsonl"),
-        ("Shop.kz", "data/shopkz_monitors_raw.jsonl"),
-        ("Sulpak.kz", "data/sulpak_monitors_raw.jsonl"),
-    ]
+    from analyzers.common import load_extra_store_raws
+
     extra_counts: dict[str, int] = {}
-    for st_name, path in extra_sources:
-        cnt = 0
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
-                for line in f:
-                    if not line.strip():
-                        continue
-                    rec = json.loads(line)
-                    if rec.get("in_stock") is False or int(rec.get("price") or 0) <= 0:
-                        continue
-                    av_low = str(rec.get("avail") or "").lower()
-                    if "аналог" in av_low or "уведом" in av_low or "/product/analog/" in str(rec.get("url") or "").lower():
-                        continue
-                    pid = str(rec.get("id"))
-                    if "+" in pid or re.search(r"\(sn:|уцен|витрин|\brdu\b|б/у|\bused\b|refurb|восстановлен|дефект|после\s+ремонта", str(rec.get("title") or ""), re.I):
-                        continue
-                    if pid in seen:
-                        continue
-                    seen.add(pid)
-                    rec.setdefault("store", st_name)
-                    records.append(rec)
-                    cnt += 1
-            extra_counts[st_name] = cnt
-            print(f"Loaded {cnt} {st_name} monitor records from {path}")
+    for rec in load_extra_store_raws("monitors"):
+        if rec.get("in_stock") is False or int(rec.get("price") or 0) <= 0:
+            continue
+        pid = str(rec.get("id"))
+        if pid in seen:
+            continue
+        seen.add(pid)
+        st_name = str(rec.get("store") or "DNS-Shop.kz")
+        extra_counts[st_name] = extra_counts.get(st_name, 0) + 1
+        records.append(rec)
+    for st_name, cnt in extra_counts.items():
+        print(f"Loaded {cnt} {st_name} monitor records via load_extra_store_raws")
 
     print(f"Loaded {len(records)} unique monitor records (Kaspi={kaspi_cnt}, extra={extra_counts})")
     psu_cache = {}
@@ -685,22 +669,19 @@ def main():
         matrix_sub = ""
 
         if "OLED" in mat_upper:
-            # Check for fake desktop OLED (cheap 60-100Hz 1080p monitors/CCTV)
+            # Flag suspected fake desktop OLED strictly into susp/trust (never mutate matrix_type using price)
             if device_class != "portable" and price < 190_000 and ((w == 1920 and h == 1080) or (hz_raw and hz_raw <= 100)):
-                matrix_type = "Не указано"
-                matrix_sub = "Ошибочный OLED?"
                 flags.append("fake_oled_fixed")
-                record_audit("fake_oled_fixed", title, price, f"Снята метка OLED ({w}×{h}, {hz_raw or '?'} Гц)")
+                record_audit("fake_oled_fixed", title, price, f"Подозрительный OLED ({w}×{h}, {hz_raw or '?'} Гц) за {price:,} ₸ — отсеяно в доверии")
+            matrix_type = "OLED"
+            if TANDEM_OLED_REGEX.search(full_text):
+                matrix_sub = "Tandem WOLED"
+            elif "QD-OLED" in full_text.upper() or "QD OLED" in full_text.upper():
+                matrix_sub = "QD-OLED"
+            elif "WOLED" in full_text.upper():
+                matrix_sub = "WOLED"
             else:
-                matrix_type = "OLED"
-                if TANDEM_OLED_REGEX.search(full_text):
-                    matrix_sub = "Tandem WOLED"
-                elif "QD-OLED" in full_text.upper() or "QD OLED" in full_text.upper():
-                    matrix_sub = "QD-OLED"
-                elif "WOLED" in full_text.upper():
-                    matrix_sub = "WOLED"
-                else:
-                    matrix_sub = "OLED"
+                matrix_sub = "OLED"
         elif "MINI" in mat_upper and "LED" in mat_upper:
             matrix_type = "Mini-LED"
             matrix_sub = "Mini-LED VA" if "VA" in mat_upper else "Mini-LED IPS"
@@ -776,10 +757,8 @@ def main():
         brightness_mode = "SDR"
 
         if matrix_type not in ("OLED", "Mini-LED") and bright_clean is not None and bright_clean >= 900 and price < 250_000:
-            old_br = bright_clean
-            bright_clean = 350.0
             flags.append("fake_brightness_fixed")
-            record_audit("fake_brightness_fixed", title, price, f"Нереалистичная яркость {int(old_br)} нит на LCD → 350 нит")
+            record_audit("fake_brightness_fixed", title, price, f"Подозрительная яркость {int(bright_clean)} нит на LCD за {price:,} ₸ — отсеяно в доверии")
         elif matrix_type == "OLED" and bright_clean is not None and bright_clean >= 600:
             brightness_mode = "HDR-пик"
             flags.append("oled_hdr_peak_normalized")

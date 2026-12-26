@@ -55,6 +55,9 @@ function jsonResponse(payload, status = 200, extraHeaders = {}) {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
       ...extraHeaders,
     },
   });
@@ -96,16 +99,79 @@ function cleanStr(val, maxLen) {
   return val.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, maxLen);
 }
 
-async function hashIp(ip) {
-  const raw = `${ip || "unknown"}|pareto-report-v1`;
-  const data = new TextEncoder().encode(raw);
+async function hashIp(ip, env) {
+  const keyText = (env && typeof env.IP_HASH_PEPPER === "string" && env.IP_HASH_PEPPER.trim())
+    ? env.IP_HASH_PEPPER.trim()
+    : "";
+  const enc = new TextEncoder();
+  if (keyText) {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(keyText),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const sig = await crypto.subtle.sign("HMAC", key, enc.encode(ip || "unknown"));
+    return Array.from(new Uint8Array(sig))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  const data = enc.encode(`${ip || "unknown"}|pareto-report-v1`);
   const digest = await crypto.subtle.digest("SHA-256", data);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
 
+async function readBoundedText(request, maxBytes) {
+  if (!request.body || typeof request.body.getReader !== "function") {
+    const txt = await request.text();
+    const len = new TextEncoder().encode(txt).length;
+    if (len === 0) return { empty: true, tooLarge: false, text: "" };
+    if (len > maxBytes) return { empty: false, tooLarge: true, text: "" };
+    return { empty: false, tooLarge: false, text: txt };
+  }
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch {}
+        return { empty: false, tooLarge: true, text: "" };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  if (total === 0) return { empty: true, tooLarge: false, text: "" };
+  const merged = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    merged.set(c, off);
+    off += c.byteLength;
+  }
+  return { empty: false, tooLarge: false, text: new TextDecoder("utf-8").decode(merged) };
+}
+
 export function onRequestGet() {
+  return jsonResponse(
+    { ok: false, error: "method_not_allowed" },
+    405,
+    { Allow: "POST, OPTIONS" }
+  );
+}
+
+export function onRequest(context) {
+  const method = (context?.request?.method || "").toUpperCase();
+  if (method === "POST") return onRequestPost(context);
+  if (method === "OPTIONS") return onRequestOptions(context);
   return jsonResponse(
     { ok: false, error: "method_not_allowed" },
     405,
@@ -145,15 +211,19 @@ export async function onRequestPost(context) {
     return jsonResponse({ ok: false, error: "payload_too_large" }, 413, ch);
   }
 
-  let rawText = "";
+  let readRes;
   try {
-    rawText = await request.text();
+    readRes = await readBoundedText(request, MAX_BODY_BYTES);
   } catch {
     return jsonResponse({ ok: false, error: "read_failed" }, 400, ch);
   }
-  if (!rawText || new TextEncoder().encode(rawText).length > MAX_BODY_BYTES) {
+  if (readRes.tooLarge) {
     return jsonResponse({ ok: false, error: "payload_too_large" }, 413, ch);
   }
+  if (readRes.empty) {
+    return jsonResponse({ ok: false, error: "empty_body" }, 400, ch);
+  }
+  const rawText = readRes.text;
 
   let body;
   try {
@@ -196,11 +266,8 @@ export async function onRequestPost(context) {
   }
 
   let price = null;
-  if (body.price !== null && body.price !== undefined && body.price !== "") {
-    const p = Number(body.price);
-    if (Number.isFinite(p) && p >= 0 && p <= 1000000000) {
-      price = Math.round(p);
-    }
+  if (typeof body.price === "number" && Number.isFinite(body.price) && body.price >= 0 && body.price <= 1000000000) {
+    price = Math.round(body.price);
   }
 
   if (!env || !env.DB) {
@@ -209,31 +276,16 @@ export async function onRequestPost(context) {
 
   try {
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-    const ipHash = await hashIp(ip);
-
-    const recent = await env.DB.prepare(
-      "SELECT COUNT(*) AS cnt FROM reports WHERE ip_hash = ? AND created_at >= datetime('now', '-10 seconds')"
-    )
-      .bind(ipHash)
-      .first();
-    if (recent && Number(recent.cnt) >= 1) {
-      return jsonResponse({ ok: false, error: "rate_limited" }, 429, ch);
-    }
-
-    const hourly = await env.DB.prepare(
-      "SELECT COUNT(*) AS cnt FROM reports WHERE ip_hash = ? AND created_at >= datetime('now', '-1 hour')"
-    )
-      .bind(ipHash)
-      .first();
-    if (hourly && Number(hourly.cnt) >= RATE_LIMIT_HOUR_MAX) {
-      return jsonResponse({ ok: false, error: "rate_limited" }, 429, ch);
-    }
+    const ipHash = await hashIp(ip, env);
 
     const res = await env.DB.prepare(
       `INSERT INTO reports (
         category, item_id, item_title, store, price, reason,
         field_name, current_value, suggested_value, note, page_url, ip_hash, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')`
+      )
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open'
+      WHERE (SELECT COUNT(*) FROM reports WHERE ip_hash = ? AND created_at >= datetime('now', '-10 seconds')) < 1
+        AND (SELECT COUNT(*) FROM reports WHERE ip_hash = ? AND created_at >= datetime('now', '-1 hour')) < ?`
     )
       .bind(
         category,
@@ -247,10 +299,17 @@ export async function onRequestPost(context) {
         suggestedValue,
         note,
         pageUrl,
-        ipHash
+        ipHash,
+        ipHash,
+        ipHash,
+        RATE_LIMIT_HOUR_MAX
       )
       .run();
 
+    const changes = Number(res?.meta?.changes ?? 0);
+    if (changes < 1) {
+      return jsonResponse({ ok: false, error: "rate_limited" }, 429, { ...ch, "Retry-After": "10" });
+    }
     const id = res && res.meta ? res.meta.last_row_id ?? null : null;
     return jsonResponse({ ok: true, id }, 201, ch);
   } catch (err) {

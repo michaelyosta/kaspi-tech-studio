@@ -218,6 +218,7 @@ def analyze_ssds():
             model_lbl, nand_cls, has_dram, ctrl_sc, tbw_per_tb = db_hit
             if not flash_raw:
                 audit_c["nand_dram_rescued"] += 1
+                flags.append("nand_dram_rescued")
             if nand_cls == "QLC":
                 flags.append("qlc_warning")
         else:
