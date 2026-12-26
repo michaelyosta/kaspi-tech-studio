@@ -849,6 +849,9 @@ class TestStudioBuild(unittest.TestCase):
                                 const slAriaRestore = btnSL.getAttribute('aria-pressed');
 
                                 // Focus sweet zone -> zoomBox active, reset button visible
+                                const cv = document.getElementById('paretoCanvas');
+                                const sweetBefore = Number(cv.dataset.sweetCount || '0');
+                                const szBefore = dbg.getChartBounds()?.sweetZone ? { ...dbg.getChartBounds().sweetZone } : null;
                                 const btnFocus = document.getElementById('btnFocusSweet');
                                 const btnReset = document.getElementById('btnResetZoom');
                                 const resetHiddenInit = btnReset.hidden && getComputedStyle(btnReset).display === 'none';
@@ -856,9 +859,10 @@ class TestStudioBuild(unittest.TestCase):
                                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                                 const z1 = st.zoomBox ? { ...st.zoomBox } : null;
                                 const resetVisibleZoomed = !btnReset.hidden;
+                                const sweetAfterFocus = Number(cv.dataset.sweetCount || '0');
+                                const szAfterFocus = dbg.getChartBounds()?.sweetZone ? { ...dbg.getChartBounds().sweetZone } : null;
 
                                 // Drag-pan canvas while zoomed (simulate mouse pointerdown -> move -> up)
-                                const cv = document.getElementById('paretoCanvas');
                                 const cr = cv.getBoundingClientRect();
                                 const sx = cr.left + cr.width * 0.5;
                                 const sy = cr.top + cr.height * 0.5;
@@ -867,12 +871,15 @@ class TestStudioBuild(unittest.TestCase):
                                 cv.dispatchEvent(new PointerEvent('pointerup', { clientX: sx - 120, clientY: sy + 30, button: 0, pointerType: 'mouse', pointerId: 1, bubbles: true }));
                                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                                 const z2 = st.zoomBox ? { ...st.zoomBox } : null;
+                                const sweetAfterPan = Number(cv.dataset.sweetCount || '0');
+                                const szAfterPan = dbg.getChartBounds()?.sweetZone ? { ...dbg.getChartBounds().sweetZone } : null;
 
                                 // Double-click resets zoomBox to null
                                 cv.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
                                 await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                                 const zAfterDbl = st.zoomBox;
                                 const resetHiddenAfterDbl = btnReset.hidden;
+                                const sweetAfterReset = Number(cv.dataset.sweetCount || '0');
 
                                 // WCAG AA contrast checks in Light theme
                                 const parseRgb = (str) => {
@@ -919,6 +926,8 @@ class TestStudioBuild(unittest.TestCase):
                                     slInit, slAfter, slAriaInit, slAriaAfter, slAriaRestore,
                                     legStore, hlAfterClick, hlAfterToggle,
                                     resetHiddenInit, z1, resetVisibleZoomed, z2, zAfterDbl, resetHiddenAfterDbl,
+                                    sweetBefore, sweetAfterFocus, sweetAfterPan, sweetAfterReset,
+                                    szBefore, szAfterFocus, szAfterPan,
                                     ttHintContrast: Number(ratio(ttAcc, ttBg).toFixed(2)),
                                     greenSoftContrast: Number(ratio(greenInk, greenBg).toFixed(2)),
                                     amberSoftContrast: Number(ratio(amberInk, goldBg).toFixed(2)),
@@ -1224,6 +1233,18 @@ class TestStudioBuild(unittest.TestCase):
         self.assertGreater(wi["z2"]["minP"], wi["z1"]["minP"], "Drag-pan left must shift minP higher")
         self.assertIsNone(wi["zAfterDbl"], "Double-click must reset zoomBox to null")
         self.assertTrue(wi["resetHiddenAfterDbl"])
+        self.assertGreaterEqual(wi["sweetBefore"], 1, "Unzoomed sweet zone must contain >= 1 model")
+        self.assertEqual(wi["sweetBefore"], wi["sweetAfterFocus"], "Sweet zone count must NOT change on focus zoom")
+        self.assertEqual(wi["sweetBefore"], wi["sweetAfterPan"], "Sweet zone count must NOT change on drag-pan")
+        self.assertEqual(wi["sweetBefore"], wi["sweetAfterReset"], "Sweet zone count must NOT change after reset")
+        self.assertIsNotNone(wi["szBefore"])
+        self.assertIsNotNone(wi["szAfterFocus"])
+        self.assertIsNotNone(wi["szAfterPan"])
+        self.assertEqual(wi["szBefore"]["count"], wi["sweetBefore"])
+        self.assertEqual(wi["szBefore"]["maxP"], wi["szAfterFocus"]["maxP"], "Sweet zone maxP must stay fixed on zoom")
+        self.assertEqual(wi["szBefore"]["maxP"], wi["szAfterPan"]["maxP"], "Sweet zone maxP must stay fixed on pan")
+        self.assertEqual(wi["szBefore"]["minY"], wi["szAfterFocus"]["minY"], "Sweet zone minY must stay fixed on zoom")
+        self.assertEqual(wi["szBefore"]["minY"], wi["szAfterPan"]["minY"], "Sweet zone minY must stay fixed on pan")
         self.assertGreaterEqual(wi["ttHintContrast"], 4.5, f".tt-hint light contrast failed: {wi['ttHintContrast']}")
         self.assertGreaterEqual(wi["greenSoftContrast"], 4.5, f"--green-ink on --card-soft light failed: {wi['greenSoftContrast']}")
         self.assertGreaterEqual(wi["amberSoftContrast"], 4.5, f"--amber-ink on --card-soft light failed: {wi['amberSoftContrast']}")

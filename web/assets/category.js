@@ -2314,69 +2314,90 @@ export function mountCategory(root, { slug, payload, methodology }) {
     lastChartBounds = {
       pad, plotW, plotH, W, H, minP, maxP, minY, maxY,
       rawMinP, rawMaxP, rawMinY, rawMaxY, xScale, yScale, xUnscale, yUnscale,
+      sweetZone: null,
     };
 
-    // Data-driven "Выгодная зона" (strictly when yAxis === "idx")
+    // Data-space "Выгодная зона" (strictly when yAxis === "idx", invariant to zoom/pan)
     let sweetZoneCount = 0;
     let sweetLabelRect = null;
     if (state.yAxis === "idx") {
-      let zoneAnchor = null;
-      if (sweetSpotItem) {
-        const sx = xScale(sweetSpotItem.p);
-        const sy = yScale(getYVal(sweetSpotItem));
-        if (sx >= pad.l && sx <= pad.l + plotW && sy >= pad.t && sy <= pad.t + plotH) {
-          zoneAnchor = { x: sx, y: sy };
-        }
-      }
-      if (!zoneAnchor && paretoList.length) {
-        const visPareto = paretoList
-          .map((d) => ({ x: xScale(d.p), y: yScale(getYVal(d)) }))
-          .filter((pt) => pt.x >= pad.l && pt.x <= pad.l + plotW && pt.y >= pad.t && pt.y <= pad.t + plotH);
-        if (visPareto.length) {
-          zoneAnchor = visPareto[Math.floor(visPareto.length / 2)];
-        }
-      }
-      if (zoneAnchor) {
+      const anchorItem = sweetSpotItem || (paretoList.length ? paretoList[Math.floor(paretoList.length / 2)] : null);
+      if (anchorItem) {
         const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-        let zx = clamp(zoneAnchor.x + Math.max(28, plotW * 0.08), pad.l + plotW * 0.24, pad.l + plotW * 0.72);
-        let zy = clamp(zoneAnchor.y + Math.max(24, plotH * 0.08), pad.t + plotH * 0.24, pad.t + plotH * 0.68);
-        if (zoneAnchor.x + 14 > zx && zoneAnchor.x < pad.l + plotW - 6) {
-          zx = Math.min(pad.l + plotW - 2, Math.max(zx, zoneAnchor.x + 18));
+        const rawLogMinP = Math.log10(Math.max(1, rawMinP));
+        const rawLogMaxP = Math.log10(Math.max(rawMinP + 1, rawMaxP));
+        const rawLogSpan = Math.max(1e-6, rawLogMaxP - rawLogMinP);
+        const rawYSpan = Math.max(1e-6, rawMaxY - rawMinY);
+        const uAnchor = (Math.log10(Math.max(1, anchorItem.p)) - rawLogMinP) / rawLogSpan;
+        const vAnchor = (rawMaxY - getYVal(anchorItem)) / rawYSpan;
+        let uEdge = clamp(uAnchor + 0.08, 0.24, 0.72);
+        let vEdge = clamp(vAnchor + 0.08, 0.24, 0.68);
+        if (uAnchor + 0.025 > uEdge && uAnchor < 0.99) {
+          uEdge = Math.min(0.99, Math.max(uEdge, uAnchor + 0.03));
         }
-        if (zoneAnchor.y + 14 > zy && zoneAnchor.y < pad.t + plotH - 6) {
-          zy = Math.min(pad.t + plotH - 2, Math.max(zy, zoneAnchor.y + 18));
+        if (vAnchor + 0.025 > vEdge && vAnchor < 0.99) {
+          vEdge = Math.min(0.99, Math.max(vEdge, vAnchor + 0.03));
         }
-        const zw = Math.max(10, zx - pad.l);
-        const zh = Math.max(10, zy - pad.t);
-        const cr = Math.min(20, zw * 0.16, zh * 0.16);
+        const zoneMaxP = Math.pow(10, rawLogMinP + uEdge * rawLogSpan);
+        const zoneMinY = rawMaxY - vEdge * rawYSpan;
+
         for (const d of filtered) {
-          const dx = xScale(d.p);
-          const dy = yScale(getYVal(d));
-          if (dx >= pad.l && dx <= zx && dy >= pad.t && dy <= zy) {
+          if (d.p <= zoneMaxP && getYVal(d) >= zoneMinY) {
             sweetZoneCount++;
           }
         }
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(pad.l, pad.t);
-        ctx.lineTo(zx, pad.t);
-        ctx.lineTo(zx, zy - cr);
-        ctx.quadraticCurveTo(zx, zy, zx - cr, zy);
-        ctx.lineTo(pad.l, zy);
-        ctx.closePath();
-        ctx.fillStyle = tv.sweetZone;
-        ctx.fill();
-        ctx.strokeStyle = tv.sweetZoneBorder;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.fillStyle = tv.sweetZoneInk;
-        ctx.font = `600 ${isNarrow ? 10.5 : 11}px ${tv.fontSans}`;
-        ctx.textAlign = "left";
-        const zLbl = `Выгодная зона · ${sweetZoneCount} ${pluralModels(sweetZoneCount)}`;
-        const zTw = ctx.measureText(zLbl).width;
-        sweetLabelRect = { bx: pad.l + 4, by: pad.t + 2, tw: zTw + 12, th: isNarrow ? 18 : 22 };
-        ctx.fillText(zLbl, pad.l + 8, pad.t + (isNarrow ? 14 : 18));
-        ctx.restore();
+        lastChartBounds.sweetZone = { maxP: zoneMaxP, minY: zoneMinY, count: sweetZoneCount };
+
+        const rawZx = xScale(zoneMaxP);
+        const rawZy = yScale(zoneMinY);
+        if (rawZx > pad.l && rawZy > pad.t) {
+          const drawZx = Math.min(pad.l + plotW + 24, rawZx);
+          const drawZy = Math.min(pad.t + plotH + 24, rawZy);
+          const cr = Math.min(20, Math.max(10, drawZx - pad.l) * 0.16, Math.max(10, drawZy - pad.t) * 0.16);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(pad.l, pad.t, plotW, plotH);
+          ctx.clip();
+
+          ctx.beginPath();
+          ctx.moveTo(pad.l - 1, pad.t - 1);
+          ctx.lineTo(drawZx, pad.t - 1);
+          ctx.lineTo(drawZx, drawZy - cr);
+          ctx.quadraticCurveTo(drawZx, drawZy, drawZx - cr, drawZy);
+          ctx.lineTo(pad.l - 1, drawZy);
+          ctx.closePath();
+          ctx.fillStyle = tv.sweetZone;
+          ctx.fill();
+          ctx.strokeStyle = tv.sweetZoneBorder;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          const visW = Math.min(pad.l + plotW, rawZx) - pad.l;
+          const visH = Math.min(pad.t + plotH, rawZy) - pad.t;
+          if (visH >= (isNarrow ? 20 : 24)) {
+            ctx.fillStyle = tv.sweetZoneInk;
+            ctx.font = `600 ${isNarrow ? 10.5 : 11}px ${tv.fontSans}`;
+            ctx.textAlign = "left";
+            const fullLbl = `Выгодная зона · ${sweetZoneCount} ${pluralModels(sweetZoneCount)}`;
+            const shortLbl = `Выгодная зона · ${sweetZoneCount}`;
+            const fullTw = ctx.measureText(fullLbl).width;
+            const shortTw = ctx.measureText(shortLbl).width;
+            let zLbl = "";
+            let zTw = 0;
+            if (visW >= fullTw + 14) {
+              zLbl = fullLbl;
+              zTw = fullTw;
+            } else if (visW >= shortTw + 14) {
+              zLbl = shortLbl;
+              zTw = shortTw;
+            }
+            if (zLbl) {
+              sweetLabelRect = { bx: pad.l + 4, by: pad.t + 2, tw: zTw + 12, th: isNarrow ? 18 : 22 };
+              ctx.fillText(zLbl, pad.l + 8, pad.t + (isNarrow ? 14 : 18));
+            }
+          }
+          ctx.restore();
+        }
       }
     }
     canvas.dataset.sweetCount = String(sweetZoneCount);
