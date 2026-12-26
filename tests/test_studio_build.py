@@ -147,6 +147,19 @@ class TestStudioBuild(unittest.TestCase):
         robots = (STUDIO_DIR / "robots.txt").read_text(encoding="utf-8")
         self.assertIn("User-agent:", robots)
 
+        # Deterministic content-hash cache busting across index.html and ES module imports
+        ver_m = re.search(r'/assets/app\.js\?v=([0-9a-f]{10})', index_html)
+        self.assertIsNotNone(ver_m, "studio/index.html missing ?v=<10-hex> on /assets/app.js")
+        ver = ver_m.group(1)
+        self.assertIn(f'/assets/theme.css?v={ver}', index_html)
+        self.assertIn(f'/assets/app.css?v={ver}', index_html)
+        self.assertIn(f'/assets/app.js?v={ver}', index_html)
+        built_app_js = (STUDIO_DIR / "assets" / "app.js").read_text(encoding="utf-8")
+        built_cat_js = (STUDIO_DIR / "assets" / "category.js").read_text(encoding="utf-8")
+        self.assertIn(f'import("./category.js?v={ver}")', built_app_js)
+        self.assertIn(f'from "./utils.js?v={ver}"', built_cat_js)
+        self.assertIn(f'from "./icons.js?v={ver}"', built_cat_js)
+
     def test_studio_files_are_world_readable(self):
         non_0644 = []
         for entry in sorted(STUDIO_DIR.rglob("*")):
@@ -881,6 +894,21 @@ class TestStudioBuild(unittest.TestCase):
                                 const resetHiddenAfterDbl = btnReset.hidden;
                                 const sweetAfterReset = Number(cv.dataset.sweetCount || '0');
 
+                                // Real box-drag zoom across the sweet zone while unzoomed
+                                const bx1 = cr.left + 80;
+                                const by1 = cr.top + 40;
+                                const bx2 = cr.left + cr.width * 0.45;
+                                const by2 = cr.top + cr.height * 0.45;
+                                cv.dispatchEvent(new PointerEvent('pointerdown', { clientX: bx1, clientY: by1, button: 0, pointerType: 'mouse', pointerId: 3, bubbles: true }));
+                                cv.dispatchEvent(new PointerEvent('pointermove', { clientX: bx2, clientY: by2, button: 0, pointerType: 'mouse', pointerId: 3, bubbles: true }));
+                                cv.dispatchEvent(new PointerEvent('pointerup', { clientX: bx2, clientY: by2, button: 0, pointerType: 'mouse', pointerId: 3, bubbles: true }));
+                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                                const zBox = st.zoomBox ? { ...st.zoomBox } : null;
+                                const sweetAfterBox = Number(cv.dataset.sweetCount || '0');
+                                const szAfterBox = dbg.getChartBounds()?.sweetZone ? { ...dbg.getChartBounds().sweetZone } : null;
+                                cv.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
                                 // WCAG AA contrast checks in Light theme
                                 const parseRgb = (str) => {
                                     const m = String(str || '').match(/rgba?\\(([^)]+)\\)/);
@@ -927,6 +955,7 @@ class TestStudioBuild(unittest.TestCase):
                                     legStore, hlAfterClick, hlAfterToggle,
                                     resetHiddenInit, z1, resetVisibleZoomed, z2, zAfterDbl, resetHiddenAfterDbl,
                                     sweetBefore, sweetAfterFocus, sweetAfterPan, sweetAfterReset,
+                                    zBox, sweetAfterBox, szAfterBox,
                                     szBefore, szAfterFocus, szAfterPan,
                                     ttHintContrast: Number(ratio(ttAcc, ttBg).toFixed(2)),
                                     greenSoftContrast: Number(ratio(greenInk, greenBg).toFixed(2)),
@@ -1245,6 +1274,11 @@ class TestStudioBuild(unittest.TestCase):
         self.assertEqual(wi["szBefore"]["maxP"], wi["szAfterPan"]["maxP"], "Sweet zone maxP must stay fixed on pan")
         self.assertEqual(wi["szBefore"]["minY"], wi["szAfterFocus"]["minY"], "Sweet zone minY must stay fixed on zoom")
         self.assertEqual(wi["szBefore"]["minY"], wi["szAfterPan"]["minY"], "Sweet zone minY must stay fixed on pan")
+        self.assertIsNotNone(wi["zBox"], "Box-drag zoom across sweet zone must activate zoomBox")
+        self.assertEqual(wi["sweetBefore"], wi["sweetAfterBox"], "Sweet zone count must NOT change on box-drag zoom")
+        self.assertIsNotNone(wi["szAfterBox"])
+        self.assertEqual(wi["szBefore"]["maxP"], wi["szAfterBox"]["maxP"], "Sweet zone maxP must stay fixed on box-drag zoom")
+        self.assertEqual(wi["szBefore"]["minY"], wi["szAfterBox"]["minY"], "Sweet zone minY must stay fixed on box-drag zoom")
         self.assertGreaterEqual(wi["ttHintContrast"], 4.5, f".tt-hint light contrast failed: {wi['ttHintContrast']}")
         self.assertGreaterEqual(wi["greenSoftContrast"], 4.5, f"--green-ink on --card-soft light failed: {wi['greenSoftContrast']}")
         self.assertGreaterEqual(wi["amberSoftContrast"], 4.5, f"--amber-ink on --card-soft light failed: {wi['amberSoftContrast']}")

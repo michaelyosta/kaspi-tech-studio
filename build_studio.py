@@ -270,7 +270,37 @@ def _atomic_write_json(path: Path, payload: object) -> int:
     return len(text.encode("utf-8"))
 
 
-def _sync_assets_dir(src_dir: Path, dst_dir: Path) -> int:
+def _compute_assets_version(assets_dir: Path) -> str:
+    """Compute a deterministic 10-char SHA-256 content hash over all non-hidden assets."""
+    hasher = hashlib.sha256()
+    for entry in sorted(assets_dir.rglob("*")):
+        if not entry.is_file():
+            continue
+        rel = entry.relative_to(assets_dir)
+        if any(part.startswith(".") or part == "__pycache__" for part in rel.parts):
+            continue
+        hasher.update(rel.as_posix().encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(entry.read_bytes())
+        hasher.update(b"\0")
+    return hasher.hexdigest()[:10]
+
+
+def _version_index_html(index_html: str, version: str) -> str:
+    """Append ?v=<version> to local /assets/*.css and /assets/*.js tags in built index.html."""
+    out = re.sub(r'(href="/assets/[^"?]+\.css)"', rf'\1?v={version}"', index_html)
+    out = re.sub(r'(src="/assets/[^"?]+\.js)"', rf'\1?v={version}"', out)
+    return out
+
+
+def _version_js_imports(js_text: str, version: str) -> str:
+    """Append shared ?v=<version> to relative ES module specifiers inside built JS assets."""
+    out = re.sub(r'(from\s+["\'])(\./[^"\'?]+\.js)(["\'])', rf'\1\2?v={version}\3', js_text)
+    out = re.sub(r'(import\(\s*["\'])(\./[^"\'?]+\.js)(["\']\s*\))', rf'\1\2?v={version}\3', out)
+    return out
+
+
+def _sync_assets_dir(src_dir: Path, dst_dir: Path, *, js_version: str | None = None) -> int:
     dst_dir.mkdir(parents=True, exist_ok=True)
     expected_rel: set[Path] = set()
     copied = 0
@@ -281,7 +311,11 @@ def _sync_assets_dir(src_dir: Path, dst_dir: Path) -> int:
         if any(part.startswith(".") or part == "__pycache__" for part in rel.parts):
             continue
         expected_rel.add(rel)
-        _atomic_copy_file(entry, dst_dir / rel)
+        if js_version and entry.suffix.lower() == ".js":
+            versioned = _version_js_imports(entry.read_text(encoding="utf-8"), js_version)
+            _atomic_write_text(dst_dir / rel, versioned)
+        else:
+            _atomic_copy_file(entry, dst_dir / rel)
         copied += 1
 
     for entry in sorted(dst_dir.rglob("*"), reverse=True):
@@ -1056,8 +1090,10 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
         raise FileNotFoundError(f"Missing SPA assets directory: {assets_src}")
 
     studio_path.mkdir(parents=True, exist_ok=True)
-    _atomic_copy_file(index_src, studio_path / "index.html")
-    asset_count = _sync_assets_dir(assets_src, studio_path / "assets")
+    asset_ver = _compute_assets_version(assets_src)
+    built_index_html = _version_index_html(index_src.read_text(encoding="utf-8"), asset_ver)
+    _atomic_write_text(studio_path / "index.html", built_index_html)
+    asset_count = _sync_assets_dir(assets_src, studio_path / "assets", js_version=asset_ver)
     functions_src = web_path / "functions"
     functions_count = 0
     if functions_src.is_dir():
@@ -1189,6 +1225,7 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
 
     manifest = {
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "asset_version": asset_ver,
         "category_count": len(categories_meta),
         "groups": CATEGORY_GROUPS,
         "totals": {
@@ -1207,13 +1244,12 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
     manifest_out = studio_path / "data" / "manifest.json"
     manifest_bytes = _atomic_write_json(manifest_out, manifest)
 
-    index_html_text = index_src.read_text(encoding="utf-8")
     _atomic_write_text(studio_path / "_redirects", _build_redirects_content(CATEGORY_SLUGS))
-    _atomic_write_text(studio_path / "_headers", build_headers_content(index_html_text))
+    _atomic_write_text(studio_path / "_headers", build_headers_content(built_index_html))
     _atomic_write_text(studio_path / "robots.txt", ROBOTS_CONTENT)
 
     print(
-        f"Built SPA Studio in {studio_path}: index.html + {asset_count} asset(s), "
+        f"Built SPA Studio in {studio_path}: index.html + {asset_count} asset(s) (v={asset_ver}), "
         f"{functions_count} function(s), "
         f"{len(built_slugs)} categories, manifest={manifest_bytes:,} bytes, "
         f"methodology={meth_bytes:,} bytes ({len(methodology_map)} slugs)"
