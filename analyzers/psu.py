@@ -261,10 +261,39 @@ def analyze_psu():
 
         # PSU Tier List lookup (normalize Cyrillic lookalike letters like PN750М -> PN750M!)
         tier_haystack = f"{brand} {title}".translate(_CYR_TO_LAT)
-        if cert == "Нет 80+" and not cert_raw and re.search(r"(?:deepcool|gamerstorm).*\bpn\d{3,4}[dm]\b", tier_haystack, re.I):
-            cert, score_eff = "80+ Gold", 86.0
-            flags.append("datasheet_corrected")
-            rec_aud("datasheet_corrected", title, price, "Серия DeepCool/GamerStorm PN-D/PN-M сертифицирована как 80+ Gold (отсутствует в карточке)")
+        cert_missing_like = cert_raw.strip().lower() in ("", "нет", "простой", "без сертификата", "отсутствует", "none", "no")
+        if cert == "Нет 80+" and cert_missing_like:
+            if re.search(r"corsair.*hx\d{3,4}i\b|(?:deepcool|gamerstorm).*\bpx\d{3,4}p\b", tier_haystack, re.I):
+                cert, score_eff = "80+ Platinum", 94.0
+                flags.append("datasheet_corrected")
+                rec_aud("datasheet_corrected", title, price, "Сертификат 80+ Platinum восстановлен по официальному даташиту серии")
+            elif re.search(
+                r"(?:deepcool|gamerstorm).*(?:\bpn\d{3,4}[dm]\b|\bpq\d{3,4}[gm]\b|\bpx\d{3,4}g\b)|"
+                r"corsair.*rm\d{3,4}[xe]\b|"
+                r"seasonic.*(?:focus\s*gx|vertex\s*gx)|"
+                r"super\s*flower.*leadex|"
+                r"msi.*(?:mpg\s*a\d{3,4}g|mag\s*a\d{3,4}gl)|"
+                r"be\s*quiet.*(?:pure\s*power\s*1[23]\s*m|straight\s*power\s*1[12])|"
+                r"1stplayer.*ngdp|"
+                r"(?:adata|xpg).*core\s*reactor|"
+                r"montech.*(?:titan\s*gold|century\s*(?:ii|g5))|"
+                r"thermaltake.*toughpower\s*gt\b|"
+                r"chieftec.*(?:core\s*\d{3,4}|powerup\s*\d{3,4})",
+                tier_haystack,
+                re.I,
+            ):
+                cert, score_eff = "80+ Gold", 86.0
+                flags.append("datasheet_corrected")
+                rec_aud("datasheet_corrected", title, price, "Сертификат 80+ Gold восстановлен по официальному даташиту Tier A/B серии")
+            elif re.search(
+                r"(?:deepcool|gamerstorm).*(?:\bpl\d{3,4}d\b|\bpk\d{3,4}d\b)|"
+                r"thermaltake.*smart\s*bm3\b",
+                tier_haystack,
+                re.I,
+            ):
+                cert, score_eff = "80+ Bronze", 64.0
+                flags.append("datasheet_corrected")
+                rec_aud("datasheet_corrected", title, price, "Сертификат 80+ Bronze восстановлен по официальному даташиту серии")
         if not is_mod and not is_non_mod_explicit and not mod_raw and re.search(r"lian\s*li.*\bsp(?:750|850|1000)p?\b", tier_haystack, re.I):
             is_mod = True
             flags.append("datasheet_corrected")
@@ -321,12 +350,33 @@ def analyze_psu():
         # 2. Power capacity (400W -> 1200W+)
         score_pow = round(float(np.clip((w_i - 350.0) / 850.0 * 100.0, 14.0, 100.0)), 1)
         # 3. 80 PLUS efficiency (score_eff)
-        # 4. ATX 3.0 / 3.1 & 12V-2x6 readiness
-        score_atx3 = 100.0 if is_atx31 else (90.0 if has_atx3 else (52.0 if (pcie_cnt and pcie_cnt >= 3) else 32.0))
-        # 5. Protections (OVP/UVP/SCP/OPP/OCP/OTP)
+        # 4. ATX 3.0 / 3.1 & actual 12V-2x6 / 12VHPWR connector presence
+        has_16pin_conn = bool(hpwr_raw and hpwr_raw not in ("нет", "false", "0")) or bool(
+            re.search(r"12v[\-\s]*2x6|12vhpwr|16[\-\s]*pin", full)
+        )
+        score_atx3 = (
+            100.0 if (is_atx31 and has_16pin_conn)
+            else (90.0 if (has_atx3 and has_16pin_conn)
+            else (72.0 if is_atx31
+            else (66.0 if has_atx3
+            else (52.0 if (pcie_cnt and pcie_cnt >= 3)
+            else 32.0))))
+        )
+        # 5. Protections — canonical 6-key set {ovp, uvp, scp, opp, ocp, otp} (no EN/RU double-counting!)
         p_low = prot_raw.lower()
-        p_cnt = sum(1 for k in ("ovp", "uvp", "scp", "opp", "ocp", "otp", "перенапр", "коротк", "перегруз", "перегрев", "понижен") if k in p_low)
-        score_prot = min(100.0, 42.0 + p_cnt * 11.0) if p_cnt else (88.0 if score_tier >= 85 else (70.0 if score_tier >= 65 else 35.0))
+        p_keys = set()
+        for key, pats in (
+            ("ovp", (r"\bovp\b", r"перенапр", r"повышен")),
+            ("uvp", (r"\buvp\b", r"понижен")),
+            ("scp", (r"\bscp\b", r"коротк")),
+            ("opp", (r"\bopp\b", r"\bolp\b", r"перегруз")),
+            ("ocp", (r"\bocp\b", r"сверхток", r"перегруз\w*\s+по\s+току", r"по току")),
+            ("otp", (r"\botp\b", r"перегрев")),
+        ):
+            if any(re.search(pat, p_low) for pat in pats):
+                p_keys.add(key)
+        p_cnt = len(p_keys)
+        score_prot = min(100.0, 34.0 + p_cnt * 11.0) if p_cnt else (84.0 if score_tier >= 85 else (66.0 if score_tier >= 65 else 35.0))
         # 6. Modularity & Connectors
         score_mod = (90.0 if is_mod else 46.0) + (10.0 if (cpu_cnt and cpu_cnt >= 2) else 0.0)
         score_mod = min(100.0, score_mod)

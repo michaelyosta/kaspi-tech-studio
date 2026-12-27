@@ -149,6 +149,59 @@ export function computeParetoFrontier(rows, xFn = (r) => r.p, yFn = (r) => r.idx
   return out;
 }
 
+function percentile(sortedVals, q) {
+  const n = sortedVals.length;
+  if (!n) return 0;
+  const pos = (n - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.min(n - 1, lo + 1);
+  return sortedVals[lo] + (sortedVals[hi] - sortedVals[lo]) * (pos - lo);
+}
+
+// Sweet Spot on the Pareto frontier. MUST mirror compute_sweet_spot() in build_studio.py exactly.
+export function computeSweetSpot(pareto, cleanAll) {
+  if (!Array.isArray(pareto) || !pareto.length) return null;
+  if (pareto.length === 1) return pareto[0];
+  let pool = pareto.filter((d) => d.cf === "high");
+  if (!pool.length) pool = pareto.filter((d) => d.cf !== "low");
+  if (!pool.length) pool = pareto.slice();
+  const ref = Array.isArray(cleanAll) && cleanAll.length >= 4 ? cleanAll : pareto;
+  const asc = (a, b) => a - b;
+  const idxSorted = ref.map((d) => Number(d.idx)).sort(asc);
+  const lpSorted = ref.map((d) => Math.log10(Math.max(10, d.p))).sort(asc);
+  const pSorted = ref.map((d) => Number(d.p)).sort(asc);
+  const iLo = percentile(idxSorted, 0.05);
+  const iHi = percentile(idxSorted, 0.95);
+  const pLo = percentile(lpSorted, 0.05);
+  const pHi = percentile(lpSorted, 0.95);
+  const iSpan = iHi - iLo > 1e-9 ? iHi - iLo : 1;
+  const pSpan = pHi - pLo > 1e-9 ? pHi - pLo : 1;
+  const p85 = percentile(pSorted, 0.85);
+  let maxParetoP = -Infinity;
+  for (const d of pareto) if (d.p > maxParetoP) maxParetoP = d.p;
+  let best = null;
+  let bestKey = null;
+  for (const d of pool) {
+    const lp = Math.log10(Math.max(10, d.p));
+    const normI = Math.min(1.15, Math.max(0, (d.idx - iLo) / iSpan));
+    const normP = Math.min(1.15, Math.max(0, (lp - pLo) / pSpan));
+    let knee = normI - 0.85 * normP;
+    if (pareto.length >= 4 && d.p === maxParetoP && d.p > p85) knee -= 0.12;
+    // higher knee, then cf high, lower price, higher idx, then id (deterministic)
+    const key = [Math.floor(knee * 1e9 + 0.5), d.cf === "high" ? 1 : 0, -d.p, d.idx];
+    let better = false;
+    if (!bestKey) better = true;
+    else {
+      for (let i = 0; i < 4; i++) {
+        if (key[i] !== bestKey[i]) { better = key[i] > bestKey[i]; break; }
+        if (i === 3 && String(d.id) < String(best.id)) better = true;
+      }
+    }
+    if (better) { best = d; bestKey = key; }
+  }
+  return best;
+}
+
 export function computeStoreParetos(rows, xFn = (r) => r.p, yFn = (r) => r.idx) {
   const combined = computeParetoFrontier(rows, xFn, yFn);
   const buckets = new Map();

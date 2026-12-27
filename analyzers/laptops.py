@@ -19,7 +19,7 @@ from .common import (
     summarize_availability,
 )
 
-LAPTOP_TIER1 = {"apple", "lenovo", "asus", "hp", "dell", "msi", "acer", "lg", "huawei", "microsoft", "gigabyte", "razer"}
+LAPTOP_TIER1 = {"apple", "lenovo", "asus", "hp", "dell", "msi", "acer", "lg", "huawei", "microsoft", "gigabyte", "razer", "aorus"}
 LAPTOP_TIER2 = {"honor", "xiaomi", "redmi", "realme", "honor", "tecno", "infinix", "maibenben", "thunderobot", "machenike", "ardor gaming", "dexp", "haier", "samsung", "fujitsu", "chuwi"}
 TRUSTED_LAPTOP_BRANDS = LAPTOP_TIER1 | LAPTOP_TIER2
 
@@ -46,11 +46,11 @@ def _score_cpu(model: str, cores: int | None, gen: str, has_npu: bool) -> float:
     gl = (gen or "").lower()
     if not ml:
         return 42.0
-    if any(k in ml for k in ("m4 max", "m3 max", "m2 max")):
+    if any(k in ml for k in ("m5 max", "m4 max", "m3 max", "m2 max")):
         return 100.0
-    if any(k in ml for k in ("m4 pro", "m3 pro", "m2 pro", "m1 max", "core ultra 9", "i9-149", "i9-139", "ryzen 9 9", "ryzen 9 8", "ryzen ai 9 hx 37")):
+    if any(k in ml for k in ("m5 pro", "m4 pro", "m3 pro", "m2 pro", "m1 max", "core ultra 9", "i9-149", "i9-139", "ryzen 9 9", "ryzen 9 8", "ryzen ai 9 hx 37")):
         return 95.0
-    if any(k in ml for k in ("m1 pro", "m4 ", "m4", "core ultra 7", "i9-129", "i7-147", "i7-146", "i7-137", "i7-136", "i7-127", "ryzen 9 7", "ryzen 7 8", "ryzen 7 250", "ryzen 7 253", "ryzen 7 7840", "ryzen 7 7735", "ryzen ai 9", "ryzen ai 7")):
+    if any(k in ml for k in ("m1 pro", "m5", "m4 ", "m4", "core ultra 7", "i9-129", "i7-147", "i7-146", "i7-137", "i7-136", "i7-127", "ryzen 9 7", "ryzen 7 8", "ryzen 7 250", "ryzen 7 253", "ryzen 7 7840", "ryzen 7 7735", "ryzen ai 9", "ryzen ai 7")):
         sc = 86.0 if ("pro" in ml or "ultra 7" in ml or "147" in ml or "137" in ml or "ryzen 9" in ml) else 80.0
         return min(98.0, sc + (3.0 if has_npu else 0.0))
     if any(k in ml for k in ("m3", "m2", "a18 pro", "core ultra 5", "i7-135", "i7-126", "i7-125", "i5-14", "i5-135", "i5-134", "i5-125", "i5-124", "ryzen 7 7", "ryzen 7 6", "ryzen 7 58", "ryzen 7 57", "ryzen 5 8", "ryzen 5 7640", "ryzen 5 7535", "snapdragon x elite")):
@@ -78,10 +78,44 @@ def _score_cpu(model: str, cores: int | None, gen: str, has_npu: bool) -> float:
     return 44.0
 
 
+_DISCRETE_GPU_RE = re.compile(
+    r"\b(?:"
+    r"rtx\s*pro\s*\d{3,4}(?:\s*(?:blackwell|ada))?"
+    r"|rtx\s*a\d{3,4}"
+    r"|rtx\s*\d{3,4}(?:\s*(?:ti|super))?(?:\s*ada)?"
+    r"|gtx\s*\d{3,4}(?:\s*ti)?"
+    r"|rx\s*\d{4}[a-z]{0,2}(?:\s*xt)?"
+    r"|arc\s*(?:pro\s*)?[ab]\d{3}m?"
+    r"|mx\s*\d{3}"
+    r")\b",
+    re.I,
+)
+
+
+def _detect_discrete_gpu(*texts: str) -> str:
+    """Normalized discrete GPU name (RTX/GTX/RX/Arc/MX) found in the first matching text, else ''."""
+    for t in texts:
+        m = _DISCRETE_GPU_RE.search(t or "")
+        if m:
+            g = re.sub(r"\s+", " ", m.group(0)).strip()
+            g = re.sub(r"^(rtx|gtx|rx|mx)(?=\d)", r"\1 ", g, flags=re.I)
+            parts = []
+            for w in g.split(" "):
+                wl = w.lower()
+                parts.append(w.upper() if wl in ("rtx", "gtx", "rx", "mx", "super", "xt", "arc") and wl != "arc" else ("Arc" if wl == "arc" else (w.capitalize() if wl in ("ti", "ada", "blackwell", "pro") else w.upper() if re.match(r"^[a-z]\d", wl) else w)))
+            g = " ".join(parts)
+            return g
+    return ""
+
+
 def _score_gpu(disc: str, igpu: str, vram_gb: float | None, tgp_w: float | None, gpu_kind: str) -> tuple[float, bool]:
     dl = (disc or "").lower().strip()
     il = (igpu or "").lower().strip()
-    has_disc = bool(dl and dl not in ("нет", "none", "-") and "дискрет" in (gpu_kind or "").lower())
+    has_disc = bool(
+        dl
+        and dl not in ("нет", "none", "-")
+        and ("дискрет" in (gpu_kind or "").lower() or _DISCRETE_GPU_RE.search(dl))
+    )
     if has_disc:
         base = 58.0
         if "5090" in dl:
@@ -102,6 +136,12 @@ def _score_gpu(disc: str, igpu: str, vram_gb: float | None, tgp_w: float | None,
             base = 64.0
         elif "3050" in dl or "2050" in dl or "1650" in dl or "1660" in dl:
             base = 54.0 if "3050" in dl else (48.0 if "1660" in dl else 44.0)
+        elif "rx 9070" in dl:
+            base = 86.0
+        elif "rx 9060" in dl or "rx 7700" in dl or "rx 7800" in dl:
+            base = 76.0
+        elif "arc a" in dl or "arc b" in dl:
+            base = 44.0
         elif "mx" in dl:
             base = 38.0
         if vram_gb and vram_gb >= 12:
@@ -115,13 +155,13 @@ def _score_gpu(disc: str, igpu: str, vram_gb: float | None, tgp_w: float | None,
         return round(float(np.clip(base, 32.0, 100.0)), 1), True
 
     # Integrated GPU honesty
-    if any(k in il for k in ("m4 max", "m3 max", "m2 max")):
+    if any(k in il for k in ("m5 max", "m4 max", "m3 max", "m2 max")):
         return 80.0, False
-    if any(k in il for k in ("m4 pro", "m3 pro", "m2 pro", "m1 max", "radeon 890m", "radeon 880m", "8060s", "8050s")):
+    if any(k in il for k in ("m5 pro", "m4 pro", "m3 pro", "m2 pro", "m1 max", "radeon 890m", "radeon 880m", "8060s", "8050s")):
         return 68.0, False
     if any(k in il for k in ("m1 pro", "radeon 780m", "radeon 760m", "arc 140v", "arc 130v", "arc 140t", "intel arc")):
         return 54.0, False
-    if any(k in il for k in ("m4", "m3", "m2", "m1", "a18 pro", "radeon 680m", "radeon 660m", "iris xe", "adreno x1")):
+    if any(k in il for k in ("m5", "m4", "m3", "m2", "m1", "a18 pro", "radeon 680m", "radeon 660m", "iris xe", "adreno x1")):
         return 40.0, False
     if any(k in il for k in ("radeon graphics", "vega", "uhd")):
         return 28.0, False
@@ -145,6 +185,8 @@ def _score_ram(ram_gb: int | None, ram_type: str, slots_raw: str, free_slots: st
         sc = 34.0
     else:
         sc = 18.0
+    if ram_gb <= 8:
+        sc -= 8.0  # soft penalty: <=8 GB is a real bottleneck for modern laptops
     rt = (ram_type or "").lower()
     if "lpddr5x" in rt:
         sc += 8.0
@@ -264,7 +306,7 @@ def _score_battery_portability(bat_raw: str, weight_kg: float | None, is_gaming:
     if wh > 0:
         bat_sc = float(np.clip((wh - 30.0) / (95.0 - 30.0) * 78.0 + 22.0, 20.0, 100.0))
     else:
-        bat_sc = 42.0
+        bat_sc = 18.0  # unknown capacity: below the 30 Wh floor score (22)
 
     if weight_kg and weight_kg > 0:
         if weight_kg <= 1.25:
@@ -404,6 +446,7 @@ def analyze_laptops() -> None:
                 cpu_model = f"{cpu_line} {cpu_model_raw}".strip()
         else:
             cpu_model = cpu_model_raw or cpu_line
+        cpu_model = re.sub(r"(?i)\buitra\b", "Ultra", cpu_model or "")
         if "83q700d1kh" in title.lower():
             cpu_model = re.sub(r"\bryzen\s*7\s*253\b", "Ryzen 7 250", cpu_model, flags=re.I)
         cores = int(round(parse_num(gspec(r, "Общее количество ядер", "Количество ядер")) or 0)) or None
@@ -412,9 +455,19 @@ def analyze_laptops() -> None:
 
         gpu_kind = gspec(r, "Вид графического ускорителя")
         disc_gpu = gspec(r, "Модель дискретной видеокарты")
+        if not disc_gpu or not _DISCRETE_GPU_RE.search(disc_gpu):
+            # Sulpak / Technodom: GPU lives in other spec keys or only in the title
+            alt_gpu = gspec(r, "Модель видеокарты", "Модель видеоадаптера", "Видеокарта", "Видеоадаптер")
+            found = _detect_discrete_gpu(disc_gpu, alt_gpu, str(r.get("gpu_name") or ""), title)
+            if found:
+                disc_gpu = alt_gpu if (alt_gpu and _DISCRETE_GPU_RE.search(alt_gpu)) else found
         igpu = gspec(r, "Модель встроенной видеокарты", "Интегрированная в процессор графика")
         vram_gb = parse_num(gspec(r, "Объем видеопамяти"))
         tgp_w = parse_num(gspec(r, "Максимальное энергопотребление"))
+        if not vram_gb and disc_gpu:
+            mv = re.search(r"(\d{1,2})\s*(?:gb|гб)\b", disc_gpu, re.I) or re.search(r"\b(?:rtx|gtx|rx)\s*\w+[^,(]*?\b(\d{1,2})\s*(?:gb|гб)\b", title, re.I)
+            if mv:
+                vram_gb = float(mv.group(1))
 
         ram_val = parse_num(gspec(r, "Объем оперативной памяти"))
         ram_gb = int(round(ram_val)) if ram_val else None
@@ -424,7 +477,7 @@ def analyze_laptops() -> None:
 
         ssd_raw_str = gspec(r, "Общий объем твердотельных накопителей (SSD)", "Объем SSD накопителя", "Тип и объем накопителя", "Твердотельный накопитель")
         ssd_val = parse_num(ssd_raw_str)
-        if ssd_val and re.search(r"\b(?:tb|тб)\b", ssd_raw_str, re.I) and ssd_val <= 16:
+        if ssd_val and re.search(r"\b\d+(?:[.,]\d+)?\s*(?:tb|тб)\b", ssd_raw_str, re.I) and ssd_val <= 16:
             ssd_val *= 1024
         ssd_gb = int(round(ssd_val)) if ssd_val else None
         ssd_type = gspec(r, "Тип SSD диска", "Тип накопителя")

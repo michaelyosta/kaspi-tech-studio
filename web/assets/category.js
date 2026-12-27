@@ -14,6 +14,7 @@ import {
   getStoreMeta,
   discountPct,
   computeStoreParetos,
+  computeSweetSpot,
   computePeerVerdict,
   renderRadarSvg,
 } from "./utils.js";
@@ -905,10 +906,49 @@ export function mountCategory(root, { slug, payload, methodology }) {
     return { hw: state.weights.map((w) => (w / sum) * hwFrac), tr: state.trustWeight / 100 };
   }
 
+  function computeReviewNeutralDelta() {
+    // Store-fair trust: stores whose reviews were never scraped (zero records with rev > 0) get the clean
+    // median review contribution of stores that DO have reviews, capped so they never beat well-reviewed ones.
+    const byStore = new Map();
+    for (const d of RAW_DATA) {
+      if (!d.main || d.susp || d.dup) continue;
+      const st = d.st || "Kaspi.kz";
+      const e = byStore.get(st) || { n: 0, withRev: 0 };
+      e.n += 1;
+      if ((Number(d.rev) || 0) > 0) e.withRev += 1;
+      byStore.set(st, e);
+    }
+    const blind = new Set();
+    for (const [st, e] of byStore) if (e.n > 0 && e.withRev === 0) blind.add(st);
+    if (!blind.size || blind.size === byStore.size) return { blind: new Set(), delta: 0 };
+    const contribs = [];
+    for (const d of RAW_DATA) {
+      if (!d.main || d.susp || d.dup || blind.has(d.st || "Kaspi.kz")) continue;
+      const rv = Number(d.rev) || 0;
+      if (rv > 0) contribs.push(Math.min(1, Math.log10(rv + 1) / Math.log10(250)) * 48);
+    }
+    if (!contribs.length) return { blind: new Set(), delta: 0 };
+    contribs.sort((a, b) => a - b);
+    const mid = contribs.length >> 1;
+    const median = contribs.length % 2 ? contribs[mid] : (contribs[mid - 1] + contribs[mid]) / 2;
+    return { blind, delta: Math.max(0, Math.min(24, median)) };
+  }
+
   function recomputeScores() {
     const { hw, tr } = getNormalizedWeights();
+    const neutral = state.trustWeight > 0 ? computeReviewNeutralDelta() : { blind: new Set(), delta: 0 };
     computed = RAW_DATA.map((d) => {
-      let idx = (d.tr || 0) * tr;
+      let trEff = d.tr || 0;
+      if (
+        neutral.delta > 0 &&
+        neutral.blind.has(d.st || "Kaspi.kz") &&
+        !(Number(d.rev) > 0) &&
+        !d.susp &&
+        !(Array.isArray(d.fl) && d.fl.some((f) => /scam|replica|fake|danger|spam|trap|incomplete|non_pc_board/.test(String(f))))
+      ) {
+        trEff = Math.max(0, Math.min(100, trEff + neutral.delta));
+      }
+      let idx = trEff * tr;
       const scores = Array.isArray(d.s) ? d.s : [];
       for (let i = 0; i < 8; i++) idx += (scores[i] || 0) * (hw[i] || 0);
       return { ...d, idx: Math.round(idx * 100) / 100, pareto: false, deltaP: 0 };
@@ -2267,26 +2307,7 @@ export function mountCategory(root, { slug, payload, methodology }) {
       }
     }
 
-    sweetSpotItem = null;
-    if (paretoList.length >= 2) {
-      const lps = paretoList.map((d) => Math.log10(Math.max(10, d.p)));
-      const idxs = paretoList.map((d) => d.idx);
-      const minLP = Math.min(...lps);
-      const maxLP = Math.max(...lps);
-      const minI = Math.min(...idxs);
-      const maxI = Math.max(...idxs);
-      let bestKnee = -999;
-      for (let i = 0; i < paretoList.length; i++) {
-        const d = paretoList[i];
-        const normP = maxLP > minLP ? (lps[i] - minLP) / (maxLP - minLP) : 0;
-        const normI = maxI > minI ? (idxs[i] - minI) / (maxI - minI) : 1;
-        const revBonus = d.rev >= 15 ? 0.06 : (d.rev >= 4 ? 0.03 : 0);
-        const knee = normI - 0.72 * normP + revBonus;
-        if (knee > bestKnee) { bestKnee = knee; sweetSpotItem = d; }
-      }
-    } else if (paretoList.length === 1) {
-      sweetSpotItem = paretoList[0];
-    }
+    sweetSpotItem = computeSweetSpot(paretoList, filtered);
 
     state.page = 1;
     $("favCount").textContent = state.favorites.size;
@@ -3537,16 +3558,38 @@ export function mountCategory(root, { slug, payload, methodology }) {
     });
   }
 
+  // Scale-invariant value: residual of idx above the OLS price-quality trend idx ~ b * log10(price).
+  function getValueEffSlope() {
+    const n = filtered.length;
+    if (n < 2) return 8;
+    let sx = 0, sy = 0;
+    for (const d of filtered) { sx += Math.log10(Math.max(10, d.p)); sy += d.idx; }
+    const mx = sx / n, my = sy / n;
+    let num = 0, denom = 0;
+    for (const d of filtered) {
+      const dx = Math.log10(Math.max(10, d.p)) - mx;
+      num += dx * (d.idx - my);
+      denom += dx * dx;
+    }
+    const slope = denom <= 1e-6 ? 0 : num / denom;
+    return Math.max(8, Math.min(45, slope));
+  }
+
   function getSortedList() {
     const list = [...filtered];
     const dir = state.sortDir === "asc" ? 1 : -1;
+    const ve = state.sortBy === "value_desc" ? getValueEffSlope() : 8;
     list.sort((a, b) => {
       switch (state.sortBy) {
         case "pareto_first":
           if (a.pareto !== b.pareto) return a.pareto ? -1 : 1;
           return a.p - b.p || b.idx - a.idx;
         case "idx_desc": return b.idx - a.idx || a.p - b.p;
-        case "value_desc": return (b.idx / Math.log10(Math.max(10, b.p))) - (a.idx / Math.log10(Math.max(10, a.p)));
+        case "value_desc": {
+          const ra = a.idx - ve * Math.log10(Math.max(10, a.p));
+          const rb = b.idx - ve * Math.log10(Math.max(10, b.p));
+          return rb - ra || a.p - b.p || b.idx - a.idx;
+        }
         case "price_asc": return a.p - b.p || b.idx - a.idx;
         case "rev_desc": return b.rev - a.rev || b.idx - a.idx;
         case "tr_desc": return b.tr - a.tr || b.idx - a.idx;

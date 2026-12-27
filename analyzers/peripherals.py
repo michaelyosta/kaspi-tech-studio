@@ -31,7 +31,8 @@ MOUSE_SENSOR_DB = [
     (r"paw\s*3395|\b3395\b|paw\s*3399|\b3399\b", 93, "PAW3395"),
     (r"hero\s*25k|\bhero\b|focus\+|truemove\s*pro|darkfield", 89, "HERO / Darkfield"),
     (r"paw\s*3370|\b3370\b|pmw\s*3389|\b3389\b|aimpoint|truemove\s*air", 84, "PAW3370 / 3389"),
-    (r"paw\s*3311|\b3311\b|pmw\s*3360|\b3360\b|paw\s*3335|\b3335\b|mercury", 77, "PAW3311 / 3360"),
+    (r"paw\s*3311|\b3311\b|pmw\s*3360|\b3360\b|paw\s*3335|\b3335\b", 77, "PAW3311 / 3360"),
+    (r"\bmercury\b", 74, "Mercury 8K"),
     (r"paw\s*3325|\b3325\b|pmw\s*3327|\b3327\b|pmw\s*3330|\b3330\b|truemove\s*core", 68, "PAW3325 / 3327"),
     (r"paw\s*3328|a3050|pmw\s*3310|a725|a825", 56, "Бюджетный игровой"),
 ]
@@ -39,7 +40,8 @@ MOUSE_SENSOR_DB = [
 KNOWN_MICE_RESCUE = [
     (r"logitech.*(superlight\s*2|g\s*pro\s*x\s*2|g502\s*x|g309)", 98, "HERO 2", 60),
     (r"razer.*(viper\s*v3\s*pro|deathadder\s*v3\s*pro|deathadder\s*v4|basilisk\s*v3\s*pro)", 98, "Focus Pro 30K/35K", 58),
-    (r"scyrox\s*v[68]|beast\s*x|maya\s*x|atk\s*(f1|x1)\s*(pro|ultra|extreme)|mchose\s*l7\s*(ultra|pro)|mchose\s*a7\s*ultra", 99, "PAW3950", 45),
+    (r"scyrox\s*v[68]|beast\s*x|maya\s*x|atk\s*(f1|x1)\s*(pro|ultra|extreme)|mchose\s*l7\s*(ultra|pro)|mchose\s*a7\s*ultra|attack\s*shark\s*rs\s*3\b", 99, "PAW3950", 45),
+    (r"asus.*(?:harpe\s*(?:ii|2)\s*ace|keris\s*(?:ii|2))|harpe\s*(?:ii|2)\s*ace|keris\s*(?:ii|2)", 98, "ROG AimPoint Pro", 54),
     (r"lamzu\s*(atlantis|thorn|maya)|pulsar\s*x2|vxe\s*r1\s*pro|vgn\s*dragonfly|zaopin\s*z[12]|darmoshark\s*m3|ajazz\s*aj159(?!\s*(?:nl\b|p\b))|aj179|mchose\s*a5|mchose\s*a7\s*pro|attack\s*shark\s*x3\b", 92, "PAW3395", 52),
     (r"attack\s*shark\s*x11|vxe\s*r1\s*se|ajazz\s*aj159\s*(?:nl|p)\b", 78, "PAW3311", 59),
     (r"logitech.*(mx\s*master\s*[34]|mx\s*anywhere\s*3)", 86, "Darkfield 8K", 141),
@@ -149,7 +151,7 @@ def analyze_mice():
                     sensor_sc = 40.0
                     sensor_lbl = f"{int(dpi)} DPI"
             else:
-                sensor_sc = 42.0
+                sensor_sc = 34.0
                 sensor_lbl = stype[:18] if stype else "Оптическая"
 
         # Polling rate detection (8K / 4K / 2K / 1K)
@@ -177,7 +179,7 @@ def analyze_mice():
             else:
                 score_weight = max(32.0, round(49.0 - (wt - 115.0) * 0.3, 1))
         else:
-            score_weight = 58.0
+            score_weight = 46.0
 
         # Connection (Tri-mode / 2.4G / BT / Wired) — never match bare "usb" (USB-C charging cables!) as 2.4GHz dongle!
         is_wl = "беспровод" in conn.lower() or "комбинир" in conn.lower() or any(k in full for k in ("wireless", "2.4", "bluetooth", "радиоканал", "lightspeed", "hyperspeed"))
@@ -204,10 +206,12 @@ def analyze_mice():
         ))
         if has_opt_sw:
             score_sw = 95.0
-        elif any(k in sw_hay for k in ("kailh", "huano", "omron", "ttc", "бесшумн", "silent")):
+        elif any(k in sw_hay for k in ("kailh", "huano", "omron", "ttc")):
             score_sw = 82.0
         elif sensor_sc >= 88:
             score_sw = 80.0
+        elif any(k in sw_hay for k in ("бесшумн", "silent")):
+            score_sw = 58.0
         else:
             score_sw = 52.0
 
@@ -219,7 +223,7 @@ def analyze_mice():
         elif any(k in power.lower() for k in ("aa", "aaa", "батарейк")):
             score_bat = 62.0
         else:
-            score_bat = 70.0
+            score_bat = 56.0
 
         # Ergonomics & productivity features
         score_ergo = 50.0
@@ -424,8 +428,9 @@ def analyze_keyboards():
             or bool(re.search(r"\+\s*(?:мыш|коврик)|в\s+комплекте.{0,25}мыш|мыш\w*.{0,20}в\s+комплекте", t_add_low))
         )
         is_acc = (
-            any(k in t_low for k in ("кейкап", "keycap", "свитч", "переключател", "нумпад", "numpad", "цифровой блок", "чехол-клавиатура", "чехол с клавиатур"))
+            any(k in t_low for k in ("кейкап", "keycap", "свитч", "переключател", "нумпад", "numpad", "цифровой блок", "чехол-клавиатура", "чехол с клавиатур", "unifying receiver", "nano receiver"))
             or ktype.strip().lower() in ("цифровой блок", "подставка")
+            or bool(re.search(r"^(?:usb[\s\-]?)?(?:ресивер|при[её]мник|донгл|receiver|dongle)\b|\b(?:при[её]мник|ресивер|донгл)\s+(?:для|logitech|unifying|bolt)", t_low))
             or (
                 bool(re.search(r"(?:подставка|упор)\s+(?:под|для)\s+(?:запяст|рук)", t_low))
                 and not bool(re.search(r"клавиатур\w*.*(?:подставк|упор)", t_low))
@@ -444,14 +449,36 @@ def analyze_keyboards():
 
         # Switch class detection (Hall Effect Magnetic > Custom Mech > Standard Mech > Scissor > Membrane)
         is_semi_mech = bool(re.search(r"полумехан|мембранно[\-\s]*механич|механико[\-\s]*мембран|plunger|mem-?chanical", full))
-        is_membrane_type = "мембран" in ktype.lower()
-        is_he = (not is_semi_mech) and (not is_membrane_type) and bool(re.search(
+        t_sw_hay = f"{title} | {sw_raw} | {add}".lower()
+        explicit_he_override = (not is_semi_mech) and bool(re.search(
             r"магнит\w*\s+(?:переключат|свитч|клавиш|датчик|эффект|клавиатур)|"
             r"magnetic\s*(?:switch|hall|gaming|keyboard)|hall\s*effect|\bhe\b|rapid\s*trigger|"
-            r"wooting|drunkdeer|mad60|mad68|win60|win68|hero\s*68|ace\s*60|ace\s*68|jet\s*75|"
-            r"apex\s*pro|huntsman\s*v3|atk68|rs7|made68|made84",
-            full,
+            r"wooting|drunkdeer|mad60|mad68|win60|win68|hero\s*68|hero\s*75|r86\s*he|"
+            r"ace\s*60|ace\s*68|jet\s*75|apex\s*pro|huntsman\s*v3|atk68|rs7|made68|made84",
+            t_sw_hay,
         ))
+        explicit_mech_override = (not is_semi_mech) and (
+            explicit_he_override
+            or bool(re.search(
+                r"\b(?:red|blue|black|brown|yellow|silver|purple|green)\s+switch|"
+                r"\bducky\b|tesla\s*tkl|"
+                r"leobog|reaper|graywood|ktt|gateron|akko|hmx|ttc|kailh|holy\s*panda|"
+                r"aula\s*f\d|ajazz\s*ak|rainy\s*75|hi75|monsgeek|nuphy|keychron|lofree|"
+                r"epomaker|cidoo|yunzii|weikav|furycube|dark\s*project|varmilo|leopold",
+                t_sw_hay,
+            ))
+        )
+        is_membrane_type = ("мембран" in ktype.lower()) and not explicit_mech_override
+        is_he = (not is_semi_mech) and (not is_membrane_type) and (
+            explicit_he_override
+            or bool(re.search(
+                r"магнит\w*\s+(?:переключат|свитч|клавиш|датчик|эффект|клавиатур)|"
+                r"magnetic\s*(?:switch|hall|gaming|keyboard)|hall\s*effect|\bhe\b|rapid\s*trigger|"
+                r"wooting|drunkdeer|mad60|mad68|win60|win68|hero\s*68|hero\s*75|r86\s*he|"
+                r"ace\s*60|ace\s*68|jet\s*75|apex\s*pro|huntsman\s*v3|atk68|rs7|made68|made84",
+                full,
+            ))
+        )
         sw_kb_hay = f"{title} | {ktype} | {sw_raw} | {add}".lower()
         is_opt = (
             (not is_membrane_type)
@@ -466,10 +493,17 @@ def analyze_keyboards():
         is_custom_mech = (not is_semi_mech) and (not is_membrane_type) and bool(re.search(r"leobog|reaper|graywood|ktt|gateron|akko|hmx|ttc|kailh|holy\s*panda|aula\s*f\d|ajazz\s*ak|rainy\s*75|hi75|monsgeek|nuphy|keychron|lofree|epomaker|cidoo|yunzii|weikav|furycube|dark\s*project|varmilo|leopold|gasket", full))
         is_mech = (not is_semi_mech) and (
             ("механич" in ktype.lower() and not is_membrane_type)
+            or explicit_mech_override
             or is_custom_mech or is_he or is_opt
             or (bool(sw_raw) and not is_membrane_type and "мембран" not in sw_raw.lower() and "ножнич" not in sw_raw.lower())
         )
-        is_scissor = "ножнич" in ktype.lower() or "mx keys" in t_low or "magic keyboard" in t_low or (low_prof and not is_mech)
+        is_scissor = (
+            "ножнич" in ktype.lower()
+            or "ножнич" in t_low
+            or "scissor" in full
+            or "mx keys" in t_low
+            or "magic keyboard" in t_low
+        )
 
         if is_he:
             grp, score_sw = "Магнитная (HE)", 98.0
@@ -489,8 +523,8 @@ def analyze_keyboards():
 
         # Customizability (Hot-Swap / Gasket / PBT / Noise damp)
         has_hotswap = (hs_raw in ("есть", "да", "true")) or bool(re.search(r"hot[\s\-]?swap|хот[\s\-]?свап|горяч\w*\s+замен", full)) or is_custom_mech or is_he
-        has_gasket = (damp_raw in ("есть", "да", "true")) or bool(re.search(r"gasket|гаскет|шумоизоляц|poron|aula\s*f\d|rainy|hi75|ak820\s*pro|keychron\s*[qv]", full))
-        has_pbt = "pbt" in full or is_custom_mech
+        has_gasket = (damp_raw in ("есть", "да", "true")) or bool(re.search(r"gasket|гаскет|шумоизоляц|poron|aula\s*f\d|rainy|hi75|ak820\s*pro|keychron\s*[qv]|wooting\s*80\s*he", full))
+        has_pbt = "pbt" in full or is_custom_mech or bool(re.search(r"wooting\s*80\s*he", full))
         score_custom = 25.0
         if has_hotswap:
             score_custom += 32.0
@@ -515,8 +549,8 @@ def analyze_keyboards():
         else:
             conn_lbl, score_conn = "Проводная USB", 54.0
 
-        # Form factor & RU layout (75% is 72..85 keys; TKL 80% starts at 86 keys; word-bounded RU!)
-        has_ru = "рус" in layout.lower() or "кирилл" in full or bool(re.search(r"\bru\b|ru[/\-]en|en[/\-]ru", t_low))
+        # Form factor & RU layout (75% is 72..85 keys; TKL 80% starts at 86 keys; guard -RU SKU suffixes!)
+        has_ru = "рус" in layout.lower() or "кирилл" in full or bool(re.search(r"(?<![a-z0-9\-_])ru(?![a-z0-9\-_])|ru[/\-]en|en[/\-]ru", t_low))
         if keys:
             ff = "100% Full" if keys >= 96 else ("TKL 80%" if keys >= 86 else ("75%" if keys >= 72 else ("65%" if keys >= 65 else "60%")))
         elif numpad:
@@ -545,9 +579,27 @@ def analyze_keyboards():
         else:
             score_bat = 56.0
 
-        # Gaming speed (HE Rapid Trigger / 8K polling)
-        is_8k = bool(re.search(r"8000\s*(?:hz|гц)|\b8k\b", full))
-        score_game = 100.0 if (is_he and is_8k) else (94.0 if is_he else (86.0 if is_opt else (76.0 if is_8k else (68.0 if is_mech else 32.0))))
+        # Gaming speed (HE Rapid Trigger / 8K polling — decoupled from bare switch type)
+        is_8k = bool(re.search(r"8000\s*(?:hz|гц)|\b8k\b|wooting\s*80\s*he", full))
+        has_rt = bool(re.search(r"rapid\s*trigger|рапид\s*триггер|snap\s*tap|socd|0[.,]1\s*мм|0[.,]0[1245]\s*мм|wooting|apex\s*pro|huntsman\s*v3", full))
+        if is_he and is_8k and has_rt:
+            score_game = 100.0
+        elif is_he and is_8k:
+            score_game = 96.0
+        elif is_he and has_rt:
+            score_game = 92.0
+        elif is_he:
+            score_game = 84.0
+        elif is_opt and is_8k:
+            score_game = 88.0
+        elif is_opt:
+            score_game = 80.0
+        elif is_8k:
+            score_game = 78.0
+        elif is_mech:
+            score_game = 68.0
+        else:
+            score_game = 32.0
 
         # Build / materials (CNC alu, weight, knob/screen)
         has_alu = any(k in full for k in ("алюмин", "cnc", "металл", "aluminum", "rainy 75", "hi75", "keychron q", "monsgeek m"))
@@ -846,18 +898,26 @@ def analyze_headphones():
             audit_c["accessories_separated"] += 1
 
         is_wl = "беспровод" in conn.lower() or "радиоканал" in conn.lower() or "bluetooth" in full or "tws" in full or "2.4" in full or "airpods max" in t_low
+        is_wired_studio_non_anc = bool(re.search(
+            r"dt\s*(?:770|880|990|700|900|1990)|hd\s*25\b|hd\s*(?:560|600|650|660|800)|"
+            r"ath-m(?:20|30|40|50)x|cloud\s*stinger\s*2\s*wired",
+            t_low,
+        ))
         anc_raw_low = anc_raw.strip().lower()
         known_anc_model = bool(re.search(
             r"airpods\s*(?:pro|max|4\s*active)|wh-1000xm|wf-1000xm|"
-            r"quietcomfort|qc\s*ultra|momentum\s*[34]|freebuds\s*pro|enco\s*buds\s*3\s*pro|"
-            r"cmf\s*buds\s*2\s*pro|redmi\s*buds\s*[3456]\s*pro|buds\s*[23]\s*pro|buds3\s*pro|"
+            r"quietcomfort|qc\s*ultra|momentum\s*[34]|freebuds\s*pro|"
+            r"cmf\s*buds\s*2\s*pro|redmi\s*buds\s*[3456]\s*pro|"
+            r"(?:samsung|galaxy)[\w\s\-]{0,20}(?:buds\s*[23]\s*pro|buds3\s*pro)|"
             r"space\s*(?:q45|one)|liberty\s*4|wh950nb",
             t_low,
         ))
-        if anc_raw_low in ("true", "да", "есть"):
+        if (not is_wl) and (is_wired_studio_non_anc or "arctis nova pro" in t_low):
+            has_anc = False
+        elif anc_raw_low in ("true", "да", "есть"):
             has_anc = True
         elif anc_raw_low in ("false", "нет", "0", "no", "отсутствует"):
-            if known_anc_model and "arctis nova pro" not in t_low:
+            if is_wl and known_anc_model and "arctis nova pro" not in t_low:
                 has_anc = True
                 flags.append("anc_rescued")
                 audit_c["anc_rescued"] = audit_c.get("anc_rescued", 0) + 1
@@ -867,14 +927,12 @@ def analyze_headphones():
             anc_hay = re.sub(
                 r"пассивн\w*\s+шумоподав\w*|шумоподав\w*\s+микрофон\w*|микрофон\w*\s+с\s+шумоподав\w*|интеллектуальн\w*\s+шумоподав\w*|\benc\b",
                 " ",
-                full,
+                t_low if not is_wl else full,
             )
-            has_anc = known_anc_model or bool(re.search(
+            has_anc = (is_wl and known_anc_model) or bool(re.search(
                 r"\banc\b|активн\w*\s+шумоподав|active\s*noise",
                 anc_hay,
             ))
-        if not is_wl and "arctis nova pro" in t_low:
-            has_anc = False
         has_24g = bool(re.search(r"2\.4\s*(?:ghz|ггц)|радиоканал|lightspeed|slipstream|hyperspeed|донгл|dongle", full))
         is_gaming = "игров" in purp.lower() or bool(re.search(
             r"hyperx|cloud\s*(?:ii|iii|alpha|stinger|flight|core|mix|orbit|revolver)|"
@@ -911,10 +969,10 @@ def analyze_headphones():
 
         # 1. Audio class & acoustic tier (prevent budget Baseus/Remax from beating Sony XM5 / Sennheiser / AirPods Pro!)
         FLAGSHIP_AUDIO_RE = re.compile(
-            r"wh-1000xm[456]|wf-1000xm[456]|mdr-mv1|airpods\s*(pro\s*[23]|max)|quietcomfort|qc\s*ultra|"
+            r"wh-1000xm[456]|wf-1000xm[456]|mdr-mv1|airpods\s*(?:pro\s*\(?\s*[23]|max)|quietcomfort|qc\s*ultra|"
             r"momentum\s*[34]|hd\s*(560|600|650|660|800)|ie\s*[2369]00|dt\s*(770|880|990|700|900|1990)|"
             r"ath-m50x|ath-r70x|sundara|edition\s*xs|ananda|arya|audeze\s*maxwell|bathys|px[78]|"
-            r"beoplay|eah-az(80|100)|buds\s*3\s*pro|buds3\s*pro|freebuds\s*pro\s*[34]|arctis\s*nova\s*pro|"
+            r"beoplay|eah-az(80|100)|(?:samsung|galaxy)[\w\s\-]{0,20}(?:buds\s*3\s*pro|buds3\s*pro)|freebuds\s*pro\s*[34]|arctis\s*nova\s*pro|"
             r"g\s*pro\s*x\s*2|moondrop\s*(blessing|dusk|kato|variation)|truthear\s*(nova|hexa)|simgot\s*supermix",
             re.I,
         )
@@ -970,11 +1028,12 @@ def analyze_headphones():
             score_bat = 74.0
         elif hrs:
             if is_in_ear:
-                score_bat = min(98.0, max(25.0, (hrs / 38.0) * 95.0))
+                if hrs <= 10.0:
+                    score_bat = min(92.0, max(35.0, (hrs / 8.0) * 78.0))
+                else:
+                    score_bat = min(98.0, max(25.0, (hrs / 38.0) * 95.0))
             else:
                 score_bat = min(98.0, max(25.0, (hrs / 70.0) * 95.0))
-        elif is_flagship_audio:
-            score_bat = 84.0
         else:
             score_bat = 52.0
         if "type-c" in chg.lower() or "usb-c" in full:
@@ -995,7 +1054,16 @@ def analyze_headphones():
             score_conn = 78.0 if ("отсоединяем" in full or "mmcx" in full or "2-pin" in full or is_flagship_audio) else 64.0
         score_conn = min(100.0, score_conn)
 
-        # 5. Mic & calls
+        # 5. Mic & calls (infer mic on known TWS/BT models when Shop.kz/Technodom omit the field)
+        mic_raw_low = gspec(r, "headphones*microphone", "Микрофон").strip().lower()
+        if not mic and mic_raw_low not in ("false", "нет", "0", "no", "отсутствует"):
+            if (is_in_ear and is_wl) or (is_wl and is_flagship_audio) or is_gaming or bool(re.search(
+                r"airpods|galaxy\s*buds|freebuds|wf-1000|wh-1000|quietcomfort|qc\s*ultra|"
+                r"momentum\s*[34]|soundcore|liberty|space\s*(?:q45|one)|enco\s*buds|redmi\s*buds|cmf\s*buds|nothing\s*ear",
+                t_low,
+            )):
+                mic = True
+                flags.append("mic_inferred")
         score_mic = 25.0 if not mic else (90.0 if (is_flagship_audio and is_wl) else (86.0 if (is_gaming or "выдвижн" in full or "съемн" in full) else (76.0 if (is_mid_audio or has_anc) else 58.0)))
 
         # 6. Comfort & build
@@ -1055,11 +1123,12 @@ def analyze_headphones():
         if has_24g:
             hl_parts.append("2.4 ГГц")
 
+        hrs_disp = (f"{hrs:g} ч (наушн.)" if (hrs and is_in_ear and hrs <= 10.0) else (f"{int(hrs)} ч" if hrs else ("Проводные" if not is_wl else "—")))
         sp = [
             ["Формат и акустика", f"{form or seg}" + (f" · {acoust}" if acoust else "")],
             ["Подключение", f"{conn_lbl}" + (f" · {jack}" if jack else "")],
             ["Шумоподавление", "Активное (ANC)" if has_anc else "Пассивное / нет"],
-            ["Автономность / Зарядка", (f"{int(hrs)} ч" if hrs else ("Проводные" if not is_wl else "—")) + (f" · {chg}" if chg else "")],
+            ["Автономность / Зарядка", hrs_disp + (f" · {chg}" if chg else "")],
             ["Импеданс / Вес", (f"{int(imp)} Ом" if imp else "—") + (f" · {int(wt)} г" if wt else "")],
             ["Hi-Res / Микрофон", ("Hi-Res" if hires else "Стандарт") + (" · Микрофон" if mic else "")],
         ]
@@ -1136,6 +1205,7 @@ def analyze_headphones():
         "flag_text": {
             "replica_suspected": "Подозрение на реплику/копию (несоответствие бренда или цены)",
             "battery_outlier_ignored": "Некорректная автономность в карточке (мАч / ожидание / >200 ч) — отброшено",
+            "mic_inferred": "Наличие микрофона определено по классу/модели TWS/BT",
         },
         "audit_labels": {
             "replica_suspected": "Подозрений на реплики отсеяно", "duplicates_flagged": "Дублей карточек помечено",
@@ -1154,8 +1224,17 @@ def analyze_headphones():
     save_category_outputs("headphones", cfg, records, audit)
 
 
-TMR_MODELS = re.compile(r"\btmr\b|cyclone\s*2|tarantula|super\s*nova|blitz\s*2|ultimate\s*2(?!\.\d)\b|vader\s*5|apex\s*5|g7\s*pro|kk3\s*max", re.I)
-HALL_MODELS = re.compile(r"hall\s*effect|холл|vader\s*[34]|apex\s*[34]|direwolf|g7\s*(se|he)|nova\s*lite|kaleid|g8\s*galileo|ultimate\s*2c|ultimate\s*c|easysmx\s*(x05|x10|x15|x20|d05|m15)|machenike\s*g[35]|gulikit|kingkong|kk[23]|manba\s*one|thunderobot\s*g|rainbow\s*2|mobapad|mamba", re.I)
+TMR_MODELS = re.compile(r"\btmr\b|cyclone\s*2|tarantula|blitz\s*2|ultimate\s*2(?!\.\d)\b|vader\s*5|apex\s*5|g7\s*pro|kk3\s*max", re.I)
+HALL_MODELS = re.compile(r"hall\s*effect|холл|super\s*nova|vader\s*[34]|apex\s*[34]|direwolf|g7\s*(se|he)|nova\s*lite|kaleid|g8\s*galileo|ultimate\s*2c|ultimate\s*c|easysmx\s*(x05|x10|x15|x20|d05|m15)|machenike\s*g[35]|gulikit|kingkong|kk[23]|manba\s*one|thunderobot\s*g|rainbow\s*2|mobapad|mamba", re.I)
+_BUDGET_CTRL_BRANDS = frozenset({
+    "ipega", "defender", "sven", "gembird", "trust", "canyon", "havit",
+    "genius", "ritmix", "dexp", "aceline", "oklick", "exegate", "crown",
+    "cbr", "borofone", "hoco",
+})
+_CYR_HOMOGLYPHS = str.maketrans({
+    "а": "a", "с": "c", "е": "e", "о": "o", "р": "p", "т": "t", "х": "x",
+    "А": "A", "С": "C", "Е": "E", "О": "O", "Р": "P", "Т": "T", "Х": "X",
+})
 
 def analyze_controllers():
     kaspi_raw = load_raw("controllers")
@@ -1203,12 +1282,14 @@ def analyze_controllers():
         ]))
         wheel_d = gspec(r, "controllers*steering wheel diameter", "Диаметр руля")
         full = f"{title} | {ctype} | {conn} | {compat} | {feats}".lower()
+        t_lat = t_low.translate(_CYR_HOMOGLYPHS)
+        full_lat = full.translate(_CYR_HOMOGLYPHS)
 
         # Replica knockoff DualShock 3/4 / DualSense / Xbox guard (split hardware vs price so price NEVER mutates s[])
         is_hw_replica = False
         is_price_replica = False
         sony_ok = b_low in ("sony", "playstation", "siee", "sony interactive")
-        if re.search(r"dualshock\s*[34]|ps3|ps4", t_low):
+        if re.search(r"dualshock\s*(?:[34]|v2|wireless)|ps3|ps4", t_lat):
             if (not sony_ok) and (b_low not in CTRL_BRANDS or b_low == "без бренда"):
                 is_hw_replica = True
             elif (price < 12000) or ((not sony_ok) and price < 16000):
@@ -1238,7 +1319,7 @@ def analyze_controllers():
             any(k in t_low for k in ("накладк", "насадки", "чехол", "стикер", "триггеры для pubg", "напальчник", "крепление", "подставка для руля", "кокпит", "haptic control box", "mounting brackets"))
             or dev_type.strip().lower() in ("зарядное устройство", "подставка", "крепление")
             or t_low.startswith("приставк")
-            or bool(re.search(r"зарядн\w*\s+устройств|зарядн\w*\s+станц|подставк\w*\s+для\s+клавиатур|игров\w*\s+приставк|inversion\s*kit|набор\s+для\s+смены\s+типа\s+креплен", t_low))
+            or bool(re.search(r"зарядн\w*\s+устройств|зарядн\w*\s+станц|подставк\w*\s+для\s+клавиатур|игров\w*\s+приставк|клавиатур\w*\s+(?:с|\+|и)\s+мыш|inversion\s*kit|набор\s+для\s+смены\s+типа\s+креплен", t_low))
         )
         is_main = not (is_acc or is_wheel or is_flight)
         if is_wheel or is_flight:
@@ -1250,11 +1331,11 @@ def analyze_controllers():
         stick_low = stick_type.lower()
         factory_tmr = "tmr" in stick_low
         factory_hall = factory_tmr or ("холл" in stick_low) or ("hall" in stick_low)
-        is_tmr = factory_tmr or bool(TMR_MODELS.search(full))
-        is_hall = factory_hall or bool(HALL_MODELS.search(full)) or is_tmr
-        is_dualsense = "dualsense" in t_low and not is_hw_replica
-        is_official_xbox = (b_low in ("microsoft", "xbox") or "xbox" in t_low) and not is_hw_replica and b_low in CTRL_BRANDS
-        is_switch_pro = "nintendo" in b_low and "pro" in t_low
+        is_tmr = factory_tmr or bool(TMR_MODELS.search(full_lat))
+        is_hall = factory_hall or bool(HALL_MODELS.search(full)) or bool(HALL_MODELS.search(full_lat)) or is_tmr
+        is_dualsense = "dualsense" in t_lat and not is_hw_replica
+        is_official_xbox = (b_low in ("microsoft", "xbox") or "xbox" in t_lat) and not is_hw_replica and b_low in CTRL_BRANDS
+        is_switch_pro = "nintendo" in b_low and "pro" in t_lat
 
         if is_tmr:
             stick_lbl, score_stick = "TMR стики (топ анти-дрифт)", 100.0
@@ -1268,12 +1349,14 @@ def analyze_controllers():
                 rec_aud("hall_tmr_rescued", title, price, "Обнаружены стики/триггеры на датчиках Холла")
         elif is_dualsense:
             stick_lbl, score_stick = "Адаптивные триггеры", 82.0
-        elif is_official_xbox or is_switch_pro or (b_low in CTRL_BRANDS and not is_hw_replica):
+        elif is_official_xbox or is_switch_pro or (b_low in CTRL_BRANDS and b_low not in _BUDGET_CTRL_BRANDS and not is_hw_replica):
             stick_lbl, score_stick = "Фирменные ALPS", 70.0
         elif is_wheel:
-            is_dd = any(k in full for k in ("direct drive", "moza", "r3", "r5", "r9", "r12", "fanatec", "simagic", "t818"))
+            is_dd = any(k in full_lat for k in ("direct drive", "moza", "r3", "r5", "r9", "r12", "fanatec", "simagic", "t818"))
             stick_lbl = "Direct Drive" if is_dd else "Force Feedback"
             score_stick = 98.0 if is_dd else 76.0
+        elif b_low in _BUDGET_CTRL_BRANDS and not is_hw_replica:
+            stick_lbl, score_stick = "Бюджетные стики", 48.0
         else:
             stick_lbl, score_stick = "Обычные стики", 38.0 if not is_hw_replica else 18.0
 
@@ -1318,7 +1401,14 @@ def analyze_controllers():
             score_bat = 58.0
 
         # Build / brand
-        score_build = 84.0 if (b_low in CTRL_BRANDS and not is_hw_replica) else (20.0 if is_hw_replica else 46.0)
+        if is_hw_replica:
+            score_build = 20.0
+        elif b_low in _BUDGET_CTRL_BRANDS:
+            score_build = 56.0
+        elif b_low in CTRL_BRANDS:
+            score_build = 84.0
+        else:
+            score_build = 46.0
 
         # Controls / buttons
         btns = parse_num(btns_raw)

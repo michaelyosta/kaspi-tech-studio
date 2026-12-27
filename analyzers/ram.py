@@ -206,19 +206,34 @@ def analyze_ram():
             audit_c["server_ecc_separated"] += 1
 
         # Chip / Profile & Radiator
-        has_rad = rad_raw in ("true", "есть", "да") or (
-            rad_raw not in ("false", "нет") and any(k in t_low for k in (
-                "fury", "beast", "renegade", "trident", "ripjaws", "flare", "vengeance", "dominator",
-                "lancer", "xpg", "viper", "vulcan", "delta", "ares", "pro overclocking", "ballistix",
-                "rgb", "vortex", "sharp blade", "kf4", "kf5", "hx4", "hx3", "-rs5", "-fx5", "-tz5",
-                "-gtz", "-gvk", "cmk", "cmh", "cmt", "ax5u", "pvvr", "pvs4", "pvv5", "ff3d", "flbd", "flrd"
-            ))
+        _HEATSINK_VERIFIED_RE = re.compile(
+            r"fury\s*beast|kf5|trident\s*z5|vengeance|lancer|ripjaws|dominator|predator",
+            re.I,
         )
+        _HEATSINK_ANY_RE = (
+            "fury", "beast", "renegade", "trident", "ripjaws", "flare", "vengeance", "dominator",
+            "lancer", "xpg", "viper", "vulcan", "delta", "ares", "pro overclocking", "ballistix",
+            "rgb", "vortex", "sharp blade", "kf4", "kf5", "hx4", "hx3", "-rs5", "-fx5", "-tz5",
+            "-gtz", "-gvk", "cmk", "cmh", "cmt", "ax5u", "pvvr", "pvs4", "pvv5", "ff3d", "flbd", "flrd"
+        )
+        is_verified_heatsink = bool(_HEATSINK_VERIFIED_RE.search(t_low))
+        if rad_raw in ("true", "есть", "да"):
+            has_rad = True
+        elif rad_raw in ("false", "нет"):
+            if is_verified_heatsink and not is_sodimm:
+                has_rad = True
+                flags.append("spec_corrected")
+                rec_aud("spec_corrected", title, price, "В карточке указано «без радиатора», но у этой линейки радиатор есть штатно")
+            else:
+                has_rad = False
+        else:
+            has_rad = any(k in t_low for k in _HEATSINK_ANY_RE)
         has_rgb = "rgb" in t_low or "delta" in t_low or ("trident z5" in t_low and ("-tz5r" in t_low or "-tz5nr" in t_low or "tz5r" in t_low or "tz5nr" in t_low))
         has_expo = any(k in t_low for k in ("expo", "flare x5", "trident z5 neo", "z5n", "bbek2", "bbe-", "bwe-", "bwek2"))
         is_hynix_bin = (ddr == "DDR5" and freq_i >= 6000 and latency_ns <= 10.2 and not cl_default)
 
-        if ddr == "DDR5" and per_stick <= 8 and not is_sodimm and not is_server:
+        is_ddr5_x16 = (ddr == "DDR5" and per_stick <= 8 and not is_sodimm and not is_server)
+        if is_ddr5_x16:
             flags.append("ddr5_8gb_x16_note")
         if ddr == "DDR5" and latency_ns >= 14.0:
             flags.append("jedec_slow_note")
@@ -229,7 +244,7 @@ def analyze_ram():
 
         # 2. Generation & Bandwidth (MT/s)
         if ddr == "DDR5":
-            score_bw = round(float(np.clip(70.0 + (freq_i - 4800.0) / 3200.0 * 30.0, 68.0, 100.0)), 1)
+            score_bw = round(float(np.clip(70.0 + (freq_i - 4800.0) / 3200.0 * 30.0 - (6.0 if is_ddr5_x16 else 0.0), 62.0, 100.0)), 1)
         elif ddr == "DDR4":
             score_bw = round(float(np.clip(36.0 + (freq_i - 2133.0) / 1867.0 * 24.0, 34.0, 62.0)), 1)
         elif ddr in ("DDR3", "DDR3L"):
@@ -239,28 +254,30 @@ def analyze_ram():
 
         # 3. True First-Word Latency (ns) — lower is better!
         if cl_default:
-            score_lat = 52.0 if ddr == "DDR5" else 48.0
+            score_lat = 24.0 if ddr == "DDR5" else 26.0
         else:
             # 8.5ns -> 100, 10.0ns -> 93, 12.0ns -> 72, 14.0ns -> 50, 16.5ns -> 24
             score_lat = round(float(np.clip(100.0 - max(0.0, latency_ns - 8.8) * 9.8, 18.0, 100.0)), 1)
 
         # 4. Kit Dual-Channel bonus (2 sticks ideal for desktop!)
         if kit_n == 2:
-            score_kit = 100.0
+            score_kit = 76.0 if is_ddr5_x16 else 100.0
         elif kit_n >= 4:
-            score_kit = 84.0
+            score_kit = 72.0 if is_ddr5_x16 else 84.0
         else:
             score_kit = 30.0 if (ddr == "DDR5" and per_stick <= 8) else 46.0
 
-        # 5. IC Bin / Profile (Hynix A/M-die, EXPO/XMP)
+        # 5. IC Bin / Profile (Hynix A/M-die, EXPO/XMP) — no has_rad double-count (rad lives in s[5])
         if is_hynix_bin:
             score_ic = 100.0 if has_expo else 94.0
-        elif ddr == "DDR5" and has_rad and latency_ns <= 12.2:
+        elif ddr == "DDR5" and not cl_default and latency_ns <= 12.2:
             score_ic = 82.0 if has_expo else 76.0
-        elif ddr == "DDR4" and has_rad and latency_ns <= 10.2:
+        elif ddr == "DDR4" and not cl_default and latency_ns <= 10.2:
             score_ic = 80.0
-        elif has_rad:
-            score_ic = 66.0
+        elif has_expo:
+            score_ic = 70.0
+        elif not cl_default and ((ddr == "DDR5" and latency_ns <= 13.5) or (ddr == "DDR4" and latency_ns <= 11.5)):
+            score_ic = 62.0
         else:
             score_ic = 44.0
 
@@ -273,7 +290,9 @@ def analyze_ram():
         # 7. Rank / Stability / On-die ECC
         ranks = int(parse_num(ranks_raw) or (2 if per_stick >= 32 else 1))
         score_stab = 74.0 + (12.0 if ddr == "DDR5" else 0.0) + (10.0 if ranks >= 2 else 0.0) + (8.0 if ecc_raw == "true" else 0.0)
-        score_stab = min(100.0, score_stab)
+        if is_ddr5_x16:
+            score_stab -= 12.0
+        score_stab = min(100.0, max(20.0, score_stab))
 
         # 8. Brand & Warranty
         score_brand = 94.0 if b_low in RAM_TIER1_BRANDS else (74.0 if b_low in RAM_TIER2_BRANDS else 42.0)
@@ -402,6 +421,7 @@ def analyze_ram():
             "DDR3 / Архив": "#94a3b8", "SO-DIMM Ноутбук": "#2563eb", "Серверная ECC": "#7c3aed",
         },
         "flag_text": {
+            "spec_corrected": "Наличие радиатора исправлено по проверенной линейке производителя",
             "cap_typo_fixed": "Исправлена опечатка объёма в карточке (например, 9 ГБ → 8 ГБ)",
             "cl_rescued": "Тайминг CL восстановлен эвристически из артикула (SKU) или названия",
             "cl_estimated": "Тайминг CL не указан в карточке — использована консервативная оценка",

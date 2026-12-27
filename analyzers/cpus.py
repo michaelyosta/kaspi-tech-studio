@@ -226,13 +226,13 @@ CPU_BENCH_DB: list[tuple[str, str, int, int, int, int, int, int, int, int, str]]
 def _normalize_socket(sock_raw: str, title: str) -> str:
     s = (sock_raw or "").strip().upper().replace("FCLGA", "LGA").replace(" ", "")
     t = title.lower()
-    if s == "AM5" or (re.search(r"\b(7400f|7500f|7500x3d|7600x?3?d?|7700x?|7800x3d|7900x?3?d?|7950x?3?d?|8400f|8500g|8600g|8700[fg]|9500f|9600x?|9700x|9800x3d|9850x3d|9900x3?d?|9950x3?d?2?)\b", t) and "ryzen" in t):
+    if s == "AM5" or re.search(r"\bam5\b", t) or (re.search(r"\b(7400f|7500f|7500x3d|7600x?3?d?|7700x?|7800x3d|7900x?3?d?|7950x?3?d?|8400f|8500g|8600g|8700[fg]|9500f|9600x?|9700x|9800x3d|9850x3d|9900x3?d?|9950x3?d?2?)\b", t) and "ryzen" in t):
         return "AM5"
     if s == "LGA1851" or s == "1851" or "core ultra" in t:
         return "LGA1851"
     if s == "LGA1700" or s == "1700" or re.search(r"\b1[234][145679][09]0", t):
         return "LGA1700"
-    if s == "AM4" or (re.search(r"\b[12345][12456789][05]0", t) and ("ryzen" in t or "athlon" in t)):
+    if s == "AM4" or re.search(r"\bam4\b", t) or (re.search(r"\b[12345][12456789][05]0|\b[45][67][05]5g?e?\b", t) and ("ryzen" in t or "athlon" in t)):
         return "AM4"
     if s == "LGA1200" or s == "1200" or (re.search(r"\b1[01][145679]0[05][kft]?\b", t) and re.search(r"\b(i[3579]|core|1200)\b", t)):
         return "LGA1200"
@@ -440,8 +440,8 @@ def analyze_cpus():
 
         # 4. Platform & Upgrade path
         plat_map = {
-            "AM5": 100.0, "sTR5": 92.0, "LGA1851": 88.0, "LGA4677": 82.0,
-            "LGA1700": 72.0, "AM4": 54.0, "sWRX8": 58.0, "SP3": 56.0, "LGA4189": 55.0,
+            "AM5": 100.0, "sTR5": 92.0, "LGA1851": 84.0, "LGA4677": 82.0,
+            "LGA1700": 78.0, "AM4": 54.0, "sWRX8": 58.0, "SP3": 56.0, "LGA4189": 55.0,
             "LGA1200": 32.0, "LGA3647": 36.0, "LGA1151 v2": 24.0, "LGA2066": 26.0,
             "LGA1151": 16.0, "LGA2011-3": 18.0, "LGA2011": 14.0, "LGA1150": 12.0, "LGA1155": 10.0,
         }
@@ -471,8 +471,8 @@ def analyze_cpus():
         elif re.search(r"\b(7800x3d|9800x3d|9850x3d)\b", match_str):
             real_w = 88  # Famous X3D low real power draw!
         eff_ratio = avg_perf / max(35.0, float(real_w))
-        # Calibrate: 9800X3D (88/88=1.0) -> ~96, 7500F/9700X (75/65=1.15) -> 98-100, 14900K (90/253=0.35) -> ~46
-        score_eff = round(float(np.clip(22.0 + eff_ratio * 76.0, 20.0, 100.0)), 1)
+        # Calibrate: 9800X3D -> ~74, 7800X3D -> ~71, 7500F -> ~78, 14900K -> ~39, 14600KF -> ~45
+        score_eff = round(float(np.clip(20.0 + eff_ratio * 55.0, 20.0, 100.0)), 1)
 
         # 6. L3 Cache / 3D V-Cache
         if l3_mb >= 128:
@@ -496,7 +496,8 @@ def analyze_cpus():
         score_igpu = float(bm["igpu_tier"])
 
         # 8. Cooling ease & Delivery (BOX warranty/cooler vs hot chip OEM)
-        cool_base = 86.0 if real_w <= 65 else (76.0 if real_w <= 105 else (66.0 if real_w <= 150 else (50.0 if real_w <= 200 else 36.0)))
+        # Mild thermal ladder: the watt draw is already priced into s[4] (efficiency), so s[7] must not double-count TDP
+        cool_base = 82.0 if real_w <= 65 else (78.0 if real_w <= 105 else (74.0 if real_w <= 150 else (68.0 if real_w <= 200 else 62.0)))
         dlv_bonus = 14.0 if dlv == "BOX" else (8.0 if dlv == "WOF" else 0.0)
         score_cool = min(100.0, cool_base + dlv_bonus)
 
@@ -516,6 +517,8 @@ def analyze_cpus():
         else:
             seg, grp = "Архивные (LGA1200 / 115x)", "Архивный сокет"
 
+        if not bm["matched"] and not is_unverified_card:
+            flags.append("cpu_estimated")
         if not base_mhz and not boost_mhz:
             flags.append("missing_freq")
         if not proc_raw:
@@ -659,6 +662,7 @@ def analyze_cpus():
         "flag_text": {
             "igpu_fixed": "Исправлено наличие встроенной графики (ошибка карточки)",
             "spec_corrected": "Ядра / L3 кэш уточнены по официальной спецификации",
+            "cpu_estimated": "Модель не в базе бенчмарков — производительность оценена по ядрам и поколению",
             "unverified_cpu_model": "Некорректная или несуществующая модель CPU в карточке",
             "intel_microcode_note": "Intel 13/14 Gen K: обязательно обновите BIOS материнской платы (микрокод 0x12B+)",
             "cut_cache_note": "Урезанный L3 кэш (16 МБ) — в играх заметно слабее версий с 32 МБ L3",

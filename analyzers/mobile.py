@@ -63,6 +63,7 @@ SOC_TABLE = [
     (r"dimensity\s*9000\+?", 79, "Dimensity 9000"),
     (r"dimensity\s*(?:8200|8250)", 72, "Dimensity 8200"),
     (r"dimensity\s*(?:8100|8050|8020)", 68, "Dimensity 8100/8050"),
+    (r"dimensity\s*7360(?:\s*-?\s*turbo)?", 65, "Dimensity 7360"),
     (r"dimensity\s*(?:7400|7350|7300|7200)", 62, "Dimensity 7200/7300"),
     (r"dimensity\s*7100", 59, "Dimensity 7100"),
     (r"dimensity\s*(?:7050|7025|7020|1080)", 55, "Dimensity 7050"),
@@ -79,26 +80,32 @@ SOC_TABLE = [
     (r"exynos\s*1280", 50, "Exynos 1280"),
     (r"exynos\s*(?:1330|850)", 44, "Exynos 1330"),
     # Google Tensor
+    (r"tensor\s*g6", 94, "Google Tensor G6"),
     (r"tensor\s*g5", 89, "Google Tensor G5"),
     (r"tensor\s*g4", 80, "Google Tensor G4"),
     (r"tensor\s*g3", 73, "Google Tensor G3"),
     (r"tensor\s*g2", 65, "Google Tensor G2"),
     # Huawei Kirin
-    (r"kirin\s*(?:9020|9030)", 83, "Kirin 9020"),
-    (r"kirin\s*(?:9010|t90)", 79, "Kirin 9010 / T90"),
-    (r"kirin\s*9000", 76, "Kirin 9000"),
-    (r"kirin\s*(?:8000|t80|t82)", 64, "Kirin 8000 / T80"),
+    (r"kirin[\s\-]*(?:9020|9030)", 83, "Kirin 9020"),
+    (r"kirin[\s\-]*(?:t93\s*pro|t93c|t93)", 82, "Kirin T93"),
+    (r"kirin[\s\-]*(?:9010|t92[abcd]?|t90)", 79, "Kirin 9010 / T90 / T92"),
+    (r"kirin[\s\-]*9000", 76, "Kirin 9000"),
+    (r"kirin[\s\-]*8020", 72, "Kirin 8020"),
+    (r"kirin[\s\-]*(?:8000|t80|t82)", 64, "Kirin 8000 / T80"),
+    (r"k[ıi]r[ıi]n[\s\-]*710\s*a?", 30, "Kirin 710A"),
     # MediaTek Helio & Budget
     (r"(?:helio|mtk)\s*(?:g200|g100|g99)", 46, "Helio G99/G100"),
     (r"helio\s*(?:g96|g95|g92)", 40, "Helio G96"),
     (r"helio\s*(?:g91|g88|g85|g81|g80)", 34, "Helio G85/G88"),
-    (r"helio\s*(?:g37|g36|g35|g25|p35|a22)", 18, "Helio G36 (слабый)"),
+    (r"mtk?\s*8788", 30, "MediaTek MT8788"),
+    (r"helio\s*g70", 28, "Helio G70"),
+    (r"helio\s*(?:g37|g36|g35|g25|p35|p22t?|a25|a22|a20)", 18, "Helio G36/A25 (слабый)"),
     # Unisoc & Ancient Scam Chips
     (r"(?:unisoc|unicos|unicoc|tiger)(?:\s*tiger)?\s*(?:t9100|t8300|t820|t770)", 52, "Unisoc T820/T9100"),
     (r"(?:unisoc|unicos|unicoc|tiger)(?:\s*tiger)?\s*(?:t8100|t760|t750|t620)", 45, "Unisoc T760/T8100"),
     (r"(?:unisoc|unicos|unicoc|tiger)(?:\s*tiger)?\s*(?:t7300|t7280|t7255|t7253|t7250|t7225|t7200|t618|t616|t615|t612|t610|t606|t603)", 34, "Unisoc T606/T616"),
     (r"(?:unisoc|unicos|unicoc|tiger)(?:\s*tiger)?\s*t310", 24, "Unisoc T310"),
-    (r"sc9863|sc7731|mt6580|mt6735|mt6737|mt6739|mt6750|mt6753|mt8167|mt8765|mt8766|mt8768|allwinner|rk3326|rk3562", 14, "Бюджетный/устаревший чип"),
+    (r"sc9863|sc9832e?|sc7731|mt6580|mt6735|mt6737|mt6739|mt6750|mt6753|mt8167|mt8765|mt8766|mt8768|allwinner|rk3326|rk3562", 14, "Бюджетный/устаревший чип"),
 ]
 SCAM_SOC_RE = re.compile(r"mt6580|mt6735|mt6737|mt6739|mt6750|mt6753|sc7731|sc9863|allwinner\s*a133|rk3326", re.I)
 
@@ -147,7 +154,7 @@ def score_soc(cpu_str: str, title: str, brand: str = "") -> tuple[float, str, bo
         if re.search(pat, t_low, re.I):
             return float(sc), lbl, is_scam_chip
 
-    return 38.0, (cpu_str[:22] if cpu_str else "Не указан"), is_scam_chip
+    return 28.0, (cpu_str[:22] if cpu_str else "Не указан"), is_scam_chip
 
 
 def analyze_smartphones():
@@ -193,13 +200,22 @@ def analyze_smartphones():
         bat_raw = gspec(r, "smartphones*battery capacity", "Емкость аккумулятора")
         fast_chg = gspec(r, "smartphones*fast charging support", "Быстрая зарядка", "быстрой зарядки").lower() in ("true", "да", "есть")
         wl_chg = gspec(r, "smartphones*wireless charging support", "Поддержка беспроводной зарядки", "беспроводной зарядки").lower() in ("true", "да", "есть")
-        net_raw = gspec(r, "Поддержка стандартов сотовой связи", "Связь")
-        has_5g = (gspec(r, "smartphones*5g", "Поддержка 5G").lower() in ("true", "да", "есть")) or ("5g" in net_raw.lower())
-        has_nfc = gspec(r, "smartphones*nfc technology", "NFC").lower() in ("true", "да", "есть")
+        net_raw = gspec(r, "Поддержка стандартов сотовой связи", "Стандарт связи", "Мобильный интернет", "Связь")
+        net_5g_bands = gspec(r, "Поддерживаемые частоты 5G")
+        ifaces_raw = gspec(r, "Беспроводные интерфейсы", "Интерфейсы")
+        has_5g = (
+            (gspec(r, "smartphones*5g", "Поддержка 5G").lower() in ("true", "да", "есть"))
+            or bool(re.search(r"\b5g\b", f"{net_raw} {title}".lower()))
+            or bool(net_5g_bands)
+        )
+        has_nfc = (
+            (gspec(r, "smartphones*nfc technology", "NFC").lower() in ("true", "да", "есть"))
+            or bool(re.search(r"\bnfc\b", ifaces_raw.lower()))
+        )
         ois_raw = gspec(r, "Оптическая стабилизация").lower()
         esim_cnt_raw = gspec(r, "Количество eSIM")
         ip_raw = gspec(r, "Степень защиты IP")
-        sim = gspec(r, "smartphones*sim card type", "Формат SIM-карт", "Тип SIM")
+        sim = gspec(r, "smartphones*sim card type", "Формат SIM-карт", "Размер SIM-карт", "Тип SIM-карты", "Тип SIM")
         design = gspec(r, "smartphones*design", "Тип корпуса", "Конструкция")
         mat = " ".join(filter(None, [
             gspec(r, "smartphones*material", "Материал"),
@@ -216,7 +232,7 @@ def analyze_smartphones():
         full = f"{title} | {cpu} | {disp_tech} | {cam_raw} | {design} | {mat} | {add}".lower()
 
         soc_sc, soc_lbl, is_scam_chip = score_soc(cpu, title, brand)
-        if soc_sc == 38.0 and soc_lbl != "Snapdragon 680":
+        if soc_sc == 28.0 and soc_lbl != "Helio G70":
             flags.append("soc_estimated")
         ram = parse_num(ram_raw)
         rom = parse_num(rom_raw)
@@ -292,15 +308,19 @@ def analyze_smartphones():
         rom_sc = min(100.0, max(20.0, (math.log2(max(32.0, rom_v)) - 5.0) / 5.0 * 100.0))  # 32GB=0 .. 1TB=100
         score_mem = round(0.55 * ram_sc + 0.45 * rom_sc, 1)
 
-        # Camera score (OIS + multi-lens + 4K60 + real brand tier, NOT raw MP trap; gate Pro/Ultra OIS fallback on soc_sc>=65!)
+        # Camera score (OIS + multi-lens + 4K/8K video + real brand tier; gate s[3]=100 on explicit OIS+tele+4K!)
+        explicit_ois = (
+            "ois" in full or "оптическая стабилиз" in full or ois_raw in ("есть", "да", "true")
+        )
         has_ois = (
-            "ois" in full or "оптическая стабилиз" in full or soc_sc >= 82
+            explicit_ois or soc_sc >= 82
             or any(k in t_low for k in ("pixel", "iphone", "galaxy s", "xiaomi 14", "xiaomi 15", "xiaomi 16", "xiaomi 17"))
             or (soc_sc >= 65 and any(k in t_low for k in ("ultra", " pro")))
         )
         has_tele = any(k in full for k in ("телефото", "перископ", "periscope", "3x", "5x", "тройная камера", "четверная"))
         has_4k60 = bool(re.search(r"(3840|2160|4k).*(60|120|240)", vid_raw.lower()))
-        has_4k = bool(re.search(r"3840|2160|4k", vid_raw.lower()))
+        has_4k = bool(re.search(r"3840|2160|4k|7680|4320|8k", vid_raw.lower()))
+        cam_spec_empty = not (cam_raw or mp_raw or vid_raw)
         score_cam = 36.0
         if has_ois: score_cam += 20.0
         if has_tele and soc_sc >= 65: score_cam += 16.0
@@ -308,17 +328,25 @@ def analyze_smartphones():
         elif has_4k: score_cam += 8.0
         if b_low in ("apple", "samsung", "google", "vivo", "oppo", "xiaomi", "huawei", "honor", "sony") and soc_sc >= 75:
             score_cam += 14.0
+        if not (explicit_ois and has_tele and (has_4k or has_4k60)):
+            score_cam = min(88.0, score_cam)
+        if cam_spec_empty:
+            score_cam = min(68.0, score_cam)
         if is_hw_scam: score_cam = 15.0
         score_cam = min(100.0, score_cam)
 
-        # Battery & Charging (capped sensibly so 22000mAh rugged bricks don't break normal scale)
-        bat_eff = min(7000.0, bat) if bat else 5000.0
-        if is_ios and bat:
-            bat_eff = min(6500.0, bat * 1.25)  # iOS battery efficiency parity
-        bat_sc = np.clip((bat_eff - 3000.0) / 3800.0 * 75.0, 20.0, 78.0)
+        # Battery & Charging (capped sensibly so 22000mAh rugged bricks don't break normal scale;
+        # missing battery drops below the <3500 mAh floor of 20.0)
+        if bat:
+            bat_eff = min(7000.0, bat)
+            if is_ios:
+                bat_eff = min(6500.0, bat * 1.25)  # iOS battery efficiency parity
+            bat_sc = float(np.clip((bat_eff - 3000.0) / 3800.0 * 75.0, 20.0, 78.0))
+        else:
+            bat_sc = 15.0
         if fast_chg: bat_sc += 12.0
         if wl_chg: bat_sc += 10.0
-        score_bat = round(min(100.0, float(bat_sc)), 1)
+        score_bat = round(min(100.0, bat_sc), 1)
 
         # Build & IP protection
         has_ip68 = any(k in full for k in ("водозащит", "ip68", "ip69", "ip67"))
@@ -328,7 +356,7 @@ def analyze_smartphones():
 
         # Connectivity (5G + NFC + eSIM + USB-C)
         esim_n = int(parse_num(esim_cnt_raw) or 0)
-        has_esim = esim_n > 0 or ("esim" in (sim + " " + title).lower())
+        has_esim = esim_n > 0 or bool(re.search(r"\besim\b", (sim + " " + title).lower()))
         score_conn = 30.0 + (26.0 if has_5g and not is_hw_scam else 0.0) + (22.0 if has_nfc else 0.0) + (16.0 if has_esim else 0.0) + (6.0 if "type-c" in full else 0.0)
         score_conn = min(100.0, score_conn)
 
@@ -397,7 +425,7 @@ def analyze_smartphones():
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
             "f1": grp, "f2": "iOS" if is_ios else "Android / Harmony",
             "b1": has_esim, "b2": has_ip68,
-            "m1": int(soc_sc), "m2": int(bat) if bat else 5000,
+            "m1": int(soc_sc), "m2": int(bat) if bat else 0,
             "c1": soc_lbl, "c2": disp_str, "c3": mem_str, "c4": f"{int(bat) if bat else '—'} мАч" + (" · eSIM" if has_esim else ""),
             "sp": sp,
             "s": [round(soc_sc, 1), round(score_disp, 1), round(score_mem, 1), round(score_cam, 1),
@@ -523,7 +551,7 @@ def analyze_tablets():
         full = f"{title} | {cpu} | {scr_tech} | {hz_tab_raw} | {comp_set} | {net_raw}".lower()
 
         soc_sc, soc_lbl, is_scam_chip = score_soc(cpu, title, brand)
-        if soc_sc == 38.0 and soc_lbl != "Snapdragon 680":
+        if soc_sc == 28.0 and soc_lbl != "Helio G70":
             flags.append("soc_estimated")
         ram = parse_num(ram_raw)
         rom = parse_num(rom_raw)
@@ -581,13 +609,27 @@ def analyze_tablets():
         is_scam = is_hw_scam or is_price_anomaly
 
         is_kids = (kids_raw in ("да", "есть", "true")) or any(k in t_low for k in ("детск", "kids", "для детей"))
-        is_main = not is_kids
+        is_kiosk_or_tv = (
+            (diag is not None and diag >= 18.0)
+            or any(k in t_low for k in (
+                "touchscreen smart tv", "touchscreen", "smart tv", "на ножке",
+                "инфокиоск", "киоск", "kiosk", "интерактивн", "smart display",
+                "smart displey", "smart screen", "all-in-one machine",
+            ))
+        )
+        if is_kiosk_or_tv:
+            audit_c["kiosk_or_tv_separated"] += 1
+        is_main = (not is_kids) and (not is_kiosk_or_tv)
         is_ipados = "ipados" in os_raw.lower() or b_low == "apple"
 
         # Screen (OLED / Mini-LED / PaperMatte / 120-144Hz / 2.5K-3K)
         # Keep score_disp strictly hardware-driven; route suspected fake-OLED flags strictly to susp/trust.
-        is_oled = any(k in full for k in ("oled", "amoled", "tandem"))
-        fake_oled_suspected = is_oled and not is_known_tab and price < 120000
+        inferred_oled_model = (
+            (b_low == "apple" and "ipad pro" in t_low and bool(re.search(r"\b(?:2024|2025|2026|m4|m5)\b", t_low)))
+            or (bool(re.search(r"tab\s*s(?:9|10|11|12)\b", t_low)) and not bool(re.search(r"\b(?:fe|lite)\b", t_low)))
+        )
+        is_oled = any(k in full for k in ("oled", "amoled", "tandem")) or inferred_oled_model
+        fake_oled_suspected = is_oled and not is_known_tab and not inferred_oled_model and price < 120000
         if fake_oled_suspected:
             flags.append("scam_tablet_detected")
             rec_aud("scam_tablet_detected", title, price, f"Фейк-OLED на бюджетном ноунейм-планшете за {price:,} ₸")
@@ -611,15 +653,35 @@ def analyze_tablets():
         rom_sc = min(100.0, max(20.0, (math.log2(max(32.0, rom_v)) - 5.0) / 5.0 * 100.0))
         score_mem = round(0.55 * ram_sc + 0.45 * rom_sc, 1)
 
-        # Stylus & Productivity
-        has_stylus = (stylus_raw and not is_hw_scam) or (not is_hw_scam and any(k in t_low for k in ("s pen", "стилус", "m-pencil", "ipad pro", "ipad air", "ipad mini", "tab s9", "tab s10", "tab s11", "tab s12", "matepad", "xiaomi pad", "poco pad", "oneplus pad")))
+        # Stylus & Productivity (require active pen rather than cheap capacitive bundle accessories for s[3]=100)
+        has_active_pen = (not is_hw_scam) and (
+            any(k in full for k in (
+                "apple pencil", "s pen", "s-pen", "m-pencil", "precision pen",
+                "smart pen", "focus pen", "magic-pencil", "magic pencil", "oppo pencil",
+            ))
+            or (is_known_tab and any(k in t_low for k in (
+                "ipad pro", "ipad air", "ipad mini", "tab s7", "tab s8",
+                "tab s9", "tab s10", "tab s11", "tab s12", "matepad",
+                "magicpad", "xiaomi pad", "poco pad", "oneplus pad",
+                "xiaoxin pad pro", "tab p11", "tab p12",
+            )))
+        )
+        has_passive_stylus = (not is_hw_scam) and (not has_active_pen) and (stylus_raw or "стилус" in t_low)
+        has_stylus = has_active_pen
         has_kb_opt = any(k in full for k in ("клавиатур", "keyboard", "pogo", "dex", "pc mode")) and not is_hw_scam
-        score_work = 35.0 + (35.0 if has_stylus else 0.0) + (20.0 if has_kb_opt else 0.0) + (10.0 if (diag and diag >= 11.0) else 0.0)
+        if has_active_pen:
+            score_work = 35.0 + 35.0 + (20.0 if has_kb_opt else 0.0) + (10.0 if (diag and diag >= 11.0) else 0.0)
+        elif has_passive_stylus:
+            score_work = 35.0 + 12.0 + (15.0 if has_kb_opt else 0.0) + (8.0 if (diag and diag >= 11.0) else 0.0)
+        else:
+            score_work = 35.0 + (18.0 if has_kb_opt else 0.0) + (8.0 if (diag and diag >= 11.0) else 0.0)
         score_work = min(100.0, score_work)
 
-        # Battery
-        bat_v = bat if (bat and not is_hw_scam) else 6000.0
-        score_bat = round(float(np.clip((bat_v - 4000.0) / 7000.0 * 100.0, 20.0, 100.0)), 1)
+        # Battery (missing battery drops strictly below the 4000 mAh floor of s[4]=20.0)
+        if bat and not is_hw_scam:
+            score_bat = round(float(np.clip((bat - 4000.0) / 7000.0 * 100.0, 20.0, 100.0)), 1)
+        else:
+            score_bat = 15.0
 
         # Speakers & multimedia
         has_quad = any(k in full for k in ("4 динамик", "6 динамик", "8 динамик", "dolby atmos", "harman", "quad")) or (b_low in ("apple", "samsung", "xiaomi", "huawei", "honor", "oneplus", "lenovo") and soc_sc >= 65)
@@ -638,6 +700,8 @@ def analyze_tablets():
         # Segment & Group
         if is_kids:
             seg, grp = "Детские", "Детский"
+        elif is_kiosk_or_tv:
+            seg, grp = "Не-планшеты (TV / киоск)", "Не планшет"
         elif is_scam:
             seg, grp = "Бюджетные", "Скам / Подозр."
         elif soc_sc >= 82 or is_oled:
@@ -689,7 +753,7 @@ def analyze_tablets():
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
             "f1": grp, "f2": "iPadOS" if is_ipados else ("HarmonyOS" if "harmony" in os_raw.lower() else "Android / Win"),
             "b1": has_stylus, "b2": bool(has_5g or has_lte),
-            "m1": int(soc_sc), "m2": int(bat) if bat else 7000,
+            "m1": int(soc_sc), "m2": int(bat) if bat else 0,
             "c1": soc_lbl, "c2": disp_str, "c3": mem_str, "c4": f"{int(bat) if bat else '—'} мАч · " + ("5G" if has_5g else ("LTE" if has_lte else "Wi-Fi")),
             "sp": sp,
             "s": [round(soc_sc, 1), round(score_disp, 1), round(score_mem, 1), round(score_work, 1),
@@ -735,7 +799,7 @@ def analyze_tablets():
         "cols": ["Процессор", "Экран", "Память", "Батарея / Сеть"],
         "color_map": {
             "Флагман": "#f59e0b", "Средний / Учёба": "#2563eb", "Компактный": "#7c3aed",
-            "Бюджетный": "#10b981", "Детский": "#ec4899", "Скам / Подозр.": "#94a3b8",
+            "Бюджетный": "#10b981", "Детский": "#ec4899", "Не планшет": "#64748b", "Скам / Подозр.": "#94a3b8",
         },
         "flag_text": {
             "scam_tablet_detected": "СКАМ-ПЛАНШЕТ: фейковые 16–32 ГБ / 5G / 3K на древнем MT6580/SC9863!",
@@ -746,6 +810,7 @@ def analyze_tablets():
             "scam_tablet_detected": "Скам-планшетов (MT6580 и др.) отсеяно",
             "scam_memory_detected": "Фейковых 16–32 ГБ отсеяно",
             "scam_bundle_detected": "Скам-наборов отсеяно",
+            "kiosk_or_tv_separated": "TV / киосков (≥18\") вынесено",
             "duplicates_flagged": "Дублей карточек помечено",
         },
     }

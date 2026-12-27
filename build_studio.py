@@ -1071,6 +1071,54 @@ def compute_cross_store_deals(
     return trimmed
 
 
+def _percentile(sorted_vals: list[float], q: float) -> float:
+    """Linear-interpolation percentile (identical to `percentile()` in web/assets/utils.js)."""
+    n = len(sorted_vals)
+    if n == 0:
+        return 0.0
+    pos = (n - 1) * q
+    lo = math.floor(pos)
+    hi = min(n - 1, lo + 1)
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo)
+
+
+def compute_sweet_spot(pareto: list[dict], clean_all: list[dict]) -> dict | None:
+    """Sweet Spot on the Pareto frontier. MUST mirror `computeSweetSpot()` in web/assets/utils.js exactly."""
+    if not pareto:
+        return None
+    if len(pareto) == 1:
+        return pareto[0]
+    pool = [d for d in pareto if d.get("cf") == "high"]
+    if not pool:
+        pool = [d for d in pareto if d.get("cf") != "low"]
+    if not pool:
+        pool = list(pareto)
+    ref = clean_all if len(clean_all) >= 4 else pareto
+    idx_sorted = sorted(float(d["idx"]) for d in ref)
+    lp_sorted = sorted(math.log10(max(10, d["p"])) for d in ref)
+    p_sorted = sorted(float(d["p"]) for d in ref)
+    i_lo, i_hi = _percentile(idx_sorted, 0.05), _percentile(idx_sorted, 0.95)
+    p_lo, p_hi = _percentile(lp_sorted, 0.05), _percentile(lp_sorted, 0.95)
+    i_span = i_hi - i_lo if i_hi - i_lo > 1e-9 else 1.0
+    p_span = p_hi - p_lo if p_hi - p_lo > 1e-9 else 1.0
+    p85 = _percentile(p_sorted, 0.85)
+    max_pareto_p = max(d["p"] for d in pareto)
+    best = None
+    best_key = None
+    for d in pool:
+        lp = math.log10(max(10, d["p"]))
+        norm_i = min(1.15, max(0.0, (d["idx"] - i_lo) / i_span))
+        norm_p = min(1.15, max(0.0, (lp - p_lo) / p_span))
+        knee = norm_i - 0.85 * norm_p
+        if len(pareto) >= 4 and d["p"] == max_pareto_p and d["p"] > p85:
+            knee -= 0.12
+        # higher knee, then cf high, lower price, higher idx, then id (all deterministic)
+        key = (math.floor(knee * 1e9 + 0.5), 1 if d.get("cf") == "high" else 0, -d["p"], d["idx"])
+        if best_key is None or key > best_key or (key == best_key and str(d.get("id")) < str(best.get("id"))):
+            best, best_key = d, key
+    return best
+
+
 def compute_hub_picks(records: list[dict], weights: list[int]) -> dict:
     s_w = sum(weights) or 1
     nw = [w / s_w for w in weights]
@@ -1093,23 +1141,7 @@ def compute_hub_picks(records: list[dict], weights: list[int]) -> dict:
             pareto.append(item)
             mx = item["idx"]
 
-    sweet = None
-    if len(pareto) >= 2:
-        lps = [math.log10(max(10, x["p"])) for x in pareto]
-        idxs = [x["idx"] for x in pareto]
-        minLP, maxLP = min(lps), max(lps)
-        minI, maxI = min(idxs), max(idxs)
-        best_k = -999
-        for i, d in enumerate(pareto):
-            np_v = (lps[i] - minLP) / (maxLP - minLP) if maxLP > minLP else 0
-            ni_v = (idxs[i] - minI) / (maxI - minI) if maxI > minI else 1
-            rb = 0.06 if d["rev"] >= 15 else (0.03 if d["rev"] >= 4 else 0)
-            k = ni_v - 0.72 * np_v + rb
-            if k > best_k:
-                best_k = k
-                sweet = d
-    elif pareto:
-        sweet = pareto[0]
+    sweet = compute_sweet_spot(pareto, clean)
 
     reviewed = [d for d in clean if d["rev"] >= 15 and d["rat"] >= 4.7]
     if not reviewed:

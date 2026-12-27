@@ -306,7 +306,7 @@ def analyze_gpus():
         elif fans == 1:
             score_cool = 44.0
         else:
-            score_cool = 32.0 if (fans == 0 or "пассив" in cool_raw.lower()) else 58.0
+            score_cool = 32.0 if (fans == 0 or "пассив" in cool_raw.lower()) else 40.0
 
         # Memory gen / bandwidth score (check explicit GDDR7/GDDR6/GDDR5/DDR4 BEFORE gen_sc fallback!)
         mt_up = mtype_raw.upper()
@@ -468,7 +468,7 @@ def analyze_gpus():
             "Энергоэффективность", "Бренд и исполнение"
         ],
         "presets": [
-            {"id": "balanced", "label": "Универсальный",   "w": [32, 18, 16, 10,  9, 5, 5, 5]},
+            {"id": "balanced", "label": "Универсальный",   "w": [40, 18, 14,  7,  9, 2, 5, 5]},
             {"id": "gaming",   "label": "Чистый FPS (1440p/4K)", "w": [44, 14, 18, 10, 8, 2, 2, 2]},
             {"id": "ai",       "label": "ИИ / Рендер / CUDA", "w": [14, 38, 28,  6, 6, 4, 2, 2],
              "constraints": {"b2": True, "min_m2": 12}, "constraint_note": "Только NVIDIA (CUDA) с видеопамятью от 12 ГБ"},

@@ -44,18 +44,19 @@ def _attach_op(rec: dict[str, Any], raw: dict[str, Any], price: int) -> None:
 def _score_suction(pa: float | None, suction_w: float | None, power_w: float | None, is_cordless: bool) -> float:
     scores = []
     if pa and pa > 0:
-        scores.append(float(np.clip((pa - 5000.0) / (30000.0 - 5000.0) * 82.0 + 18.0, 18.0, 100.0)))
+        # 5k..35k Pa -> 18..100 (avoids saturation at 30k Pa)
+        scores.append(float(np.clip((pa - 5000.0) / (35000.0 - 5000.0) * 82.0 + 18.0, 18.0, 100.0)))
     if suction_w and suction_w > 0:
-        # 50..280 AW/W
-        scores.append(float(np.clip((suction_w - 40.0) / (260.0 - 40.0) * 82.0 + 18.0, 18.0, 100.0)))
+        # 40..315 AW/W -> 18..100
+        scores.append(float(np.clip((suction_w - 40.0) / (315.0 - 40.0) * 82.0 + 18.0, 18.0, 100.0)))
     if scores:
         return round(max(scores), 1)
     if power_w and power_w > 0:
         if is_cordless:
-            return round(float(np.clip((power_w - 100.0) / (650.0 - 100.0) * 68.0 + 18.0, 18.0, 86.0)), 1)
-        # Corded consumes higher nominal watts (~600-2000W)
-        return round(float(np.clip((power_w - 400.0) / (1800.0 - 400.0) * 62.0 + 26.0, 22.0, 88.0)), 1)
-    return 40.0
+            return round(float(np.clip((power_w - 100.0) / (650.0 - 100.0) * 37.0 + 18.0, 18.0, 55.0)), 1)
+        # Corded consumes higher nominal watts (~400-1800W) — cap fallback strictly at 55.0
+        return round(float(np.clip((power_w - 400.0) / (1800.0 - 400.0) * 35.0 + 20.0, 18.0, 55.0)), 1)
+    return 15.0
 
 
 def _score_runtime_cordless(is_cordless: bool, max_min: float | None, removable_bat: bool, bat_cnt: int | None, cord_m: float | None) -> float:
@@ -70,7 +71,7 @@ def _score_runtime_cordless(is_cordless: bool, max_min: float | None, removable_
     if max_min and max_min > 0:
         sc = float(np.clip((max_min - 15.0) / (85.0 - 15.0) * 76.0 + 20.0, 20.0, 96.0))
     else:
-        sc = 46.0
+        sc = 16.0  # unknown runtime: strictly below honest 15 min (20.0)
     if removable_bat:
         sc += 8.0
     if (bat_cnt or 0) >= 2:
@@ -127,7 +128,7 @@ def _score_ergo_weight(wt_kg: float | None, handheld: bool, display: bool, tube:
             sc = 30.0
             w_grp = "Тяжёлый (≥4.0 кг)"
     else:
-        sc = 46.0
+        sc = 24.0  # unknown weight: strictly below honest heavy >=4.0 kg (30.0)
         w_grp = "Не указано"
     if handheld:
         sc += 10.0
@@ -172,7 +173,7 @@ def _score_nozzles_wet(turbo: bool, led: bool, clean_type: str, nozzles: str, vi
 
 def _score_noise(noise_db: float | None) -> float:
     if not noise_db or noise_db <= 0:
-        return 46.0
+        return 14.0  # unknown noise: strictly below honest 86 dB (16.0)
     # 62 dB -> 100, 86 dB -> 16
     return round(float(np.clip(100.0 - (noise_db - 62.0) * 3.5, 15.0, 100.0)), 1)
 
@@ -254,7 +255,14 @@ def analyze_vacuums() -> None:
 
         raw_type = gspec(r, "Тип", "Тип пылесоса").lower()
         t_low = title.lower()
-        is_mop_only = "электрошвабра" in raw_type or "электрошвабр" in t_low or bool(re.search(r"\b(?:fc\s*7|ewm\s*2)\b", t_low))
+        is_mop_only = (
+            "электрошвабра" in raw_type
+            or "электрошвабр" in t_low
+            or "моющий валик" in t_low
+            or "электровенник" in t_low
+            or "электровенник" in raw_type
+            or bool(re.search(r"\b(?:fc\s*7|ewm\s*2|wash\s*g1|g1\s*wash|wr01)\b", t_low))
+        )
         is_window_cleaner = (
             "стеклоочист" in raw_type
             or "мойщик окон" in raw_type
@@ -262,12 +270,43 @@ def analyze_vacuums() -> None:
             or "мойщик окон" in t_low
             or bool(re.search(r"\bwv\s*\d\b", t_low))
         )
+        is_mite_vac = (
+            "dust mite" in t_low
+            or "cm800" in t_low
+            or "от клещ" in t_low
+            or "пылевого клеща" in t_low
+            or "против клещей" in t_low
+            or "для матрас" in t_low
+        )
+        is_bare_tool = bool(re.search(r"без\s+аккумулятор|без\s+акб|тушка\b|bare\s*tool|body\s*only", t_low))
+        # Handheld mini vacs (note: Shop.kz calls ALL stick vacs "Ручной пылесос ...", so check real mini/compact/handheld markers)
+        is_handheld_mini = (
+            "мини-пылесос" in t_low
+            or "мини пылесос" in t_low
+            or "автомобильный пылесос" in t_low
+            or "пылесос для авто" in t_low
+            or "cvh 2" in t_low
+            or "cvh2" in t_low
+            or "x-touch" in t_low
+            or ("ручной" in raw_type and "вертикальн" not in raw_type)
+            or ("аккумуляторный ручной пылесос" in t_low and "вертикальн" not in t_low)
+        )
+        is_non_main = is_mop_only or is_window_cleaner or is_mite_vac or is_bare_tool or is_handheld_mini
         if is_mop_only:
             flags.append("electric_mop_separated")
-            rec_aud("electric_mop_separated", title, price, "Электрошвабра отделена от вертикальных пылесосов")
+            rec_aud("electric_mop_separated", title, price, "Электрошвабра / безвакуумный моющий валик отделён от вертикальных пылесосов")
         elif is_window_cleaner:
             flags.append("window_cleaner_separated")
             rec_aud("window_cleaner_separated", title, price, "Стеклоочиститель отделён от вертикальных пылесосов")
+        elif is_mite_vac:
+            flags.append("mite_vac_separated")
+            rec_aud("mite_vac_separated", title, price, "УФ-пылесос для мебели/матрасов от клещей отделён от вертикальных пылесосов")
+        elif is_bare_tool:
+            flags.append("bare_tool_separated")
+            rec_aud("bare_tool_separated", title, price, "Комплектация без аккумулятора / АКБ отделена")
+        elif is_handheld_mini:
+            flags.append("handheld_mini_separated")
+            rec_aud("handheld_mini_separated", title, price, "Компактный ручной / мини-пылесос отделён от вертикальных")
 
         power_src = gspec(r, "Источник питания", "Тип подключения", "Тип питания", "Тип аккумулятора").lower()
         is_cordless = (
@@ -330,6 +369,9 @@ def analyze_vacuums() -> None:
         if not wt_kg:
             flags.append("missing_weight")
             rec_aud("missing_weight", title, price, "Вес не указан")
+        if not noise_db or noise_db <= 0:
+            flags.append("missing_noise")
+            rec_aud("missing_noise", title, price, "Уровень шума (дБ) не указан")
 
         if is_mop_only:
             seg = "Электрошвабры"
@@ -337,6 +379,15 @@ def analyze_vacuums() -> None:
         elif is_window_cleaner:
             seg = "Стеклоочистители"
             grp = "Стеклоочиститель"
+        elif is_mite_vac:
+            seg = "От клещей"
+            grp = "От клещей"
+        elif is_bare_tool:
+            seg = "Без АКБ"
+            grp = "Без АКБ"
+        elif is_handheld_mini:
+            seg = "Ручные мини"
+            grp = "Ручной мини"
         elif station_purpose:
             seg = "Моющие со станцией"
             grp = "Со станцией"
@@ -377,8 +428,8 @@ def analyze_vacuums() -> None:
             "p": price,
             "st": store,
             "avail": avail,
-            "subcat": "Электрошвабра" if is_mop_only else ("Стеклоочиститель" if is_window_cleaner else ("Аккумуляторный" if is_cordless else "Проводной")),
-            "main": not (is_mop_only or is_window_cleaner),
+            "subcat": "Электрошвабра" if is_mop_only else ("Стеклоочиститель" if is_window_cleaner else ("От клещей" if is_mite_vac else ("Без АКБ" if is_bare_tool else ("Ручной мини" if is_handheld_mini else ("Аккумуляторный" if is_cordless else "Проводной"))))),
+            "main": not is_non_main,
             "seg": seg,
             "grp": grp,
             "tr": tr,
@@ -476,19 +527,27 @@ def analyze_vacuums() -> None:
             "Электрошвабра": "#94a3b8",
         },
         "flag_text": {
-            "electric_mop_separated": "Электрошвабра отделена от вертикальных пылесосов",
+            "electric_mop_separated": "Электрошвабра / безвакуумный моющий валик отделён от вертикальных пылесосов",
             "window_cleaner_separated": "Стеклоочиститель отделён от вертикальных пылесосов",
-            "missing_suction_spec": "Сила всасывания (Па / Вт) не указана — использована потребляемая мощность",
+            "mite_vac_separated": "Пылесос для мебели/матрасов от клещей отделён от вертикальных",
+            "bare_tool_separated": "Комплектация без аккумулятора / АКБ отделена",
+            "handheld_mini_separated": "Компактный ручной / мини-пылесос отделён от вертикальных",
+            "missing_suction_spec": "Сила всасывания (Па / Вт) не указана — использована потребляемая мощность (ограничено ≤55)",
             "missing_runtime": "Время автономной работы не указано",
             "missing_weight": "Вес устройства не указан",
+            "missing_noise": "Уровень шума (дБ) не указан",
         },
         "audit_labels": {
             "out_of_stock_separated": "Нет в наличии / аналоги / без цены (исключено)",
-            "electric_mop_separated": "Электрошвабр отделено",
+            "electric_mop_separated": "Электрошвабр / моющих валиков отделено",
             "window_cleaner_separated": "Стеклоочистителей отделено",
+            "mite_vac_separated": "Пылесосов от клещей отделено",
+            "bare_tool_separated": "Комплектаций без АКБ отделено",
+            "handheld_mini_separated": "Ручных мини-пылесосов отделено",
             "missing_suction_spec": "Без указанных Па/Вт всасывания",
             "missing_runtime": "Без времени работы от АКБ",
             "missing_weight": "Без указанного веса",
+            "missing_noise": "Без указанного уровня шума (дБ)",
             "duplicates_flagged": "Дублей цветов помечено",
         },
     }

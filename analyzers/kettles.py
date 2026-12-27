@@ -20,7 +20,7 @@ from .common import (
 )
 
 KETTLE_TIER1 = {"bosch", "braun", "philips", "tefal", "delonghi", "de'longhi", "kitchenaid", "smeg", "wmf", "zwilling", "russell hobbs"}
-KETTLE_TIER2 = {"xiaomi", "redmond", "red solution", "polaris", "kitfort", "gorenje", "garlyn", "midea", "ardesto", "bork", "caso", "sencor", "hyundai", "maunfeld", "vitek", "scarlett", "maxwell", "bbk", "dexp", "centek", "starwind", "normann", "lumme"}
+KETTLE_TIER2 = {"xiaomi", "redmond", "red solution", "polaris", "kitfort", "gorenje", "garlyn", "midea", "ardesto", "bork", "caso", "sencor", "hyundai", "maunfeld", "vitek", "scarlett", "maxwell", "bbk", "dexp", "centek", "starwind", "normann", "lumme", "moulinex"}
 TRUSTED_KETTLE_BRANDS = KETTLE_TIER1 | KETTLE_TIER2
 
 
@@ -81,7 +81,7 @@ def _score_material(body_raw: str, flask_raw: str, seamless: bool) -> tuple[floa
 
 def _score_power_volume(power_w: float | None, vol_l: float | None) -> float:
     if not power_w or power_w <= 0:
-        return 40.0
+        return 18.0  # unknown power: strictly below honest weak kettles (<30.0)
     p_sc = float(np.clip((power_w - 800.0) / (2400.0 - 800.0) * 65.0 + 20.0, 20.0, 85.0))
     if vol_l and vol_l > 0:
         w_per_l = power_w / vol_l
@@ -245,7 +245,7 @@ def analyze_kettles() -> None:
             flags.append("tea_set_separated")
             rec_aud("tea_set_separated", title, price, "Чайный набор вынесен из основного рейтинга электрочайников")
 
-        body_raw = gspec(r, "Материал корпуса")
+        body_raw = gspec(r, "Материал корпуса", "Материал")
         flask_raw = gspec(r, "Материал колбы")
         seamless = is_yes(gspec(r, "Цельнометаллическая колба"))
         power_w = parse_num(gspec(r, "Мощность", "Мощность, Вт"))
@@ -261,11 +261,8 @@ def analyze_kettles() -> None:
             vol_raw = gspec(r, "Объем", "Объём, л", "Объем, л", "Объём, мл", "Объем, мл")
         vol_l = parse_num(vol_raw)
         if vol_l and (
-            "мл" in vol_key_hit.lower()
-            or "ml" in vol_key_hit.lower()
-            or "мл" in vol_raw.lower()
-            or "ml" in vol_raw.lower()
-            or (20.0 < vol_l <= 5000.0)
+            (20.0 < vol_l <= 5000.0)
+            or (("мл" in vol_key_hit.lower() or "ml" in vol_key_hit.lower() or "мл" in vol_raw.lower() or "ml" in vol_raw.lower()) and vol_l > 5.0)
         ):
             vol_l = round(vol_l / 1000.0, 3)
 
@@ -278,7 +275,7 @@ def analyze_kettles() -> None:
         display = is_yes(gspec(r, "Дисплей"))
         elec_base = is_yes(gspec(r, "Подставка с электронным управлением"))
 
-        extra_k = " | ".join(filter(None, [gspec(r, "Дополнительно"), gspec(r, "Особенности"), gspec(r, "Функции и особенности")]))
+        extra_k = " | ".join(filter(None, [title, gspec(r, "Дополнительно"), gspec(r, "Особенности"), gspec(r, "Функции и особенности")]))
         ctrl = gspec(r, "Тип контроллера", "Контактная группа")
         if not ctrl and extra_k:
             m_strix = re.search(r"\b(strix|otter)\b", extra_k, re.I)
@@ -294,6 +291,8 @@ def analyze_kettles() -> None:
         hidden_heater = ("скрыт" in gspec(r, "Тип нагревательного элемента").lower()) or ("закрыт" in gspec(r, "Тип нагревательного элемента").lower())
         walls_val = parse_num(gspec(r, "Количество стенок"))
         walls = int(round(walls_val)) if walls_val else None
+        if walls is None and re.search(r"двойн\w*\s+стенк|double[\s-]*wall", extra_k.lower()):
+            walls = 2
 
         lid = gspec(r, "Особенности крышки") or ("полностью съемная" if is_yes(gspec(r, "Съемная крышка")) else "")
         has_filter = is_yes(gspec(r, "Фильтр в носике", "Фильтр от накипи", "Фильтр"))
@@ -319,6 +318,9 @@ def analyze_kettles() -> None:
         sc_feat = _score_features(smart, delay, light, beep, long_boil, infuser)
         sc_brand = _score_brand(brand, warranty)
 
+        if not power_w or power_w <= 0:
+            flags.append("missing_power")
+            rec_aud("missing_power", title, price, "Мощность (Вт) не указана")
         if not ctrl:
             flags.append("missing_controller")
             rec_aud("missing_controller", title, price, "Модель термоконтроллера не указана")
@@ -476,6 +478,7 @@ def analyze_kettles() -> None:
         "flag_text": {
             "tea_set_separated": "Чайный набор вынесен из основного рейтинга электрочайников",
             "missing_controller": "Тип контактной группы / термоконтроллера не указан",
+            "missing_power": "Мощность чайника (Вт) не указана",
             "plastic_flask_note": "Внутренняя колба из пластика",
             "missing_walls": "Количество стенок корпуса не указано",
         },
@@ -483,6 +486,7 @@ def analyze_kettles() -> None:
             "out_of_stock_separated": "Нет в наличии / аналоги / без цены (исключено)",
             "tea_set_separated": "Чайных наборов отделено",
             "missing_controller": "Без указанного контроллера",
+            "missing_power": "Без указанной мощности (Вт)",
             "plastic_flask_note": "Пластиковая колба",
             "missing_walls": "Без числа стенок",
             "duplicates_flagged": "Дублей цветов помечено",

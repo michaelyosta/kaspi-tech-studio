@@ -103,7 +103,7 @@ def _score_volume_layout(vol_l: float | None, subcat: str, doors: int | None, fr
 
 def _score_noise(noise_db: float | None) -> float:
     if not noise_db or noise_db <= 0:
-        return 48.0
+        return 30.0  # unknown noise: strictly below typical quiet/mid specs
     # 33 dB -> 100, 45 dB -> 20
     return round(float(np.clip(100.0 - (noise_db - 33.0) * 6.7, 15.0, 100.0)), 1)
 
@@ -160,11 +160,11 @@ def _score_autonomy_freeze(autonomy_h: float | None, freeze_kg: float | None, cl
     if autonomy_h and autonomy_h > 0:
         a_sc = float(np.clip((autonomy_h - 6.0) / (24.0 - 6.0) * 80.0 + 20.0, 20.0, 100.0))
     else:
-        a_sc = 46.0
+        a_sc = 28.0
     if freeze_kg and freeze_kg > 0:
         f_sc = float(np.clip((freeze_kg - 2.0) / (14.0 - 2.0) * 80.0 + 20.0, 20.0, 100.0))
     else:
-        f_sc = 46.0
+        f_sc = 28.0
     sc = 0.50 * a_sc + 0.50 * f_sc
     cl = (clim or "").upper()
     if "T" in cl and "SN" in cl:
@@ -196,21 +196,43 @@ def _score_brand(brand: str, warranty_raw: str) -> float:
     return round(float(np.clip(sc, 25.0, 100.0)), 1)
 
 
-def _map_subcat(raw_type: str) -> tuple[str, bool]:
-    tl = (raw_type or "").lower()
-    if "косметич" in tl:
+def _map_subcat(raw_type: str, title: str = "") -> tuple[str, bool]:
+    tl = f"{raw_type or ''} {title or ''}".lower()
+    if "космети" in tl:
         return "Косметический", False
+    if "автомоб" in tl:
+        return "Автомобильный", False
     if "витрин" in tl:
         return "Витрина", False
+    if "мини-бар" in tl or "минибар" in tl:
+        return "Мини-бар", False
+    if "винный шкаф" in tl or "винн" in tl and "холодиль" in tl:
+        return "Винный шкаф", False
     if "многодвер" in tl or "french" in tl:
         return "Многодверный", True
-    if "side by side" in tl:
+    if "side by side" in tl or "side-by-side" in tl:
         return "Side by Side", True
     if "компакт" in tl:
         return "Компактный", True
     if "без морозил" in tl:
         return "Без морозилки", True
     return "С морозильником", True
+
+
+def _exact_spec(r: dict[str, Any], *keys: str) -> str:
+    by_code = r.get("specs") or {}
+    by_name = r.get("specs_by_name") or {}
+    for k in keys:
+        if k in by_code and by_code[k]:
+            return str(by_code[k]).strip()
+        if k in by_name and by_name[k]:
+            return str(by_name[k]).strip()
+    low_map = {str(nk or "").strip().lower().replace("ё", "е"): str(nv).strip() for nk, nv in by_name.items() if nv}
+    for k in keys:
+        kl = k.strip().lower().replace("ё", "е")
+        if kl in low_map:
+            return low_map[kl]
+    return ""
 
 
 def _dns_mkey(brand: str, r: dict[str, Any], title: str, extra: str) -> str | None:
@@ -248,11 +270,12 @@ def analyze_fridges() -> None:
         avail = str(r.get("avail") or "").strip()
         flags: list[str] = []
 
-        raw_type = gspec(r, "Тип")
-        subcat, is_main = _map_subcat(raw_type)
+        # Exact-key lookup BEFORE substring gspec so "Тип управления" never shadows "Тип холодильника"
+        raw_type = _exact_spec(r, "Тип холодильника", "Тип") or gspec(r, "Тип холодильника")
+        subcat, is_main = _map_subcat(raw_type, title)
         if not is_main:
             flags.append("non_home_fridge_separated")
-            rec_aud("non_home_fridge_separated", title, price, f"Тип «{raw_type}» отделён от бытовых холодильников")
+            rec_aud("non_home_fridge_separated", title, price, f"Тип «{raw_type or subcat}» отделён от бытовых холодильников")
 
         is_inverter = is_yes(gspec(r, "Инверторный компрессор")) or ("инверт" in gspec(r, "Тип компрессора").lower())
         dual_comp = is_yes(gspec(r, "Второй компрессор")) or (int(round(parse_num(gspec(r, "Количество компрессоров")) or 0)) >= 2)
@@ -277,13 +300,13 @@ def analyze_fridges() -> None:
         freezer_pos = gspec(r, "Расположение морозильной камеры / НТО", "Расположение морозильной камеры")
         noise_db = parse_num(gspec(r, "Уровень шума, дБ", "Уровень шума"))
 
-        zero_zone = is_yes(gspec(r, "Зона свежести (нулевая камера)"))
-        zone_type = gspec(r, "Тип зоны свежести (нулевой камеры)")
+        zero_zone = is_yes(gspec(r, "Зона свежести (нулевая камера)", "Зона свежести", "Нулевая камера"))
+        zone_type = gspec(r, "Тип зоны свежести (нулевой камеры)", "Тип зоны свежести")
         zone_adj = gspec(r, "Ручная регулировка в зоне свежести")
         phyto = is_yes(gspec(r, "Фитоподсветка"))
-        antibac = gspec(r, "Антибактериальная защита")
-        supercool = is_yes(gspec(r, "Суперохлаждение"))
-        superfreeze = is_yes(gspec(r, "Суперзаморозка", "Суперзамораживание"))
+        antibac = gspec(r, "Антибактериальная защита", "Антибактериальное покрытие")
+        supercool = is_yes(gspec(r, "Суперохлаждение", "Быстрое охлаждение"))
+        superfreeze = is_yes(gspec(r, "Суперзаморозка", "Суперзамораживание", "Быстрая заморозка"))
 
         shelf_mat = gspec(r, "Материал полок")
         fold_shelf = is_yes(gspec(r, "Складная полка"))

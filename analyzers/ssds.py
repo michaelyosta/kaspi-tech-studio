@@ -28,18 +28,21 @@ from .brands import SSD_BRANDS
 # (regex, label, nand_class, has_dram, ctrl_tier_sc, tbw_per_tb)
 # nand_class: "TLC + DRAM" | "TLC (HMB)" | "QLC"
 SSD_MODEL_DB: list[tuple[str, str, str, bool, int, int]] = [
-    # PCIe 5.0 Flagships (TLC + DRAM)
-    (r"9100\s*pro|mz-vap|mzvap",       "Samsung 9100 PRO (Gen5)",  "TLC + DRAM", True, 100, 600),
+    # PCIe 5.0 Flagships (TLC + DRAM / SM2508 / E28)
+    (r"samsung.*9100\s*pro|mz-vap|mzvap", "Samsung 9100 PRO (Gen5)",  "TLC + DRAM", True, 100, 600),
     (r"pm9e1|mzvlc",                   "Samsung PM9E1 (Gen5 OEM)", "TLC + DRAM", True,  98, 600),
     (r"sfyr2s|renegade\s*g5",          "Kingston Fury Renegade G5","TLC + DRAM", True, 100, 1000),
+    (r"mars\s*980\s*(?:pro|storm)|smar-980[ps]", "ADATA XPG MARS 980 PRO/STORM (Gen5)", "TLC + DRAM", True, 96, 740),
+    (r"mars\s*980\s*blade|smar-980b",  "ADATA XPG MARS 980 BLADE (Gen5)", "TLC (HMB)", False, 90, 740),
+    (r"mars\s*980\b|smar-980",         "ADATA XPG MARS 980 (Gen5)", "TLC (HMB)", False, 88, 740),
     (r"t705|t700",                     "Crucial T700/T705 (Gen5)", "TLC + DRAM", True,  98, 600),
     (r"mp700\s*pro|mp700\b|f\d+gbmp700", "Corsair MP700 (Gen5)",   "TLC + DRAM", True,  94, 700),
     (r"spatium\s*m5[78]0",             "MSI Spatium M570/M580",    "TLC + DRAM", True,  95, 700),
     (r"ag514k|ag512k|aorus.*gen5",     "GIGABYTE AORUS Gen5",      "TLC + DRAM", True,  94, 700),
     (r"sn8100",                        "WD Black SN8100 (Gen5)",   "TLC + DRAM", True, 100, 600),
     # PCIe 4.0 Flagships (TLC + DRAM)
-    (r"990\s*pro|mz-v9p",              "Samsung 990 PRO",          "TLC + DRAM", True,  98, 600),
-    (r"980\s*pro|mz-v8p",              "Samsung 980 PRO",          "TLC + DRAM", True,  92, 600),
+    (r"samsung.*990\s*pro|mz-v9p",     "Samsung 990 PRO",          "TLC + DRAM", True,  98, 600),
+    (r"samsung.*980\s*pro|mz-v8p",     "Samsung 980 PRO",          "TLC + DRAM", True,  92, 600),
     (r"sn850x|wds\d+t2x0e",            "WD Black SN850X",          "TLC + DRAM", True,  98, 600),
     (r"kc3000|skc3000",                "Kingston KC3000",          "TLC + DRAM", True,  95, 800),
     (r"fury\s*renegade|sfyrs|sfyrd",   "Kingston Fury Renegade",   "TLC + DRAM", True,  96, 1000),
@@ -53,8 +56,8 @@ SSD_MODEL_DB: list[tuple[str, str, str, bool, int, int]] = [
     (r"gm7000|predator\s*gm7000",      "Acer Predator GM7000",     "TLC + DRAM", True,  90, 750),
     (r"vp4300\b",                      "Patriot Viper VP4300",     "TLC + DRAM", True,  88, 800),
     # Top HMB TLC (DRAM-less but high endurance/speed)
-    (r"990\s*evo\s*plus|mz-v9s",       "Samsung 990 EVO Plus",     "TLC (HMB)",  False, 90, 600),
-    (r"990\s*evo|mz-v9e",              "Samsung 990 EVO",          "TLC (HMB)",  False, 84, 600),
+    (r"samsung.*990\s*evo\s*plus|mz-v9s", "Samsung 990 EVO Plus",  "TLC (HMB)",  False, 90, 600),
+    (r"samsung.*990\s*evo|mz-v9e",        "Samsung 990 EVO",       "TLC (HMB)",  False, 84, 600),
     (r"nm790",                         "Lexar NM790 (Top HMB)",    "TLC (HMB)",  False, 90, 1000),
     (r"mp600\s*elite",                 "Corsair MP600 Elite (HMB)","TLC (HMB)",  False, 86, 600),
     (r"sn770|sn7100|wds\d+t3x0e",      "WD Black SN770 / SN7100",  "TLC (HMB)",  False, 86, 600),
@@ -64,18 +67,18 @@ SSD_MODEL_DB: list[tuple[str, str, str, bool, int, int]] = [
     (r"spatium\s*m450|m460|m470|m560", "MSI Spatium M450/M560",    "TLC (HMB)",  False, 78, 600),
     (r"legend\s*8[56]0|legend\s*900|gammix\s*s60", "ADATA Legend 850/900", "TLC (HMB)", False, 74, 500),
     # Classic PCIe 3.0 TLC + DRAM
-    (r"970\s*evo\s*plus|mz-v7s",       "Samsung 970 EVO Plus",     "TLC + DRAM", True,  88, 600),
-    (r"980\b|mz-v8v",                  "Samsung 980 (Gen3 HMB)",   "TLC (HMB)",  False, 78, 600),
+    (r"samsung.*970\s*evo\s*plus|mz-v7s", "Samsung 970 EVO Plus",  "TLC + DRAM", True,  88, 600),
+    (r"samsung.*\b980\b(?!.*pro)|mz-v8v", "Samsung 980 (Gen3 HMB)","TLC (HMB)",  False, 78, 600),
     (r"sx8200\s*pro",                  "ADATA XPG SX8200 Pro",     "TLC + DRAM", True,  80, 640),
     # Classic SATA TLC + DRAM
-    (r"870\s*evo|mz-77e",              "Samsung 870 EVO (SATA)",   "TLC + DRAM", True,  88, 600),
-    (r"860\s*evo|mz-76e",              "Samsung 860 EVO (SATA)",   "TLC + DRAM", True,  84, 600),
+    (r"samsung.*870\s*evo|mz-77e",     "Samsung 870 EVO (SATA)",   "TLC + DRAM", True,  88, 600),
+    (r"samsung.*860\s*evo|mz-76e",     "Samsung 860 EVO (SATA)",   "TLC + DRAM", True,  84, 600),
     (r"mx500|ct\d+mx500",              "Crucial MX500 (SATA)",     "TLC + DRAM", True,  86, 360),
     (r"kc600|skc600",                  "Kingston KC600 (SATA)",    "TLC + DRAM", True,  84, 600),
     # Known QLC / Budget Lottery drives (warn users!)
     (r"snv3s|\bnv3\b|snv2s|\bnv2\b",   "Kingston NV2/NV3 (QLC/TLC)","QLC",       False, 56, 320),
     (r"crucial.*\bp3(?:\s*plus)?\b|ct\d+p3", "Crucial P3/P3 Plus (QLC)", "QLC",  False, 54, 220),
-    (r"870\s*qvo|mz-77q",              "Samsung 870 QVO (QLC)",    "QLC",        False, 64, 360),
+    (r"samsung.*870\s*qvo|mz-77q",     "Samsung 870 QVO (QLC)",    "QLC",        False, 64, 360),
     (r"bx500|ct\d+bx500",              "Crucial BX500 (Budget)",   "QLC",        False, 48, 240),
     (r"sa400|\ba400\b",                "Kingston A400 (DRAM-less)","TLC (HMB)",  False, 46, 300),
     (r"as350",                         "Apacer AS350 (DRAM-less)", "TLC (HMB)",  False, 48, 300),
@@ -243,7 +246,7 @@ def analyze_ssds():
                 elif b_low in SSD_TIER1_BRANDS and iface_clean in ("PCIe 5.0", "PCIe 4.0") and (r_spd or 0) >= 6500:
                     nand_cls, has_dram, ctrl_sc, tbw_per_tb = "TLC (HMB)", False, 76, 550
                 else:
-                    nand_cls, has_dram, ctrl_sc, tbw_per_tb = "Не указано", False, (58 if b_low in SSD_TIER1_BRANDS else 34), 320
+                    nand_cls, has_dram, ctrl_sc, tbw_per_tb = "Не указано", False, (52 if b_low in SSD_TIER1_BRANDS else 32), 200
 
         # Parse explicit TBW if mentioned in dedicated spec or additional info
         m_tbw_spec = parse_num(tbw_spec_raw)
@@ -254,9 +257,9 @@ def analyze_ssds():
         else:
             eff_tbw_per_tb = tbw_val / (cap_gb / 1000.0)
 
-        # Estimate default speeds if missing
-        r_v = r_spd or (12000.0 if iface_clean == "PCIe 5.0" else (5000.0 if iface_clean == "PCIe 4.0" else (2500.0 if iface_clean == "PCIe 3.0" else (1000.0 if is_external else 520.0))))
-        w_v = w_spd or (r_v * 0.85)
+        # Estimate default speeds if missing — strictly below honest entry points for each interface!
+        r_v = r_spd or (9500.0 if iface_clean == "PCIe 5.0" else (3600.0 if iface_clean == "PCIe 4.0" else (1800.0 if iface_clean == "PCIe 3.0" else (450.0 if is_external else 420.0))))
+        w_v = w_spd or (r_v * 0.8)
         has_heatsink = (rad_spec_raw in ("есть", "да", "true")) or any(k in full for k in ("heatsink", "радиатор", "with heat", "охлажден", "ps5", "lpx")) or bool(re.search(r"mz-v\w+cw\b", t_low))
 
         # 8 orthogonal sub-scores (0..100) — PURE quality, NO price!
@@ -265,8 +268,8 @@ def analyze_ssds():
         # 2. Speed (log scale 400 MB/s -> 14500 MB/s)
         avg_spd = 0.6 * r_v + 0.4 * w_v
         score_spd = round(float(np.clip((math.log2(max(350.0, avg_spd)) - math.log2(350.0)) / (math.log2(14200.0) - math.log2(350.0)) * 100.0, 12.0, 100.0)), 1)
-        # 3. NAND & DRAM architecture
-        score_nand = 100.0 if nand_cls == "TLC + DRAM" else (80.0 if nand_cls == "TLC (HMB)" else (34.0 if nand_cls == "QLC" else 52.0))
+        # 3. NAND & DRAM architecture (unknown strictly below honest QLC!)
+        score_nand = 100.0 if nand_cls == "TLC + DRAM" else (80.0 if nand_cls == "TLC (HMB)" else (34.0 if nand_cls == "QLC" else 30.0))
         # 4. Endurance (TBW/TB)
         score_tbw = 22.0 if eff_tbw_per_tb is None else round(float(np.clip(25.0 + (eff_tbw_per_tb / 800.0) * 75.0, 22.0, 100.0)), 1)
         # 5. Interface generation

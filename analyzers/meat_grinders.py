@@ -37,7 +37,7 @@ TRUSTED_MG_BRANDS = TIER1_TOP | TIER1_PRO | TIER2_SOLID
 
 def _score_productivity(prod: float | None) -> float:
     if prod is None or prod <= 0:
-        return 32.0
+        return 16.0  # unknown productivity: strictly below honest weak specs
     pts = [
         (0.4, 8.0),
         (1.0, 24.0),
@@ -61,14 +61,17 @@ def _score_productivity(prod: float | None) -> float:
 
 def _score_power(power_w: int | None) -> float:
     if power_w is None or power_w <= 0:
-        return 40.0
+        return 18.0  # unknown power: strictly below honest weak specs
     return round(float(np.clip((power_w - 500) / (3500 - 500) * 90.0 + 10.0, 10.0, 100.0)), 1)
 
 
 def _score_body(body_mat: str) -> tuple[float, str, bool]:
     bm = body_mat.lower().strip()
     if not bm:
-        return 42.0, "Не указано", False
+        return 22.0, "Не указано", False
+    # Parse "корпус из пластика" BEFORE matching "нержавеющ" (e.g. Shop.kz free text mentioning steel tray/blades)
+    if re.search(r"корпус\s+из\s+пластик", bm):
+        return 38.0, "Пластик", False
     has_plastic = "пластик" in bm
     if "нержавеющ" in bm:
         if has_plastic:
@@ -86,13 +89,13 @@ def _score_body(body_mat: str) -> tuple[float, str, bool]:
         return 88.0, "Металл / Алюминий", True
     if "пластик" in bm:
         return 38.0, "Пластик", False
-    return 42.0, "Не указано", False
+    return 22.0, "Не указано", False
 
 
 def _score_tray(tray_mat: str) -> tuple[float, str]:
     tm = tray_mat.lower().strip()
     if not tm:
-        return 44.0, "Не указано"
+        return 24.0, "Не указано"
     if "нержавеющ" in tm:
         return 100.0, "Металл / Сталь"
     if "алюминий" in tm:
@@ -101,7 +104,7 @@ def _score_tray(tray_mat: str) -> tuple[float, str]:
         return 90.0, "Металл / Сталь"
     if "пластик" in tm:
         return 40.0, "Пластик"
-    return 44.0, "Не указано"
+    return 24.0, "Не указано"
 
 
 def _score_attachments(
@@ -153,7 +156,7 @@ def _score_brand(brand: str) -> float:
 
 def _score_efficiency(prod: float | None, power_w: int | None) -> tuple[float, float | None]:
     if not prod or not power_w or power_w <= 0:
-        return 45.0, None
+        return 20.0, None
     eff = prod / (power_w / 1000.0)
     sc = float(np.clip((eff - 0.4) / (2.0 - 0.4) * 90.0 + 10.0, 10.0, 100.0))
     return round(sc, 1), round(eff, 2)
@@ -217,6 +220,17 @@ def analyze_meat_grinders() -> None:
         store = str(r.get("store") or "DNS-Shop.kz")
         avail = str(r.get("avail") or "").strip()
         flags: list[str] = []
+
+        t_low = title.lower()
+        is_grater = bool(re.search(r"т[её]рка\s+электрическ|овощерезка\s+электрическ", t_low))
+        is_bundle = "комплект" in t_low
+        is_main = not (is_grater or is_bundle)
+        if is_grater:
+            flags.append("grater_separated")
+            rec_aud("grater_separated", title, price, "Электрическая тёрка / овощерезка отделена от мясорубок")
+        elif is_bundle:
+            flags.append("bundle_separated")
+            rec_aud("bundle_separated", title, price, "Комплект отделён от одиночных мясорубок")
 
         pow_val = parse_num(gspec(r, "Мощность максимальная", "Максимальная мощность", "mg*max_power", "Макс. мощность", "Мощность, Вт"))
         power_w = int(round(pow_val)) if pow_val else None
@@ -344,7 +358,7 @@ def analyze_meat_grinders() -> None:
             "p": price,
             "st": store,
             "avail": avail,
-            "main": True,
+            "main": is_main,
             "seg": seg,
             "grp": grp,
             "tr": tr,
@@ -402,8 +416,8 @@ def analyze_meat_grinders() -> None:
             "Эффективность (кг/мин на кВт)",
         ],
         "presets": [
-            {"id": "balanced",  "label": "Универсальный",           "w": [28, 10, 16, 10, 12, 10, 8, 6]},
-            {"id": "heavy",     "label": "Заготовки / Много мяса",  "w": [38, 14, 14, 8, 12, 2, 8, 4],
+            {"id": "balanced",  "label": "Универсальный",           "w": [24, 8, 16, 10, 14, 12, 10, 6]},
+            {"id": "heavy",     "label": "Заготовки / Много мяса",  "w": [34, 12, 14, 10, 12, 4, 8, 6],
              "constraints": {"min_m1": 2.5, "b1": True}, "constraint_note": "Только от 2.5 кг/мин и с реверсом"},
             {"id": "metal",     "label": "Металл и ресурс",         "w": [20, 8, 28, 16, 12, 2, 10, 4],
              "constraints": {"b2": True}, "constraint_note": "Только металлический / стальной корпус"},
@@ -459,9 +473,13 @@ def analyze_meat_grinders() -> None:
             "missing_power": "Макс. мощность (Вт) не указана на карточке",
             "peak_power_inflated": "Низкая отдача кг/мин на 1 кВт — вероятно завышена пиковая мощность блокировки",
             "nominal_power_note": "Высокий КПД кг/мин на 1 кВт — вероятно указана номинальная мощность вместо пиковой",
+            "grater_separated": "Электрическая тёрка / овощерезка отделена от мясорубок",
+            "bundle_separated": "Комплект отделён от одиночных мясорубок",
         },
         "audit_labels": {
             "out_of_stock_separated": "Нет в наличии / аналоги / без цены (исключено)",
+            "grater_separated": "Электрических тёрок отделено",
+            "bundle_separated": "Комплектов отделено",
             "mat_typo_fixed": "Опечаток материала DNS исправлено",
             "missing_productivity": "Карточек без кг/мин",
             "missing_power": "Карточек без указанной мощности",

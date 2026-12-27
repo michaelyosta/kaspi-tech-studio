@@ -64,8 +64,10 @@ HDD_MODEL_DB: list[tuple[str, str, str, str, int, int, int, int]] = [
     (r"st500lm021",                    "Seagate Thin 2.5\" (CMR)",     "Ноутбук 2.5\"",       "CMR", 7200,  55, 99,  60),
     (r"st\d+lm0(?:15|30|35|48)",       "Seagate BarraCuda 2.5\" (SMR)","Ноутбук 2.5\"",       "SMR", 5400,  55, 99,  42),
 
-    # --- Toshiba Enterprise MG / N300 / S300 / P300 / DT01 / L200 ---
+    # --- Toshiba Enterprise MG / S300 AI / X300 / N300 / S300 / P300 / DT01 / L200 ---
+    (r"s300\s*ai|mg\d{2}a[cd]a\d+te-v","Toshiba S300 AI Surveillance","Видеонаблюдение Pro","CMR", 7200, 550, 12,  92),
     (r"mg\d{2}a[cd]a\d+",              "Toshiba MG Enterprise",        "Enterprise",          "CMR", 7200, 550, 12,  98),
+    (r"x300\s*(?:pro|performance)|hdwr[45]\d+|hdwf\d+", "Toshiba X300 Performance", "Десктоп Pro", "CMR", 7200, 300, 99, 82),
     (r"hdwr\d+|\bn300\b",              "Toshiba N300 NAS",             "NAS",                 "CMR", 7200, 180, 12,  88),
     (r"hdwt3\d+|s300\s*pro",           "Toshiba S300 Pro (CMR)",       "Видеонаблюдение Pro", "CMR", 7200, 180, 99,  84),
     (r"hdwt[78]\d+|\bs300\b",          "Toshiba S300 (SMR CCTV)",      "Видеонаблюдение",     "SMR", 5400, 180, 99,  58),
@@ -342,15 +344,22 @@ def analyze_hdds():
         s6_247 = 98.0 if drive_cls in ("Enterprise", "NAS Pro", "Видеонаблюдение Pro") else (84.0 if drive_cls in ("NAS", "Видеонаблюдение") else (66.0 if drive_cls == "Десктоп Pro" else 42.0))
         # s7: Acoustics & thermal efficiency
         s7_quiet = 92.0 if (is_helium or rpm <= 5640) else (82.0 if ff_num == "2.5\"" else 66.0)
-        # s8: Brand & warranty reliability
+        # s8: Brand & warranty/enterprise reliability class
         if b_low in HDD_TIER1_BRANDS:
-            s8_brand = 94.0
+            if drive_cls == "Enterprise":
+                s8_brand = 98.0
+            elif drive_cls in ("NAS Pro", "Видеонаблюдение Pro"):
+                s8_brand = 94.0
+            elif drive_cls in ("NAS", "Видеонаблюдение", "Десктоп Pro"):
+                s8_brand = 88.0
+            else:
+                s8_brand = 80.0
         elif b_low in HDD_OEM_CCTV_BRANDS:
-            s8_brand = 78.0
+            s8_brand = 74.0
         elif is_refurb_brand:
-            s8_brand = 24.0
+            s8_brand = 22.0
         else:
-            s8_brand = 56.0
+            s8_brand = 52.0
 
         # 7. Segment & visual group
         if is_server_sas:
@@ -376,7 +385,7 @@ def analyze_hdds():
         rc_raw = r.get("reviews_count")
         rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, HDD_TIER1_BRANDS | HDD_OEM_CCTV_BRANDS)
-        is_susp = is_refurb_brand or (rat > 0 and rat < 3.6)
+        is_susp = is_refurb_brand or ("smr_nas_trap" in flags) or (rat > 0 and rat < 3.6)
 
         hl_parts = []
         if is_cmr:

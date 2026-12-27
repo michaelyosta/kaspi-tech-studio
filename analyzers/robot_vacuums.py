@@ -66,7 +66,7 @@ def _score_nav(nav: str, has_map: bool, save_map: str, zoning: bool) -> tuple[fl
 
 def _score_suction(pa: float | None, auto_carpet: bool) -> float:
     if not pa or pa <= 0:
-        return 36.0
+        return 20.0  # unknown suction: strictly below honest <2700 Pa
     # Log-like tiered mapping 1500 -> 20000 Pa
     pts = [
         (1000, 18.0),
@@ -196,7 +196,7 @@ def _score_tanks_hepa(dust_l: float | None, water_l: float | None, filt: str, no
         sc += 14.0
     elif water_l and water_l >= 0.15:
         sc += 8.0
-    fl = (filt or "").lower()
+    fl = (filt or "").lower().replace("нера", "hepa")
     if "hepa 13" in fl or "hepa 14" in fl:
         sc += 24.0
     elif "hepa" in fl:
@@ -278,7 +278,7 @@ def analyze_robot_vacuums() -> None:
             gspec(r, "Функции и особенности"),
             gspec(r, "Ключевые особенности"),
         ]))
-        nav = gspec(r, "Тип навигации")
+        nav = gspec(r, "Тип навигации", "Навигация", "Система навигации")
         if not nav and extra_text:
             el = extra_text.lower()
             if "lidar" in el or "lds" in el or "лазерн" in el:
@@ -287,9 +287,9 @@ def analyze_robot_vacuums() -> None:
                 nav = "vSLAM"
             elif "гироскоп" in el:
                 nav = "Гироскоп"
-        has_map = is_yes(gspec(r, "Построение карты помещения")) or ("картирован" in extra_text.lower())
-        save_map = gspec(r, "Сохранение карты помещения")
-        zoning = is_yes(gspec(r, "Зонирование помещения на комнаты"))
+        has_map = is_yes(gspec(r, "Построение карты помещения", "Построение карты")) or ("картирован" in extra_text.lower())
+        save_map = gspec(r, "Сохранение карты помещения", "Сохранение карт")
+        zoning = is_yes(gspec(r, "Зонирование помещения на комнаты", "Зонирование")) or ("зонал" in gspec(r, "Режимы уборки").lower())
 
         pa_raw = gspec(r, "Максимальная мощность всасывания", "Мощность всасывания, Па", "Мощность всасывания")
         pa_val = parse_num(pa_raw)
@@ -302,14 +302,27 @@ def analyze_robot_vacuums() -> None:
                     pa = pa_cand
         auto_carpet = is_yes(gspec(r, "Автоматическое увеличение мощности на ковре"))
 
-        station_raw = gspec(r, "Станция самоочистки", "Док-станция самоочистки")
-        station_purpose = gspec(r, "Назначение станции")
+        station_raw = gspec(r, "Станция самоочистки", "Док-станция самоочистки", "База самоочистки", "Функция самоочистки", "Станция очистки", "Док-станция")
+        station_purpose = gspec(r, "Назначение станции", "Функции станции", "Функции док-станции")
         if not station_purpose and extra_text:
             el = extra_text.lower()
-            p_hits = [lbl for lbl, kw in (("опустошение", "самоочист"), ("стирка", "стирк"), ("мойка", "мойк"), ("сушка", "сушк")) if kw in el]
+            p_hits: list[str] = []
+            if any(kw in el for kw in ("самоочист", "автовыгрузк", "опустош")):
+                p_hits.append("опустошение")
+            if any(kw in el for kw in ("стирк", "мойк", "промывк")):
+                p_hits.append("стирка")
+            if "сушк" in el:
+                p_hits.append("сушка")
+            if "наполнен" in el:
+                p_hits.append("наполнение")
             if p_hits:
                 station_purpose = ", ".join(p_hits)
+        if not station_raw and station_purpose:
+            station_raw = "есть"
         station_feats = gspec(r, "Особенности станции")
+        if not station_feats and extra_text:
+            if "моющего средства" in extra_text.lower() or "водопровод" in extra_text.lower():
+                station_feats = extra_text
         clean_water_ml = parse_num(gspec(r, "Объем резервуара с чистой водой"))
 
         clean_type = gspec(r, "Тип уборки")
@@ -326,7 +339,9 @@ def analyze_robot_vacuums() -> None:
         area_m2 = parse_num(gspec(r, "Площадь уборки на полном заряде элементов питания", "Площадь уборки на полном заряде, м2", "Площадь уборки"))
         resume = is_yes(gspec(r, "Продолжение уборки после дозарядки"))
 
-        sensors = gspec(r, "Типы датчиков и сенсоров")
+        sensors = gspec(r, "Типы датчиков и сенсоров", "Датчики", "Сенсоры", "Датчики и сенсоры")
+        if not sensors and extra_text:
+            sensors = extra_text
         thresh_cm = parse_num(gspec(r, "Высота преодоления порога"))
         _h_raw = gspec(r, "Высота основного устройства", "Высота, см")
         if not _h_raw:
@@ -351,6 +366,8 @@ def analyze_robot_vacuums() -> None:
         noise_db = parse_num(gspec(r, "Уровень шума, дБ", "Уровень шума"))
 
         app = gspec(r, "Приложение для управления")
+        if not app and is_yes(gspec(r, "Управление со смартфона")):
+            app = "есть"
         eco = gspec(r, "Экосистема умного дома")
         warranty = gspec(r, "Гарантия продавца", "Гарантия продавца / производителя")
 

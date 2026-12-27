@@ -68,6 +68,19 @@ AIO_SPEC_CONFIRM_RE = re.compile(
     re.I,
 )
 PASSIVE_COOLER_RE = re.compile(r"fanless|nh-p1|пассивн|без\s+вентилятор", re.I)
+# Compact 90/92 mm dual-towers (PA90 SE etc.) are NOT full-size 120/140 mm top towers.
+COMPACT_DUAL_RE = re.compile(
+    r"(?<![a-z\d])pa\s*90(?!\d)|peerless\s*assassin\s*90|(?<!\d)90\s*se\b|(?<!\d)92\s*(?:мм|mm)|(?<!\d)92\s*[xх×]\s*92",
+    re.I,
+)
+
+
+def _max_fan_mm(val: str) -> int:
+    """Largest fan diameter (mm) mentioned in a fan-size string, 0 if unknown."""
+    nums = [int(n) for n in re.findall(r"(?<!\d)(\d{2,3})\s*(?:[xх×]|мм|mm)", str(val or "").lower())]
+    nums += [int(n) for n in re.findall(r"(?:[xх×]\s*)(\d{2,3})(?!\d)", str(val or "").lower())]
+    nums = [n for n in nums if 60 <= n <= 200]
+    return max(nums) if nums else 0
 
 
 def _exact_spec(rec: dict, *keys: str) -> str:
@@ -276,29 +289,29 @@ def analyze_coolers():
             # Detect radiator size strictly: explicit title size first (never let fans_n/rad_len override 240/280!),
             # then radiator length (>=340 mm => 360/420), then confirmed fan count (1 <= fans_n <= 6).
             if re.search(r"(?<!\d)420(?!\d)|nl-lc-42|h170i", t_low):
-                rad_sz, kind_cls, base_cool = 420, "СЖО 360/420", 99.0
+                rad_sz, kind_cls, base_cool = 420, "СЖО 360/420", 98.0
             elif re.search(r"(?<!\d)360(?!\d)|lt720|ls720|le720|hslcd36|iota[\s\-]*l36|delta[\s\-]*l36|sigma[\s\-]*l36|\b(?:a|z|ae)36\b|royal\s*shield\s*36|ga2[tpl]\w*36|lcd36|lc1-36|h150i", t_low):
-                rad_sz, kind_cls, base_cool = 360, "СЖО 360/420", 95.0
+                rad_sz, kind_cls, base_cool = 360, "СЖО 360/420", 90.0
             elif re.search(r"(?<!\d)280(?!\d)|hslcd28|h115i", t_low):
-                rad_sz, kind_cls, base_cool = 280, "СЖО 240/280", 88.0
+                rad_sz, kind_cls, base_cool = 280, "СЖО 240/280", 82.0
             elif re.search(r"(?<!\d)240(?!\d)|lt520|ls520|le520|hslcd24|iota[\s\-]*l24|delta[\s\-]*l24|sigma[\s\-]*l24|\b(?:a|z|ae)24\b|h100i|cr240|ld240|lp240|cl240|i240|e240|x240", t_low):
-                rad_sz, kind_cls, base_cool = 240, "СЖО 240/280", 82.0
+                rad_sz, kind_cls, base_cool = 240, "СЖО 240/280", 74.0
             elif re.search(r"(?<![a-z])(?:120|140)(?!\d)", t_low) and not re.search(r"uni\s*fan|triple\s*pack", t_low):
-                rad_sz, kind_cls, base_cool = 120, "СЖО 240/280", 60.0
+                rad_sz, kind_cls, base_cool = 120, "СЖО 240/280", 46.0
             elif rad_len and rad_len >= 430:
-                rad_sz, kind_cls, base_cool = 420, "СЖО 360/420", 99.0
+                rad_sz, kind_cls, base_cool = 420, "СЖО 360/420", 98.0
             elif rad_len and rad_len >= 340:
-                rad_sz, kind_cls, base_cool = 360, "СЖО 360/420", 95.0
+                rad_sz, kind_cls, base_cool = 360, "СЖО 360/420", 90.0
             elif rad_len and 300 <= rad_len < 340:
-                rad_sz, kind_cls, base_cool = 280, "СЖО 240/280", 88.0
+                rad_sz, kind_cls, base_cool = 280, "СЖО 240/280", 82.0
             elif rad_len and 250 <= rad_len < 300:
-                rad_sz, kind_cls, base_cool = 240, "СЖО 240/280", 82.0
+                rad_sz, kind_cls, base_cool = 240, "СЖО 240/280", 74.0
             elif fans_n == 3:
-                rad_sz, kind_cls, base_cool = 360, "СЖО 360/420", 95.0
+                rad_sz, kind_cls, base_cool = 360, "СЖО 360/420", 90.0
             elif fans_n == 2:
-                rad_sz, kind_cls, base_cool = 240, "СЖО 240/280", 82.0
+                rad_sz, kind_cls, base_cool = 240, "СЖО 240/280", 74.0
             else:
-                rad_sz, kind_cls, base_cool = 120, "СЖО 240/280", 60.0
+                rad_sz, kind_cls, base_cool = 120, "СЖО 240/280", 46.0
             # Realistic physical TDP floors & caps for AIO radiators (fix Kaspi 250W/550W typos!)
             if rad_sz >= 420:
                 est_tdp = int(max(360, min(420, tdp or 380)))
@@ -321,6 +334,13 @@ def analyze_coolers():
                 "dual tower", "двухсекц", "2 секц", "nh-u12a"
             )
             is_dual_tower = any(k in t_low for k in dual_kw) or (wt_g is not None and wt_g >= 950 and fans_n >= 2)
+            fan_mm = _max_fan_mm(fsize_raw)
+            # Compact 90/92 mm dual-towers (PA90 SE...) must never enter the full 120/140 mm «Топ-башня» class.
+            is_compact_dual = is_dual_tower and (bool(COMPACT_DUAL_RE.search(f"{title} {fsize_raw}")) or (0 < fan_mm <= 96))
+            if is_compact_dual:
+                is_dual_tower = False
+                is_elite = False
+                flags.append("compact_dual_tower")
             is_tiny_fan = any(k in (fsize_raw + " " + title).lower() for k in ("80x80", "80 мм", "92x92", "92 мм", "se-802", "se-903", "gamma archer", "dk-01", "dp-icap", "ice edge mini", "ck-11509"))
             is_low_prof = (not is_dual_tower) and (
                 any(k in t_low for k in (
@@ -337,15 +357,19 @@ def analyze_coolers():
                 est_tdp = int(max(240, min(300, tdp or 260)))
                 size_lbl = "Башня 2 секции"
             elif is_low_prof:
-                kind_cls, base_cool = "Низкопроф. / Мини", 44.0
+                kind_cls, base_cool = "Низкопроф. / Мини", 28.0
                 est_tdp = int(max(65, min(130, tdp or 95)))
                 size_lbl = "Компакт / Low-Profile"
+            elif is_compact_dual:
+                kind_cls, base_cool = "Башня 1-секц.", 66.0
+                est_tdp = int(max(170, min(220, tdp or 190)))
+                size_lbl = "Компакт-башня 90/92 мм (2 секции)"
             elif is_tiny_fan:
-                kind_cls, base_cool = "Башня 1-секц.", 58.0
+                kind_cls, base_cool = "Башня 1-секц.", 40.0
                 est_tdp = int(max(95, min(145, tdp or 120)))
                 size_lbl = "Башня 92 мм"
             else:
-                kind_cls, base_cool = "Башня 1-секц.", 70.0 + (6.0 if fans_n >= 2 else 0.0)
+                kind_cls, base_cool = "Башня 1-секц.", 56.0 + (8.0 if fans_n >= 2 else 0.0)
                 est_tdp = int(max(130, min(230, tdp or 180)))
                 size_lbl = "Башня 1 секция"
             if tdp and tdp >= 260 and not is_dual_tower and b_low not in COOLER_TIER1_BRANDS:
@@ -354,7 +378,8 @@ def analyze_coolers():
 
         # 8 orthogonal sub-scores (0..100)
         # 1. Real Thermal Performance (cooling power)
-        score_perf = min(100.0, base_cool + (5.0 if is_elite else 0.0) + (3.0 if is_arctic_lf3 else 0.0) + (2.0 if (est_tdp >= 260 and (kind == "aio" or kind_cls == "Башня 2-секц.")) else 0.0))
+        elite_bonus = (3.0 if kind == "aio" else 4.0) if is_elite else 0.0
+        score_perf = min(100.0, base_cool + elite_bonus + (2.0 if is_arctic_lf3 else 0.0) + (1.0 if (est_tdp >= 260 and (kind == "aio" or kind_cls == "Башня 2-секц.")) else 0.0))
         if b_low not in COOLER_TIER1_BRANDS:
             score_perf = max(25.0, score_perf - 8.0)
 
@@ -365,23 +390,29 @@ def analyze_coolers():
             noise = None
         if noise:
             eff_n = max(22.0, noise)
-            # 22 dB -> 96, 28 dB -> 84.6, 35 dB -> 71.3, 40 dB -> 61.8
-            score_noise = 96.0 - max(0.0, eff_n - 22.0) * 1.9
+            # Widened scale: 22 dB -> 96, 28 dB -> 78, 35 dB -> 57, 40 dB -> 42, 46 dB -> 24
+            score_noise = 96.0 - max(0.0, eff_n - 22.0) * 3.0
             # High-capacity 360/420mm PWM AIOs & elite 2-towers run at low PWM RPM in real use
             if (kind == "aio" and rad_sz >= 360) or (is_elite and kind_cls == "Башня 2-секц."):
                 if eff_n >= 34.0:
-                    score_noise += 10.0
-            score_noise = round(float(np.clip(score_noise, 32.0, 98.0)), 1)
+                    score_noise += 8.0
+            score_noise = round(float(np.clip(score_noise, 18.0, 98.0)), 1)
         else:
-            score_noise = 84.0 if (is_elite or b_low in ("noctua", "be quiet", "be quiet!", "arctic")) else 66.0
+            # Missing noise spec: NEVER reward empty cards (no brand/elite bonus) — strictly below noisy honest coolers.
+            score_noise = 36.0
 
         # 3. Socket compatibility (AM5 / LGA1700 / LGA1851 / AM4) — never override explicit non-desktop sockets!
         s_low = (sock_raw + " " + title).lower()
         has_explicit_sock = bool(sock_raw.strip())
-        has_am5 = ("am5" in s_low) or (not has_explicit_sock and not is_hedt_only and is_elite)
-        has_1700 = ("1700" in s_low or "1851" in s_low) or (not has_explicit_sock and not is_hedt_only and is_elite)
+        # Never fabricate socket support from the «elite» title regex: only explicit evidence counts.
+        has_am5 = "am5" in s_low
+        has_1700 = "1700" in s_low or "1851" in s_low
         has_am4 = ("am4" in s_low or has_am5) and not is_hedt_only
+        has_any_sock_token = has_am5 or has_1700 or has_am4 or bool(re.search(r"am[345]|lga\s*1[12]\d\d|\b1[12]\d\d\b", s_low))
         score_sock = 45.0 + (22.0 if has_am5 else 0.0) + (22.0 if has_1700 else 0.0) + (11.0 if has_am4 else 0.0)
+        if not has_any_sock_token:
+            score_sock = 30.0
+            flags.append("missing_socket")
         sock_bucket = "AM5 + LGA1700/1851" if (has_am5 and has_1700) else ("AM5 / AM4" if has_am5 else ("LGA1700 / 1851" if has_1700 else "AM4 / Прочие"))
 
         # 4. Reliability / Bearing & Maintenance (Air tower never leaks; FDB / Hydro bearing; top AIO 5-6yr warranty)
@@ -392,7 +423,7 @@ def analyze_coolers():
             score_rel = 88.0 if (is_elite or b_low in ("arctic", "be quiet", "be quiet!", "lian li", "nzxt", "corsair", "asus", "deepcool")) else (72.0 if b_low in COOLER_TIER1_BRANDS else 50.0)
 
         # 5. PWM Control & Fans
-        has_pwm = "4-pin" in conn_raw.lower() or "4 pin" in conn_raw.lower() or "pwm" in full or kind == "aio" or is_elite
+        has_pwm = "4-pin" in conn_raw.lower() or "4 pin" in conn_raw.lower() or "pwm" in full or kind == "aio"
         score_pwm = (80.0 if has_pwm else 40.0) + (14.0 if fans_n >= 3 else (10.0 if fans_n == 2 else 0.0)) + (6.0 if is_fdb else 0.0)
         score_pwm = min(100.0, score_pwm)
 
@@ -469,7 +500,7 @@ def analyze_coolers():
             "dup": False, "twp": None, "fl": flags, "rat": round(rat, 1), "rev": rev,
             "cv": int(r.get("color_variants") or 1), "hl": " · ".join(hl_parts),
             "f1": kind_cls, "f2": tdp_bucket, "f3": sock_bucket,
-            "b1": kind == "aio", "b2": (noise is not None and noise <= 30.0) or (noise is None and b_low in ("noctua", "be quiet", "be quiet!", "arctic")),
+            "b1": kind == "aio", "b2": noise is not None and noise <= 30.0,
             "m1": est_tdp, "m2": int(round(score_perf)),
             "c1": size_lbl, "c2": tdp_disp,
             "c3": f"≤{noise:.0f} дБ" if noise else "—", "c4": sock_bucket,
@@ -542,7 +573,9 @@ def analyze_coolers():
             "kind_fixed_air": "Воздушный кулер ошибочно попал в раздел СЖО — переведён в воздушные",
             "case_fan_or_accessory": "Корпусной вентилятор / контроллер подсветки / аксессуар (не кулер CPU) — вынесен",
             "missing_tdp": "Не указана рассеиваемая мощность (TDP) — оценка по классу",
-            "missing_noise": "Не указан уровень шума (дБ) в карточке",
+            "missing_noise": "Не указан уровень шума (дБ) в карточке — оценка по шумному классу (38 дБ)",
+            "missing_socket": "Не указаны поддерживаемые сокеты — совместимость не подтверждена",
+            "compact_dual_tower": "Компактная 2-секционная башня с вентилятором 90/92 мм — не топ-башня 120/140 мм",
             "missing_weight": "Не указан вес кулера в карточке",
         },
         "audit_labels": {

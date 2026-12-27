@@ -49,7 +49,7 @@ def _normalize_subcat(raw_subcat: str, raw_type: str, title: str = "") -> str:
         return "Капсульная"
     if "капель" in txt:
         return "Капельная"
-    if "рожк" in txt or "полуавтомат" in txt or "эспрессо" in txt:
+    if "рожк" in txt or "полуавтомат" in txt or "эспрессо" in txt or re.search(r"semi[\s-]*auto", txt):
         return "Рожковая"
     if "автомат" in txt:
         return "Автоматическая"
@@ -62,12 +62,13 @@ def _score_pressure(bar: float | None, subcat: str) -> float:
         return 52.0
     if not bar or bar <= 0:
         return 42.0
-    if bar >= 19:
-        return 96.0
-    if bar >= 15:
+    # Real 9-bar espresso (EN 9 bar) >= 15 bar >= 19-20 bar (marketing "peak" pressure, not extraction pressure)
+    if bar >= 17:
+        return 80.0
+    if bar >= 11:
         return 88.0
-    if bar >= 9:
-        return 92.0  # Real 9-bar espresso sweet spot
+    if bar >= 8.5:
+        return 94.0  # Real 9-bar espresso sweet spot
     if bar >= 5:
         return 52.0
     return 30.0  # Low-pressure steam espresso (3.5-4 bar)
@@ -82,7 +83,7 @@ def _score_heater_power(power_w: float | None, heater: str, dual_boiler: bool, s
     elif "тэн" in hl:
         sc = 40.0
     else:
-        sc = 42.0
+        sc = 34.0  # unknown heater: strictly below an honest ТЭН (40.0)
     if dual_boiler:
         sc += 18.0
     if power_w and power_w > 0:
@@ -266,8 +267,10 @@ def analyze_coffee() -> None:
         dual_boiler = is_yes(gspec(r, "Раздельные бойлеры"))
 
         has_grinder = is_yes(gspec(r, "Встроенная кофемолка"))
-        grind_mat = gspec(r, "Материал кофемолки")
+        grind_mat = gspec(r, "Материал кофемолки", "Материал жерновов")
         grind_steps = parse_num(gspec(r, "Количество степеней помола"))
+        grind_adj = is_yes(gspec(r, "Регулировка степени помола"))
+        grinder_raw = gspec(r, "Встроенная кофемолка").strip().lower()
 
         capp = gspec(r, "Капучинатор", "Тип капучинатора")
         auto_milk = is_yes(gspec(r, "Автоподача молока")) or "автомат" in capp.lower()
@@ -280,6 +283,22 @@ def analyze_coffee() -> None:
             water_l = round(water_l / 1000.0, 3)
         beans_g = parse_num(gspec(r, "Емкость контейнера для зерен", "Объем резервуара для зерен", "Объём отсека для зерен, гр"))
         carafe_ml = parse_num(gspec(r, "Объем резервуара для кофе"))
+        coffee_kind = gspec(r, "Используемый кофе", "Тип используемого кофе", "Тип кофе").lower()
+        explicit_no_grinder = grinder_raw in ("нет", "no", "false", "0")
+        if not has_grinder and subcat != "Капсульная":
+            bean_to_cup = (
+                bool(grind_mat)
+                or bool(grind_steps and grind_steps > 0)
+                or grind_adj
+                or bool(beans_g and beans_g > 0)
+                or (
+                    subcat == "Автоматическая"
+                    and not explicit_no_grinder
+                    and ("зерн" in coffee_kind or "зерн" in txt_type or "автоматическая кофемашина" in txt_type or "кофемашина автоматическая" in txt_type or "автоматическая" in raw_sub.lower())
+                )
+            )
+            if bean_to_cup:
+                has_grinder = True
 
         temp_adj = is_yes(gspec(r, "Регулировка температуры кофе"))
         strength = any(is_yes(gspec(r, k)) for k in ("Регулирование крепости кофе", "Настройка крепости", "Контроль крепости кофе", "Регулировка крепости кофе"))

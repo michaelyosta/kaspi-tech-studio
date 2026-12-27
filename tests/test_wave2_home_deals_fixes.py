@@ -202,7 +202,9 @@ class TestHomeAndMobileAnalyzers(unittest.TestCase):
         by_tv = {r["id"]: r for r in tv_out["records"]}
         self.assertEqual(by_tv["td_296645"]["f3"], "4K")
         self.assertEqual(by_tv["sh_193880"]["f3"], "4K")
-        self.assertGreater(sum(1 for r in tv_out["records"] if r["st"] == "Sulpak.kz" and r["cf"] == "high"), 250)
+        # After closing single missing_* cf=high loophole (missing_brightness caps at med), Sulpak TVs remain mostly med+high
+        self.assertGreater(sum(1 for r in tv_out["records"] if r["st"] == "Sulpak.kz" and r["cf"] == "high"), 40)
+        self.assertGreater(sum(1 for r in tv_out["records"] if r["st"] == "Sulpak.kz" and r["cf"] in ("high", "med")), 250)
 
         fr_out = _capture_analyzer(fridges, fridges.analyze_fridges)
         muxx_su = [r for r in fr_out["records"] if r["st"] == "Sulpak.kz" and "muxx" in r["n"].lower() and r["b1"]]

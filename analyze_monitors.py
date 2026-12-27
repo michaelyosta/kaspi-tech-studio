@@ -202,6 +202,8 @@ MINILED_MODEL_PATTERNS = [
     r"mfep4ru/a",
     r"q27g3xmn",
     r"q27g40xmn",
+    r"274updf",
+    r"274urdfw",
 ]
 MINILED_REGEX = re.compile("|".join(MINILED_MODEL_PATTERNS), re.IGNORECASE)
 
@@ -234,6 +236,9 @@ KNOWN_DUAL_MODE = [
     (re.compile(r"g\s*pro\s*27u|g\s*pro\s*32u|g27u\b", re.I), 160, 320, "4K 160 Гц / FHD 320 Гц"),
     (re.compile(r"45gx950a", re.I), 165, 330, "5K2K 165 Гц / WFHD 330 Гц"),
     (re.compile(r"vg34wq5a|90lm0ci1", re.I), 200, 400, "UWQHD 200 Гц / HD 400 Гц"),
+    (re.compile(r"274u[rp]dfw?\s*e16m", re.I), 160, 320, "4K 160 Гц / FHD 320 Гц"),
+    (re.compile(r"pg32ucdp", re.I), 240, 480, "4K 240 Гц / FHD 480 Гц"),
+    (re.compile(r"\bxg27ucg\b(?!r)", re.I), 160, 320, "4K 160 Гц / FHD 320 Гц"),
 ]
 
 # Known Kaspi spec corrections verified against manufacturer datasheets
@@ -286,7 +291,13 @@ def parse_contrast(val: str | None) -> float | None:
     return min(c, 1_500_000.0)
 
 
-def classify_device(r: dict, diag: float | None, w: int | None, h: int | None) -> str:
+def classify_device(
+    r: dict,
+    diag: float | None,
+    w: int | None,
+    h: int | None,
+    cache_rec: dict | None = None,
+) -> str:
     title_low = str(r.get("title") or "").lower()
     add_low = str(r.get("additionally_raw") or "").lower()
     brand_low = str(r.get("brand") or "").lower()
@@ -307,8 +318,24 @@ def classify_device(r: dict, diag: float | None, w: int | None, h: int | None) -
     is_zenscreen_portable = "zenscreen" in title_low and (diag is None or diag < 22)
     if is_port_raw or is_zenscreen_portable or any(k in title_low for k in ("портатив", "portable", "arzopa", "uperfect", "sibolan")):
         return "portable"
-    if diag is not None and diag < 18.5:
+    if diag is not None and diag <= 18.0:
         if "портатив" in add_low or "переносн" in add_low or "внешний монитор" in add_low or diag <= 16.5:
+            return "portable"
+        c = cache_rec or {}
+        wt_raw = str(
+            c.get("weight_raw")
+            or _mspec(r, "Вес монитора с подставкой", "Вес с подставкой, кг", "Вес с подставкой", "Вес изделия", "Вес монитора без подставки", "Вес, кг", "Вес")
+            or ""
+        ).strip()
+        wt_kg = _parse_weight_kg(wt_raw)
+        if wt_kg is not None and 0.3 <= wt_kg <= 1.6:
+            return "portable"
+        pwr_low = str(
+            c.get("power_consumption_raw")
+            or _mspec(r, "Потребляемая мощность при работе", "Потребляемая мощность (максимальная), Вт", "Потребление энергии, Вт", "Потребляемая мощность")
+            or ""
+        ).lower()
+        if re.search(r"\busb[\-\s]?c\b|\btype[\-\s]?c\b|\b3\s*[aа]\b|\b5\s*[vв]\b", f"{pwr_low} {add_low}"):
             return "portable"
     return "desktop"
 
@@ -629,7 +656,7 @@ def main():
         ppi = (math.sqrt(w * w + h * h) / diag) if (w and h and diag and diag > 0) else None
 
         # 3. Device class (desktop / portable / commercial)
-        device_class = classify_device(r, diag, w, h)
+        device_class = classify_device(r, diag, w, h, cache_rec=cache_rec)
         if device_class == "portable":
             audit_counts["portable_separated"] += 1
         elif device_class == "commercial":
@@ -669,10 +696,25 @@ def main():
         matrix_sub = ""
 
         if "OLED" in mat_upper:
-            # Flag suspected fake desktop OLED strictly into susp/trust (never mutate matrix_type using price)
-            if device_class != "portable" and price < 190_000 and ((w == 1920 and h == 1080) or (hz_raw and hz_raw <= 100)):
+            # Flag suspected fake desktop OLED purely from technical contradictions (zero price thresholds)
+            inputs_blob = " ".join(filter(None, [
+                _mspec(r, "inputs_raw", "Видеоразъемы", "Интерфейс подключения", "Интерфейс", "Входы"),
+                r.get("interfaces_raw"),
+                (cache_rec or {}).get("interfaces_raw"),
+            ]))
+            has_vga_port = bool(re.search(r"\bvga\b|d[\s\-]?sub", inputs_blob, re.IGNORECASE))
+            has_lcd_mat_conflict = bool(re.search(r"\b(tn|va|mva|pls|ips)\b", mat_upper))
+            low_hz_small = bool(hz_raw is not None and hz_raw <= 60 and diag is not None and diag < 24.0)
+            if device_class != "portable" and (has_vga_port or low_hz_small or has_lcd_mat_conflict):
+                reason_parts = []
+                if has_vga_port:
+                    reason_parts.append("VGA/D-Sub")
+                if low_hz_small:
+                    reason_parts.append(f"{diag}\"/{int(hz_raw)} Гц")
+                if has_lcd_mat_conflict:
+                    reason_parts.append(f"конфликт матрицы «{mat_raw}»")
                 flags.append("fake_oled_fixed")
-                record_audit("fake_oled_fixed", title, price, f"Подозрительный OLED ({w}×{h}, {hz_raw or '?'} Гц) за {price:,} ₸ — отсеяно в доверии")
+                record_audit("fake_oled_fixed", title, price, f"Подозрительный OLED ({', '.join(reason_parts)}) — отсеяно в доверии")
             matrix_type = "OLED"
             if TANDEM_OLED_REGEX.search(full_text):
                 matrix_sub = "Tandem WOLED"
@@ -756,9 +798,20 @@ def main():
         bright_clean = bright_raw
         brightness_mode = "SDR"
 
-        if matrix_type not in ("OLED", "Mini-LED") and bright_clean is not None and bright_clean >= 900 and price < 250_000:
+        has_hdr1000_claim = bool(re.search(r"display\s*hdr\s*1000|hdr\s*1000|\bxdr\b|mini[\s\-]?led|up3221q", full_text, re.IGNORECASE))
+        cr_raw_for_bright = parse_contrast(_mspec(r, "contrast_raw", "Контрастность", "Статическая контрастность"))
+        if (
+            matrix_type not in ("OLED", "Mini-LED")
+            and bright_clean is not None
+            and bright_clean >= 1000
+            and not has_hdr1000_claim
+            and (
+                (native_hz is not None and native_hz <= 75)
+                or (cr_raw_for_bright is not None and cr_raw_for_bright >= 100_000)
+            )
+        ):
             flags.append("fake_brightness_fixed")
-            record_audit("fake_brightness_fixed", title, price, f"Подозрительная яркость {int(bright_clean)} нит на LCD за {price:,} ₸ — отсеяно в доверии")
+            record_audit("fake_brightness_fixed", title, price, f"Подозрительная яркость {int(bright_clean)} нит на LCD без HDR1000/Mini-LED — отсеяно в доверии")
         elif matrix_type == "OLED" and bright_clean is not None and bright_clean >= 600:
             brightness_mode = "HDR-пик"
             flags.append("oled_hdr_peak_normalized")
@@ -877,6 +930,15 @@ def main():
             hz_sc = 95.0 + (math.log2(hz_v) - math.log2(360.0)) / (math.log2(540.0) - math.log2(360.0)) * 5.0
         if is_dual_mode:
             hz_sc = min(100.0, hz_sc + 5.0)
+        sync_tech_val = _mspec(r, "sync_tech_raw", "Технология динамического обновления экрана", "AMD FreeSync / Nvidia G-Sync")
+        sync_low = sync_tech_val.lower()
+        has_vrr = bool(
+            sync_low
+            and not re.search(r"^\s*(нет|отсутств|—|-)\b", sync_low)
+            and re.search(r"freesync|g[\s\-]?sync|adaptive[\s\-]?sync|\bvrr\b", sync_low)
+        )
+        if has_vrr:
+            hz_sc = min(100.0, hz_sc + 2.5)
         score_refresh = round(hz_sc, 2)
 
         # 11c. Panel & Effective Contrast (unified — eliminates OLED triple counting!)
@@ -935,39 +997,50 @@ def main():
                 # Standard SDR OLED (200-275 nits)
                 score_brightness = round(73.0 + max(0.0, (bright_clean - 200.0) / 75.0 * 4.0), 2)
         else:
-            br_v = float(np.clip(bright_clean if bright_clean else 250.0, 180.0, 1600.0))
-            score_brightness = round(
-                (math.log10(br_v) - math.log10(180.0)) / (math.log10(1600.0) - math.log10(180.0)) * 100.0,
-                2,
-            )
+            if bright_clean is None:
+                score_brightness = 0.0
+            else:
+                br_v = float(np.clip(bright_clean, 180.0, 1600.0))
+                score_brightness = round(
+                    (math.log10(br_v) - math.log10(180.0)) / (math.log10(1600.0) - math.log10(180.0)) * 100.0,
+                    2,
+                )
 
         # 11e. Motion / Response Speed (realistic panel motion tier — no 57-point cliff!)
-        rt_v = resp if resp is not None else 5.0
         if matrix_type == "OLED":
             score_motion = 100.0
+        elif resp is None:
+            if matrix_type in ("IPS", "Mini-LED") and "VA" not in matrix_sub:
+                score_motion = 30.0
+            elif matrix_type == "VA" or "VA" in matrix_sub:
+                score_motion = 32.0
+            elif matrix_type == "TN":
+                score_motion = 50.0
+            else:
+                score_motion = 32.0
         elif matrix_type in ("IPS", "Mini-LED") and "VA" not in matrix_sub:
-            if rt_v <= 0.5:
+            if resp <= 0.5:
                 score_motion = 80.0
-            elif rt_v <= 1.2:
+            elif resp <= 1.2:
                 score_motion = 76.0 if ("Fast" in matrix_sub or matrix_type == "Mini-LED") else 73.0
-            elif rt_v <= 3.0:
+            elif resp <= 3.0:
                 score_motion = 62.0
-            elif rt_v <= 5.5:
+            elif resp <= 5.5:
                 score_motion = 48.0
             else:
                 score_motion = 34.0
         elif matrix_type == "VA" or "VA" in matrix_sub:
             # VA has slower dark transitions even when spec says 1ms MPRT
-            if rt_v <= 1.2:
+            if resp <= 1.2:
                 score_motion = 64.0 if ("Rapid" in matrix_sub or matrix_type == "Mini-LED") else 60.0
-            elif rt_v <= 4.0:
+            elif resp <= 4.0:
                 score_motion = 48.0
             else:
                 score_motion = 36.0
         elif matrix_type == "TN":
-            score_motion = 80.0 if rt_v <= 1.2 else 55.0
+            score_motion = 80.0 if resp <= 1.2 else 55.0
         else:
-            score_motion = 52.0 if rt_v <= 1.5 else 38.0
+            score_motion = 52.0 if resp <= 1.5 else 38.0
 
         # 11f. Size & Workspace Format
         d_v = diag if diag is not None else 24.0
@@ -1087,7 +1160,7 @@ def main():
             "psu_source": psu_source,
             "power_consumption": power_consumption,
             "weight_kg": weight_kg,
-            "sync_tech": _mspec(r, "sync_tech_raw", "Технология динамического обновления экрана", "AMD FreeSync / Nvidia G-Sync"),
+            "sync_tech": sync_tech_val,
             "additionally": add_raw,
             "rating": rat_v,
             "reviews_count": rev_n,

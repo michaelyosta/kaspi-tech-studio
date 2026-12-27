@@ -25,6 +25,7 @@ from .brands import (
 from .cases import analyze_cases
 from .common import (
     DATA_DIR,
+    DNS_ONLY_SLUGS,
     EXTRA_STORE_PREFIXES,
     apply_dedup_and_pareto,
     classify_audit_counts,
@@ -66,18 +67,6 @@ from .ssds import analyze_ssds
 from .tvs import analyze_tvs
 from .vacuums import analyze_vacuums
 from .washers import analyze_washers
-
-DNS_ONLY_SLUGS = {
-    "meat_grinders",
-    "laptops",
-    "tvs",
-    "fridges",
-    "washers",
-    "vacuums",
-    "robot_vacuums",
-    "coffee",
-    "kettles",
-}
 
 ANALYZERS = {
     "mice": analyze_mice,

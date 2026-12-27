@@ -101,7 +101,9 @@ class TestWave2PcFixes(unittest.TestCase):
         self.assertGreater(sum(1 for r in sh_clean if r["cf"] == "high") / len(sh_clean), 0.85)
         # Sulpak raw lacks bearing & radiator material (0/116), so Wave 6's honest >=2 '—' cap puts them at 'med' (79) instead of false 'high' (86)
         self.assertGreater(sum(1 for r in su_clean if r["cf"] in ("high", "med")) / len(su_clean), 0.15)
-        self.assertGreater(sum(1 for r in td_clean if r["cf"] == "high") / len(td_clean), 0.10)
+        # Technodom raw lacks noise/tdp/weight on many cards; after removing COOLER_ELITE_RE faking and capping core missing_* at med
+        self.assertGreater(sum(1 for r in td_clean if r["cf"] == "high") / len(td_clean), 0.05)
+        self.assertGreater(sum(1 for r in td_clean if r["cf"] in ("high", "med")) / len(td_clean), 0.20)
 
         # Shop.kz must read "Вес изделия", not "Вес с упаковкой"
         for r in sh_clean[:20]:
@@ -232,8 +234,8 @@ class TestWave2PcFixes(unittest.TestCase):
         # <64 GB drives must show "—" instead of distorted TBW/TB
         self.assertIn("(—)", self.ssds_by_id["149597603"]["sp"][4][1])
         self.assertIn("(—)", self.ssds_by_id["147799570"]["sp"][4][1])
-        # >=64 GB drives use honest cap_gb / 1000.0 (120 GB -> 38 / 0.12 = 316 TBW/ТБ)
-        self.assertIn("316 TBW/ТБ", self.ssds_by_id["171505082"]["sp"][4][1])
+        # >=64 GB drives with missing TBW now use honest lower fallback (200 TBW/ТБ -> ~24 TBW for 120 GB)
+        self.assertIn("200 TBW/ТБ", self.ssds_by_id["171505082"]["sp"][4][1])
 
         for sku_id in ("171505082", "178776801", "192291179"):
             rec = self.ssds_by_id[sku_id]

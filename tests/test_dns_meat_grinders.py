@@ -122,10 +122,10 @@ class TestDnsMeatGrinders(unittest.TestCase):
             self.assertNotIn("аналог", av)
             self.assertNotIn("уведом", av)
             self.assertTrue(av, f"Expected non-empty availability status on {r['n']}")
-        # Fresh store.sqlite import: 148 DNS meat grinders (69 in stock, 79 on order), 144 clean
+        # Fresh store.sqlite import: 148 DNS meat grinders, 144 clean (10 non-grinder graters/bundles separated across extra stores)
         self.assertEqual(audit["store_totals"].get("DNS-Shop.kz"), 148)
         self.assertEqual(audit["store_counts"].get("DNS-Shop.kz"), 144)
-        self.assertEqual(audit["breakdown"]["separated"], 0)
+        self.assertEqual(audit["breakdown"]["separated"], 10)
 
         # Every constrained preset must be non-empty and obey its constraints
         for pr in cfg["presets"]:

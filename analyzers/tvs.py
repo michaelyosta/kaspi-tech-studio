@@ -41,13 +41,26 @@ def _attach_op(rec: dict[str, Any], raw: dict[str, Any], price: int) -> None:
         rec["op"] = op_i
 
 
-def _score_panel(backlight: str, ext_tech: str, matrix: str) -> tuple[float, str]:
-    bl = (backlight or "").lower()
-    et = (ext_tech or "").lower()
+_PREMIUM_OLED_RE = re.compile(
+    r"qd[\s-]*oled|\btandem\b|primary\s*rgb"
+    r"|\bqe\d{2}s9[05]\w*"  # Samsung QD-OLED S90/S95
+    r"|\boled\d{2}g[3-9]\w*"  # LG evo G4/G5/G6 (MLA / Tandem)
+    r"|\boled\d{2}m[3-9]\w*"  # LG Signature M-series (wireless)
+    r"|\b(?:xr-?\d{2}a95\w*|k-?\d{2}xr?a95\w*)",  # Sony A95 QD-OLED
+    re.I,
+)
+
+
+def _score_panel(backlight: str, ext_tech: str, matrix: str, model_hint: str = "") -> tuple[float, str]:
+    bl = (backlight or "").lower().replace("-", " ")
+    et = (ext_tech or "").lower().replace("-", " ")
     mx = (matrix or "").lower()
     if "oled" in bl or "oled" in et:
-        return (100.0 if ("qd" in et or "tandem" in et) else 97.0), "OLED"
-    if "micro rgb" in bl or "mini led" in bl:
+        premium = bool(re.search(r"\bqd\b|\btandem\b", et)) or bool(_PREMIUM_OLED_RE.search(f"{backlight} {ext_tech} {model_hint}"))
+        return (100.0 if premium else 97.0), "OLED"
+    if re.search(r"micro\s*rgb|mini\s*led", bl) or re.search(r"micro\s*rgb|mini\s*led", et):
+        if re.search(r"micro\s*rgb", bl) or re.search(r"micro\s*rgb", et):
+            return 96.0, "Mini LED"
         return (94.0 if ("qled" in et or "rgb" in et) else 89.0), "Mini LED"
     if "qled" in et or "qned" in et:
         sc = 76.0 if "dual led" in et else 72.0
@@ -117,7 +130,7 @@ def _score_hz(hz: int | None) -> float:
     return 44.0
 
 
-def _score_hdr_brightness(has_hdr: bool, hdr_tech: str, nits: float | None, dimming: str, contrast: float | None, panel_grp: str) -> float:
+def _score_hdr_brightness(has_hdr: bool, hdr_tech: str, nits: float | None, dimming: str, contrast: float | None, panel_grp: str, premium_oled: bool = False) -> float:
     hl = (hdr_tech or "").lower()
     if panel_grp == "OLED":
         sc = 86.0
@@ -125,6 +138,14 @@ def _score_hdr_brightness(has_hdr: bool, hdr_tech: str, nits: float | None, dimm
             sc += 8.0
         if "hdr10+" in hl:
             sc += 4.0
+        if nits:
+            if nits >= 1000:
+                sc += 4.0
+            elif nits >= 600:
+                sc += 2.0
+        if premium_oled:
+            # QD-OLED / Tandem / MLA пиковая яркость на уровне Mini LED флагманов
+            sc += 6.0
         return min(100.0, sc)
     if not has_hdr and not hl:
         sc = 28.0
@@ -153,7 +174,8 @@ def _score_hdr_brightness(has_hdr: bool, hdr_tech: str, nits: float | None, dimm
 
 
 def _score_gaming(hdmi_ver: str, hdmi_cnt: int | None, hdmi_feats: str, hz: int | None, is_gaming_flag: bool) -> tuple[float, bool]:
-    has_21 = "2.1" in (hdmi_ver or "")
+    hdmi_ver = (hdmi_ver or "").replace(",", ".")
+    has_21 = "2.1" in hdmi_ver
     fl = (hdmi_feats or "").lower()
     has_vrr = "vrr" in fl
     has_allm = "allm" in fl
@@ -161,7 +183,7 @@ def _score_gaming(hdmi_ver: str, hdmi_cnt: int | None, hdmi_feats: str, hz: int 
     sc = 24.0
     if has_21:
         sc += 32.0
-    elif "2.0" in (hdmi_ver or ""):
+    elif "2.0" in hdmi_ver:
         sc += 14.0
     if has_vrr:
         sc += 16.0
@@ -308,12 +330,16 @@ def analyze_tvs() -> None:
         if is_smart_mon:
             flags.append("smart_monitor_separated")
             rec_aud("smart_monitor_separated", title, price, "Смарт-монитор вынесен из основного рейтинга ТВ")
+        is_bundle = bool(re.search(r"\bкомплект\b", title, re.I))
+        if is_bundle:
+            flags.append("bundle_separated")
+            rec_aud("bundle_separated", title, price, "Комплект из двух ТВ вынесен из основного рейтинга")
 
         backlight = gspec(r, "Тип подсветки экрана", "Технология", "Тип телевизора")
         ext_tech = gspec(r, "Расширенная технология экрана", "Технология", "Тип телевизора")
         matrix = gspec(r, "Тип матрицы")
         diag_raw = gspec(r, "Диагональ экрана (дюйм)", "Диагональ экрана", "Диагональ экрана, см", "Диагональ")
-        m_in = re.search(r"(\d{2}(?:[.,]\d)?)\s*[\"'″”]", diag_raw)
+        m_in = re.search(r"(?<!\d)(\d{2,3}(?:[.,]\d)?)\s*[\"'″”]", diag_raw)
         if m_in:
             diag = float(m_in.group(1).replace(",", "."))
         else:
@@ -337,6 +363,9 @@ def analyze_tvs() -> None:
             elif re.search(r"full\s*hd|\bfhd\b|1920\s*[xх×]\s*1080", res_hay):
                 res = "1920x1080 (Full HD)"
             elif re.search(r"\bhd\s*ready\b|1366\s*[xх×]\s*768|1280\s*[xх×]\s*720", res_hay):
+                res = "1366x768 (HD)"
+        if diag and diag <= 32.0 and res and re.search(r"\b4k\b|3840|2160|\buhd\b|ultra\s*hd", res, re.I):
+            if not re.search(r"\b(?:4k|uhd)\b", title, re.I):
                 res = "1366x768 (HD)"
         hz_val = parse_num(gspec(r, "Частота обновления экрана", "Частота обновления дисплея", "Частота обновления, Гц", "Частота обновления"))
         if hz_val is None and extra_text:
@@ -363,7 +392,7 @@ def analyze_tvs() -> None:
         dimming = gspec(r, "Технология затемнения")
         contrast = parse_num(gspec(r, "Контрастность"))
 
-        hdmi_ver = gspec(r, "Версия HDMI")
+        hdmi_ver = gspec(r, "Версия HDMI").replace(",", ".")
         if not hdmi_ver and extra_text and re.search(r"hdmi\s*2\.1", extra_text, re.I):
             hdmi_ver = "HDMI 2.1"
         hdmi_cnt = int(round(parse_num(gspec(r, "Количество HDMI портов", "Количество HDMI", "HDMI")) or 0)) or None
@@ -376,6 +405,9 @@ def analyze_tvs() -> None:
 
         os_name = gspec(r, "Операционная система")
         is_smart = is_yes(gspec(r, "Поддержка Smart TV", 'Поддержка технологии "Smart TV"', "Технология Smart", "Smart TV"))
+        if not is_smart and os_name:
+            if re.search(r"tizen|webos|google\s*tv|android\s*tv|vidaa|yaos|салют|sber", os_name, re.I):
+                is_smart = True
         ram_gb = parse_num(gspec(r, "Объем оперативной памяти"))
         rom_gb = parse_num(gspec(r, "Объем постоянной памяти"))
         voice = is_yes(gspec(r, "Распознавание голоса", "Управление голосом"))
@@ -388,12 +420,22 @@ def analyze_tvs() -> None:
             _mw_exact = _raw_sbn.get("Мощность, Вт")
             if _mw_exact:
                 audio_w = parse_num(str(_mw_exact))
-        audio_tech = " ".join(filter(None, [
+        audio_tech_raw = " ".join(filter(None, [
             gspec(r, "Технология звука", "Технологии улучшения звука"),
             gspec(r, "Аудио"),
         ]))
-        if audio_w is None and audio_tech:
-            _m_sp = re.search(r"(\d+(?:[.,]\d+)?)\s*вт\s*\+\s*(\d+(?:[.,]\d+)?)\s*вт", audio_tech.lower())
+        # Strip file-container/lossy-codec noise lists (AVI, MKV, MP3, WMA, etc.)
+        audio_tech = re.sub(
+            r"\b(?:avi|mkv|mp2|mp3|mp4|m4a|wma|wav|aac|he-?aac|flac|ogg|opus|vorbis|aiff|alac|ape|pcm|lpcm|ac3|ac4|eac3|mpeg-?[12])\b",
+            "",
+            audio_tech_raw,
+            flags=re.I,
+        )
+        audio_tech = re.sub(r"[,;/\s]+", " ", audio_tech).strip()
+        if re.fullmatch(r"[\d.,\s]+", audio_tech):
+            audio_tech = ""
+        if audio_w is None and audio_tech_raw:
+            _m_sp = re.search(r"(\d+(?:[.,]\d+)?)\s*вт\s*\+\s*(\d+(?:[.,]\d+)?)\s*вт", audio_tech_raw.lower())
             if _m_sp:
                 audio_w = float(_m_sp.group(1).replace(",", ".")) + float(_m_sp.group(2).replace(",", "."))
         if audio_w is not None and audio_w < 4:
@@ -402,10 +444,11 @@ def analyze_tvs() -> None:
         surround = is_yes(gspec(r, "Объемное звучание"))
         warranty = gspec(r, "Гарантия продавца", "Гарантия продавца / производителя")
 
-        sc_panel, panel_grp = _score_panel(backlight, ext_tech, matrix)
+        sc_panel, panel_grp = _score_panel(backlight, ext_tech, matrix, model_hint=title)
+        is_premium_oled = panel_grp == "OLED" and sc_panel >= 100.0
         sc_res = _score_res_diag(res, diag)
         sc_hz = _score_hz(hz)
-        sc_hdr = _score_hdr_brightness(has_hdr, hdr_tech, nits, dimming, contrast, panel_grp)
+        sc_hdr = _score_hdr_brightness(has_hdr, hdr_tech, nits, dimming, contrast, panel_grp, premium_oled=is_premium_oled)
         sc_game, has_hdmi21 = _score_gaming(hdmi_ver, hdmi_cnt, hdmi_feats, hz, is_gaming_flag)
         sc_smart = _score_smart(os_name, is_smart, ram_gb, rom_gb, voice, wifi, cast)
         sc_audio = _score_audio(audio_w, has_sub, audio_tech, surround)
@@ -474,8 +517,8 @@ def analyze_tvs() -> None:
             "p": price,
             "st": store,
             "avail": avail,
-            "subcat": "Смарт-монитор" if is_smart_mon else "Телевизор",
-            "main": not is_smart_mon,
+            "subcat": "Комплект" if is_bundle else ("Смарт-монитор" if is_smart_mon else "Телевизор"),
+            "main": (not is_smart_mon) and (not is_bundle),
             "seg": seg,
             "grp": grp,
             "tr": tr,
@@ -577,6 +620,7 @@ def analyze_tvs() -> None:
         },
         "flag_text": {
             "smart_monitor_separated": "Смарт-монитор отделён от основного рейтинга телевизоров",
+            "bundle_separated": "Комплект из двух телевизоров отделён от основного рейтинга",
             "missing_brightness": "Яркость экрана (Кд/м²) не указана в карточке DNS",
             "dlg_boost_ignored": "В расчёте использована нативная частота панели, без маркетингового Game Boost/DLG",
             "missing_hdmi_ver": "Версия портов HDMI не указана",
@@ -584,6 +628,7 @@ def analyze_tvs() -> None:
         "audit_labels": {
             "out_of_stock_separated": "Нет в наличии / аналоги / без цены (исключено)",
             "smart_monitor_separated": "Смарт-мониторов вынесено отдельно",
+            "bundle_separated": "Комплектов (2 ТВ) вынесено отдельно",
             "missing_brightness": "Без указанной яркости",
             "dlg_boost_ignored": "Отфильтрован маркетинговый Game Boost/DLG",
             "missing_hdmi_ver": "Без указанной версии HDMI",

@@ -43,18 +43,26 @@ def _attach_op(rec: dict[str, Any], raw: dict[str, Any], price: int) -> None:
 
 def _score_motor_energy(is_inverter: bool, direct_drive: bool, eclass: str) -> float:
     ec = (eclass or "").upper().strip()
-    if ec.startswith("A+++") or ec == "A-10%":
+    m_minus = re.search(r"A\+{0,3}\s*[-–]\s*(\d+)\s*%", ec)
+    if ec.startswith("A+++") or m_minus:
         sc = 58.0
     elif ec.startswith("A++"):
-        sc = 52.0
+        sc = 54.0
     elif ec.startswith("A+"):
-        sc = 46.0
-    elif ec.startswith("A"):
-        sc = 40.0
+        sc = 52.0
+    elif ec == "A" or ec.startswith("A "):
+        # EU-2021 class A is stricter than legacy A+++ — do not penalize it
+        sc = 56.0
     elif ec == "B":
+        sc = 46.0
+    elif ec == "C":
+        sc = 38.0
+    elif ec == "D":
         sc = 32.0
-    else:
+    elif ec in ("E", "F", "G"):
         sc = 26.0
+    else:
+        sc = 22.0
     if is_inverter:
         sc += 28.0
     if direct_drive:
@@ -112,7 +120,7 @@ def _score_noise(wash_db: float | None, spin_db: float | None) -> float:
     if spin_db and spin_db > 0:
         parts.append(float(np.clip(100.0 - (spin_db - 68.0) * 4.8, 15.0, 100.0)))
     if not parts:
-        return 46.0
+        return 20.0  # unknown noise: strictly below honest noisy washers
     return round(sum(parts) / len(parts), 1)
 
 
@@ -192,8 +200,6 @@ def _score_brand(brand: str, split_tank: bool, warranty_raw: str) -> float:
         sc = 40.0
     else:
         sc = 52.0
-    if split_tank:
-        sc += 4.0
     wm = parse_num(warranty_raw)
     if wm and wm >= 36:
         sc += 4.0
@@ -296,6 +302,11 @@ def analyze_washers() -> None:
 
         wash_db = parse_num(gspec(r, "Уровень шума при стирке, ДБ", "Уровень шума при стирке", "Уровень шума во время стирки, дБ", "Уровень шума во время стирки"))
         spin_db = parse_num(gspec(r, "Уровень шума при отжиме, ДБ", "Уровень шума при отжиме", "Уровень шума во время отжима, дБ", "Уровень шума во время отжима"))
+        # Guard mislabeled spin noise in wash_db field (e.g. Toshiba TW-T21BU80UWUZ)
+        if wash_db is not None and wash_db > 66:
+            if spin_db is None:
+                spin_db = wash_db
+            wash_db = None
         feats = gspec(r, "Функциональные особенности")
         if is_yes(gspec(r, "Обработка паром", "Функция пара")):
             feats = (feats + " обработка паром").strip()
@@ -303,11 +314,11 @@ def analyze_washers() -> None:
         prog_cnt = int(round(parse_num(gspec(r, "Количество программ стирки")) or 0)) or None
         auto_weigh = is_yes(gspec(r, "Автовзвешивание"))
 
-        leak = gspec(r, "Защита от протечек")
+        leak = gspec(r, "Защита от протечек", "Защита от протечек воды", "Тип защиты от протечек", "AquaStop")
         if not leak:
-            _safety_txt = f"{gspec(r, 'Безопасность')} {gspec(r, 'Функции и особенности')} {feats}".lower()
-            if re.search(r"защит\w*\s+от\s+протеч|aquastop|aquaprotect|aqua\s*stop", _safety_txt):
-                leak = "есть"
+            _safety_txt = f"{gspec(r, 'Безопасность')} {gspec(r, 'Функции и особенности')} {gspec(r, 'Особенности')} {feats}".lower()
+            if re.search(r"защит\w*\s+от\s+протеч|aquastop|aquaprotect|aqua\s*stop|полная\s+защита", _safety_txt):
+                leak = "полная" if "полн" in _safety_txt else "есть"
         foam = is_yes(gspec(r, "Контроль пенообразования"))
         balance = is_yes(gspec(r, "Автобаланс"))
         child = is_yes(gspec(r, "Блокировка от детей"))
@@ -369,7 +380,7 @@ def analyze_washers() -> None:
         tr = compute_trust(brand, rat, rev, flags, TRUSTED_WASHER_BRANDS)
         load_str = f"{load_kg:g} кг" if load_kg else "—"
         depth_str = f"{depth_cm:g} см" if depth_cm else "—"
-        noise_str = f"{int(wash_db)}/{int(spin_db)} дБ" if (wash_db and spin_db) else (f"{int(spin_db)} дБ" if spin_db else "—")
+        noise_str = f"{int(wash_db)}/{int(spin_db)} дБ" if (wash_db and spin_db) else (f"{int(spin_db)} дБ" if spin_db else (f"{int(wash_db)} дБ (стирка)" if wash_db else "—"))
 
         sp = [
             ["Тип / загрузка", f"{subcat} · {load_str}" + (f" (сушка {dry_kg:g} кг)" if (is_combo and dry_kg) else "")],

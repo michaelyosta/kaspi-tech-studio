@@ -27,7 +27,7 @@ from .brands import MB_BRANDS
 
 MB_CHIPSET_SCORE = {
     # AM5
-    "X870E": 100, "X870": 95, "X670E": 95, "X670": 90, "B850": 88, "B650E": 88, "B650": 82, "B840": 58, "A620A": 54, "A620": 56,
+    "X870E": 100, "X870": 95, "X670E": 95, "X670": 90, "B850": 88, "B650E": 88, "B650": 82, "B840": 42, "A620A": 38, "A620": 40,
     # LGA1851
     "Z890": 100, "B860": 86, "H810": 58,
     # LGA1700
@@ -187,8 +187,8 @@ def analyze_motherboards():
             vrm_sc, tier_lbl = 36.0, "Бюджет / OEM"
         if has_dual_eps:
             vrm_sc = min(100.0, vrm_sc + 5.0)
-        if chip in ("H610", "H810", "A620", "A520", "B840"):
-            vrm_sc = min(vrm_sc, 66.0)
+        if chip in ("H610", "H810", "A620", "A620A", "A520", "B840"):
+            vrm_sc = min(vrm_sc, 58.0)
 
         # 3. Memory (DDR5 / slots / MHz)
         is_ddr5 = "ddr5" in mtype_raw.lower() or "ddr5" in t_low or bool(re.search(r"\bd5\b", t_low)) or sock in ("AM5", "LGA1851")
@@ -211,15 +211,28 @@ def analyze_motherboards():
 
         # 4. Networking (Wi-Fi 7 / 6E / 6 + 2.5G/5G/10G LAN)
         wf_raw_l = wifi_raw.lower()
-        has_wifi6_explicit = ("ax" in wf_raw_l or "wi-fi 6" in full or "wifi 6" in full or "wifi6" in full)
+        has_wf7_title = bool(re.search(r"\bwf\s*7\b", t_low))
+        has_wf6_title = bool(re.search(r"\bwf\s*6e?\b", t_low))
+        has_wifi_title_marker = bool(re.search(r"wi-?fi|\bax\b|wireless|\bwf\s*[67]e?\b|\bac\b", t_low))
+        is_integrated_wifi_series = bool(re.search(
+            r"\b(godlike|maximus|crosshair|apex|extreme|taichi|aorus\s*(xtreme|master|ultra|pro|stealth|tachyon|elite\s*x3d)|ace\b|carbon|velocita|aero\s*[gd]|z\d{3}i\b|[xb]\d{3}e?i\b)\b",
+            t_low,
+        )) or chip in ("X870E", "X870", "Z890")
+        # Kaspi sometimes attaches "802.11 ax" to non-Wi-Fi boards (e.g. ASRock B760M PRO RS/D4)
+        wf_raw_trusted = wf_raw_l
+        if store == "Kaspi.kz" and "ax" in wf_raw_l and not has_wifi_title_marker and not is_integrated_wifi_series:
+            wf_raw_trusted = ""
+
+        has_wifi6_explicit = ("ax" in wf_raw_trusted or "wi-fi 6" in full or "wifi 6" in full or "wifi6" in full or has_wf6_title)
         has_wifi7 = (
-            "802.11be" in wf_raw_l or "wi-fi 7" in full or "wifi 7" in full or "wifi7" in full
+            "802.11be" in wf_raw_trusted or "wi-fi 7" in full or "wifi 7" in full or "wifi7" in full
+            or has_wf7_title
             or (chip in ("X870E", "X870", "Z890") and "wifi" in t_low and not has_wifi6_explicit)
         )
-        has_wifi5_explicit = ("802.11ac" in wf_raw_l or re.search(r"\bac\b", wf_raw_l) is not None) and ("ax" not in wf_raw_l)
+        has_wifi5_explicit = ("802.11ac" in wf_raw_trusted or re.search(r"\bac\b", wf_raw_trusted) is not None) and ("ax" not in wf_raw_trusted)
         has_wifi6 = (not has_wifi7) and (has_wifi6_explicit or ((not has_wifi5_explicit) and ("wifi" in t_low or "ax" in t_low.split())))
-        has_wifi5 = (not has_wifi7 and not has_wifi6) and (has_wifi5_explicit or "ac" in wf_raw_l or (wifi_raw and wf_raw_l != "нет"))
-        has_wifi = has_wifi7 or has_wifi6 or has_wifi5
+        has_wifi5 = bool((not has_wifi7 and not has_wifi6) and (has_wifi5_explicit or "ac" in wf_raw_trusted or (wf_raw_trusted and wf_raw_trusted != "нет")))
+        has_wifi = bool(has_wifi7 or has_wifi6 or has_wifi5)
         wifi_lbl = "Wi-Fi 7" if has_wifi7 else ("Wi-Fi 6/6E" if has_wifi6 else ("Wi-Fi 5" if has_wifi5 else "Нет Wi-Fi"))
 
         eth_low = f"{eth_raw} | {net_extra_raw}".lower()
@@ -241,12 +254,20 @@ def analyze_motherboards():
         score_net = round(0.55 * wf_sc + 0.45 * lan_sc, 1)
 
         # 5. M.2 / PCIe 5.0 / Storage slots
-        m2_m = re.findall(r"(\d+)\s*[xх×]\s*m\.2", full)
+        m2_src_clean = re.sub(r"\d*\s*[xх×*]?\s*m\.2\s*key[\-\s]*e(?:\s*\([^)]*\))?", " ", f"{exp_raw} | {int_raw} | {ssd_conn_raw}".lower())
+        m2_counts: list[int] = []
+        for x in re.findall(r"(\d+)\s*[xх×*]\s*(?:nvme\s*)?m\.2", m2_src_clean):
+            m2_counts.append(int(x))
+        for x in re.findall(r"m\.2\s*[:=]\s*(\d+)", m2_src_clean):
+            m2_counts.append(int(x))
+        if not m2_counts and re.search(r"m\.2\s*(?:m-key|nvme|\(sata|с поддержкой)", m2_src_clean):
+            m2_counts.append(1)
         m2_direct = int(parse_num(m2_direct_raw) or 0)
+        m2_confirmed = m2_direct > 0 or bool(m2_counts)
         if m2_direct > 0:
             m2_cnt = m2_direct
-        elif m2_m:
-            m2_cnt = sum(int(x) for x in m2_m)
+        elif m2_counts:
+            m2_cnt = max(m2_counts)
         else:
             m2_cnt = (
                 4 if chip in ("X870E", "Z890", "Z790", "X670E") else (
@@ -256,8 +277,14 @@ def analyze_motherboards():
                 )
             )
         m2_cnt = min(6, max(0, m2_cnt))
-        has_pcie5 = chip in ("X870E", "X870", "B850", "B650E", "X670E", "Z890", "B860", "Z790", "Z690") or "pci-e 5.0" in full or "pcie 5.0" in full
+        is_budget_no_pcie5_chip = chip in ("A620", "A620A", "B840", "A520", "H610", "H810")
+        has_pcie5 = (not is_budget_no_pcie5_chip) and (
+            chip in ("X870E", "X870", "B850", "B650E", "X670E", "Z890", "B860", "Z790", "Z690")
+            or "pci-e 5.0" in full or "pcie 5.0" in full
+        )
         score_stor = min(100.0, 28.0 + m2_cnt * 15.0 + (16.0 if has_pcie5 else 0.0))
+        if is_budget_no_pcie5_chip:
+            score_stor = min(score_stor, 58.0)
 
         # 6. Rear USB / USB4 / Type-C
         has_usb4 = "usb4" in full or "usb 4" in full or "thunderbolt" in full or chip in ("X870E", "X870", "Z890")
@@ -271,7 +298,7 @@ def analyze_motherboards():
         elif "897" in snd_low or "892" in snd_low or "7.1" in snd_low:
             score_aud = 62.0
         else:
-            score_aud = 48.0
+            score_aud = 38.0
 
         # 8. Brand & BIOS Ecosystem
         score_brand = 94.0 if b_low in MB_TIER1_BRANDS else (68.0 if b_low in ("colorful", "maxsun", "nzxt", "biostar") else 34.0)
@@ -298,12 +325,28 @@ def analyze_motherboards():
         if not sata_raw:
             flags.append("missing_sata")
 
-        is_main = (not is_non_pc) and (not is_server_x99)
+        is_legacy_noname = (
+            (not is_non_pc)
+            and (not is_server_x99)
+            and (b_low not in MB_TIER1_BRANDS)
+            and (b_low not in ("colorful", "maxsun", "nzxt", "biostar", "supermicro"))
+            and (
+                sock in ("LGA775", "LGA1156", "LGA1155", "LGA1150", "AM3", "AM3+", "FM2", "FM2+")
+                or chip in ("H81", "H61", "H55", "H67", "H97", "P43", "P45", "G41", "G31", "B75", "B85")
+                or "ddr2" in mtype_raw.lower()
+                or bool(re.search(r"\b(p43|p45|g41|g31|h81|h61|h55|b75|b85)\b", f"{t_low} {chip_raw.lower()}"))
+            )
+        )
+        if is_legacy_noname:
+            flags.append("legacy_noname")
+            rec_aud("legacy_noname", title, price, f"Устаревшая no-name плата ({brand} / {sock} / {chip})")
+
+        is_main = (not is_non_pc) and (not is_server_x99) and (not is_legacy_noname)
         rat = float(r.get("rating") or 0.0)
         rc_raw = r.get("reviews_count")
         rev = int(rc_raw if rc_raw is not None else (r.get("reviews") or 0))
         tr = compute_trust(brand, rat, rev, flags, MB_TIER1_BRANDS)
-        is_susp = is_non_pc or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
+        is_susp = is_non_pc or is_legacy_noname or (not r.get("_ok")) or (b_low == "без бренда" and rev == 0) or (rat > 0 and rat < 3.8)
 
         hl_parts = []
         if has_wifi7:
@@ -315,7 +358,7 @@ def analyze_motherboards():
         if has_pcie5:
             hl_parts.append("PCIe 5.0")
 
-        m2_disp = f"{m2_cnt}× M.2" if (m2_direct > 0 or m2_m) else f"~{m2_cnt}× M.2"
+        m2_disp = f"{m2_cnt}× M.2" if m2_confirmed else f"~{m2_cnt}× M.2"
         mem_extra = []
         if mfreq_disp:
             mem_extra.append(f"до {mfreq_disp}")
@@ -413,12 +456,14 @@ def analyze_motherboards():
         "flag_text": {
             "non_pc_board": "Не десктопная ПК-плата (плата фотоаппарата Canon / майнинг BTC / SBC)",
             "b840_trap_note": "Чипсет AMD B840 — урезанный A620 без разгона CPU и PCIe 5.0 (лучше B650/B850)",
+            "legacy_noname": "Устаревшая no-name плата (LGA775/115x, DDR2/H61/H81/P43) — выведена из основного рейтинга",
             "missing_audio": "В карточке не указан аудиокодек",
             "missing_sata": "В карточке не указано количество портов SATA",
         },
         "audit_labels": {
             "non_pc_board": "Не-ПК плат (Canon/BTC/SBC) отсеяно",
             "b840_trap_note": "Плат-ловушек AMD B840 помечено",
+            "legacy_noname": "Устаревших no-name плат (P43/H61/H81) отсеяно",
             "server_x99_separated": "Китайских X99 / серверных вынесено",
             "duplicates_flagged": "Дублей карточек помечено",
         },

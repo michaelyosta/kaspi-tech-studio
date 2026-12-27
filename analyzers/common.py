@@ -24,6 +24,8 @@ EXTRA_STORE_NAMES: dict[str, str] = {
 }
 STORE_ORDER: tuple[str, ...] = ("Kaspi.kz", "DNS-Shop.kz", "Technodom.kz", "Shop.kz", "Sulpak.kz")
 
+# Legacy name kept for backward compatibility: these 9 categories were originally DNS-only,
+# but now hold 4 stores (DNS-Shop.kz, Technodom.kz, Shop.kz, Sulpak.kz) and have no Kaspi raw file.
 DNS_ONLY_SLUGS = {
     "meat_grinders",
     "laptops",
@@ -62,9 +64,18 @@ INFERRED_AUDIT_KEYS = {
     "miniled_rescued", "oled_hdr_peak_normalized", "dual_mode_normalized",
     "socket_normalized", "dp_hz_corrected", "datasheet_corrected",
     "psu_internal_found", "psu_external_found",
+    "mat_typo_fixed",  # benign cosmetic material-name normalization, not a spec error
 }
 
 DUPLICATE_AUDIT_KEYS = {"duplicates_flagged"}
+
+# Absent core specs: the criterion is estimated from nothing, so even ONE such flag caps confidence at 'med'.
+CORE_MISSING_FLAGS = {
+    "missing_brightness", "missing_runtime", "missing_suction_pa", "missing_suction_spec",
+    "missing_tdp", "missing_weight", "missing_noise", "missing_nand", "missing_speed",
+    "missing_cl", "missing_power", "missing_ram", "missing_battery", "missing_hz",
+    "missing_res", "missing_fans", "missing_leak_prot", "missing_audio",
+}
 
 
 def classify_audit_counts(counts: dict[str, int] | None) -> dict[str, Any]:
@@ -345,6 +356,8 @@ def compute_trust(brand: str, rating: float, reviews: int, flags: list[str], tru
     brand_sc = 20.0 if b_low in trusted_brands else (10.0 if b_low and b_low != "без бренда" else 0.0)
     pen = 0.0
     for fl in flags:
+        if fl == "mat_typo_fixed":
+            continue  # benign cosmetic normalization: never penalizes trust
         if any(k in fl for k in ("scam", "replica", "fake", "danger", "smr_nas_trap", "nobrand_spam", "non_pc_board")):
             pen += 40.0
         elif any(k in fl for k in ("fixed", "unverified", "mismatch", "suspect", "typo", "weak", "trap", "inflated", "refurb")):
@@ -396,7 +409,8 @@ def compute_spec_confidence(rec: dict[str, Any]) -> tuple[str, int, str]:
     ]
     error_flags = [
         f for f in flags
-        if any(t in f for t in ("scam", "fake", "danger", "typo", "unverified", "mismatch", "inflated", "spam", "incomplete", "fixed", "weak", "trap", "replica"))
+        if f != "mat_typo_fixed"  # benign cosmetic normalization, not an error
+        and any(t in f for t in ("scam", "fake", "danger", "typo", "unverified", "mismatch", "inflated", "spam", "incomplete", "fixed", "weak", "trap", "replica"))
     ]
 
     # Explicit missing_* flags (e.g. missing_brightness) mean a key spec was never published by the store:
@@ -415,6 +429,8 @@ def compute_spec_confidence(rec: dict[str, Any]) -> tuple[str, int, str]:
     if has_heuristic:
         score -= min(28, 18 + (heuristic_hits + len(inferred_flags) - 1) * 5)
         score = min(score, 78)  # Any model relying on heuristic/estimated core specs caps at 'med'
+    if any(f in CORE_MISSING_FLAGS for f in flags):
+        score = min(score, 78)  # a single absent core spec can never be 'high'
     if error_flags:
         score -= min(35, 22 + (len(error_flags) - 1) * 8)
     if rec.get("susp"):
