@@ -60,6 +60,7 @@ GPU_BENCH_DB: list[tuple[str, str, str, int, int, int, int, int, int]] = [
     (r"rx\s*7800\s*xt",     "RX 7800 XT",       "AMD",    16,  54,  45,  72, 78,  76),
     (r"rx\s*7700\s*xt",     "RX 7700 XT",       "AMD",    12,  48,  40,  72, 76,  74),
     (r"rx\s*7600\s*xt",     "RX 7600 XT",       "AMD",    16,  38,  32,  72, 82,  74),
+    (r"rx\s*7650\s*gre",    "RX 7650 GRE",      "AMD",     8,  37,  31,  72, 83,  74),
     (r"rx\s*7600",          "RX 7600",          "AMD",     8,  36,  30,  72, 84,  74),
     # --- Intel Arc (Battlemage B-series & Alchemist A-series) ---
     (r"arc\s*b580",         "Arc B580",         "Intel",  12,  41,  40,  76, 82,  78),
