@@ -41,6 +41,7 @@ except Exception:
         "smartphones",
         "tablets",
         "tvs",
+        "tv_boxes",
         "mice",
         "keyboards",
         "headphones",

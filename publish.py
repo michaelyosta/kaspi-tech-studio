@@ -2,7 +2,7 @@
 """Release CLI for publishing generated Kaspi Tech Studio SPA to an orphan git branch.
 
 Builds (optionally), tests (optionally), validates, stages the SPA shell,
-assets, lazy JSON datasets (25 KZ categories), and Cloudflare Pages metadata
+assets, lazy JSON datasets (26 KZ categories), and Cloudflare Pages metadata
 (`_redirects`, `_headers`, `robots.txt`), creates a single-commit orphan snapshot
 on the target branch without touching the active branch or working tree, and
 force-pushes it to the configured remote.
@@ -41,6 +41,7 @@ EXPECTED_CATEGORY_SLUGS: tuple[str, ...] = (
     "smartphones",
     "tablets",
     "tvs",
+    "tv_boxes",
     "mice",
     "keyboards",
     "headphones",

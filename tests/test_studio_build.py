@@ -21,13 +21,13 @@ STUDIO_DIR = Path("studio")
 WEB_DIR = Path("web")
 EXPECTED_GROUPS = {
     "pc": 10,
-    "devices": 4,
+    "devices": 5,
     "peripherals": 4,
     "home": 7,
 }
 EXPECTED_SLUGS = [
     "monitors", "cpus", "gpus", "motherboards", "ram", "ssds", "hdds", "psu", "coolers", "cases",
-    "laptops", "smartphones", "tablets", "tvs",
+    "laptops", "smartphones", "tablets", "tvs", "tv_boxes",
     "mice", "keyboards", "headphones", "controllers",
     "fridges", "washers", "vacuums", "robot_vacuums", "coffee", "kettles", "meat_grinders",
 ]
@@ -105,10 +105,10 @@ class TestStudioBuild(unittest.TestCase):
         ):
             self.assertFalse(legacy.exists(), f"Retired legacy file should be deleted: {legacy}")
 
-        # _redirects: NO /index.html -> / loop rule; exact 27 rules (25 slugs + 2 global_monitors -> /monitors)
+        # _redirects: NO /index.html -> / loop rule; exact 28 rules (26 slugs + 2 global_monitors -> /monitors)
         redirects = (STUDIO_DIR / "_redirects").read_text(encoding="utf-8")
         redirect_lines = [ln.strip() for ln in redirects.splitlines() if ln.strip()]
-        self.assertEqual(len(redirect_lines), 27, f"Expected 27 redirects, got {len(redirect_lines)}: {redirect_lines}")
+        self.assertEqual(len(redirect_lines), 28, f"Expected 28 redirects, got {len(redirect_lines)}: {redirect_lines}")
         self.assertFalse(
             any(re.match(r"^/index\.html\s+/\s+301$", ln) for ln in redirect_lines),
             f"Forbidden /index.html / 301 loop rule found in _redirects:\n{redirects}",
@@ -185,8 +185,8 @@ class TestStudioBuild(unittest.TestCase):
 
         manifest = json.loads((STUDIO_DIR / "data" / "manifest.json").read_text(encoding="utf-8"))
         cats = manifest["categories"]
-        self.assertEqual(manifest["category_count"], 25)
-        self.assertEqual(len(cats), 25)
+        self.assertEqual(manifest["category_count"], 26)
+        self.assertEqual(len(cats), 26)
         self.assertEqual({c["slug"] for c in cats}, set(EXPECTED_SLUGS))
         self.assertNotIn("global_monitors", {c["slug"] for c in cats})
 
@@ -203,7 +203,7 @@ class TestStudioBuild(unittest.TestCase):
         self.assertEqual(totals["inferred"], sum(int(c["inferred"]) for c in cats))
         self.assertEqual(totals["duplicates"], sum(int(c["duplicates"]) for c in cats))
 
-        # Methodology 25x8 alignment across Python source, exported methodology.json, and score_labels
+        # Methodology 26x8 alignment across Python source, exported methodology.json, and score_labels
         expected_all = set(EXPECTED_SLUGS)
         self.assertEqual(set(INDEX_METHODOLOGY.keys()), expected_all)
         meth_json = json.loads((STUDIO_DIR / "data" / "methodology.json").read_text(encoding="utf-8"))
@@ -480,7 +480,7 @@ class TestStudioBuild(unittest.TestCase):
 
                             # --- 1. Desktop Hub load + utils.js csvCell / safeUrl / esc checks ---
                             await set_vp(1440, 900, dpr=1, mobile=False)
-                            await load_url("/", "document.querySelectorAll('.cat-card').length === 25")
+                            await load_url("/", "document.querySelectorAll('.cat-card').length === 26")
 
                             results["utils"] = await ev("""(async () => {
                                 const u = await import('/assets/utils.js');
@@ -500,7 +500,7 @@ class TestStudioBuild(unittest.TestCase):
                                 };
                             })()""")
 
-                            # --- 2. Hub UI: 25 cards, 4 group filter pills, search + empty reset ---
+                            # --- 2. Hub UI: 26 cards, 4 group filter pills, search + empty reset ---
                             results["hub"] = await ev("""(() => {
                                 const initCards = document.querySelectorAll('.cat-card').length;
                                 const title = document.title;
@@ -645,7 +645,7 @@ class TestStudioBuild(unittest.TestCase):
 
                             # --- 7. Mobile 390x844 UX: Hub h-scroll, preset/store h-scroll, btnResetBudget, onlyPareto, filterSheet, Escape stack ---
                             await set_vp(390, 844, dpr=2, mobile=True)
-                            await load_url("/", "document.querySelectorAll('.cat-card').length === 25")
+                            await load_url("/", "document.querySelectorAll('.cat-card').length === 26")
                             results["mob_hub"] = await ev("""(() => {
                                 const el = document.getElementById('hubGroups');
                                 const cs = getComputedStyle(el);
@@ -779,7 +779,7 @@ class TestStudioBuild(unittest.TestCase):
 
                             # --- 8b. Pareto v3 checks: Logo #3, Hub deals, Deal Radar, Small Multiples, Bump Chart, Radar Compare & 5 mobile tabs ---
                             await set_vp(1440, 900, dpr=1, mobile=False)
-                            await spa_nav("/", "document.querySelectorAll('.cat-card').length === 25")
+                            await spa_nav("/", "document.querySelectorAll('.cat-card').length === 26")
                             v3_hub = await ev("""(() => ({
                                 hasLogoSvg: Boolean(document.querySelector('.pareto-logo-svg')),
                                 hubTitle: document.title,
@@ -973,7 +973,7 @@ class TestStudioBuild(unittest.TestCase):
                             for vp_key, (mw, mh) in (("390x844", (390, 844)), ("360x780", (360, 780))):
                                 await set_vp(mw, mh, dpr=2, mobile=True)
                                 await set_theme("dark" if vp_key == "390x844" else "light")
-                                await spa_nav("/", "document.querySelectorAll('.cat-card').length === 25")
+                                await spa_nav("/", "document.querySelectorAll('.cat-card').length === 26")
                                 hub_m = await ev("""(() => {
                                     const tracks = [...document.querySelectorAll('#hubDealsSection .dr-track')].map(el => Math.round(el.getBoundingClientRect().width));
                                     const heroH = Math.round(document.querySelector('.hero').getBoundingClientRect().height);
@@ -1128,7 +1128,7 @@ class TestStudioBuild(unittest.TestCase):
 
                             # --- 8. Responsive sweep: 390x844 (light/dark), 768x1024, 1440x900 ---
                             pages = [
-                                ("/", "document.querySelectorAll('.cat-card').length === 25"),
+                                ("/", "document.querySelectorAll('.cat-card').length === 26"),
                                 ("/gpus", "window.__STUDIO_DEBUG__?.slug === 'gpus' && window.__STUDIO_DEBUG__.getFiltered().length > 0"),
                                 ("/laptops", "window.__STUDIO_DEBUG__?.slug === 'laptops' && window.__STUDIO_DEBUG__.getFiltered().length > 0"),
                                 ("/fridges", "window.__STUDIO_DEBUG__?.slug === 'fridges' && window.__STUDIO_DEBUG__.getFiltered().length > 0"),
@@ -1203,12 +1203,12 @@ class TestStudioBuild(unittest.TestCase):
 
         # --- Hub ---
         hub = res["hub"]
-        self.assertEqual(hub["initCards"], 25)
-        self.assertIn("(25 категорий)", hub["title"])
+        self.assertEqual(hub["initCards"], 26)
+        self.assertIn("(26 категорий)", hub["title"])
         self.assertEqual(hub["groupCounts"], EXPECTED_GROUPS)
-        self.assertEqual(hub["allRestored"], 25)
+        self.assertEqual(hub["allRestored"], 26)
         self.assertTrue(hub["emptyShown"])
-        self.assertEqual(hub["afterReset"], 25)
+        self.assertEqual(hub["afterReset"], 26)
 
         # --- Client-side SPA nav ---
         nav = res["spa_nav"]

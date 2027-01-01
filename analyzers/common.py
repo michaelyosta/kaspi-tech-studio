@@ -30,6 +30,7 @@ DNS_ONLY_SLUGS = {
     "meat_grinders",
     "laptops",
     "tvs",
+    "tv_boxes",
     "fridges",
     "washers",
     "vacuums",

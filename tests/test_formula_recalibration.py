@@ -1,4 +1,4 @@
-"""Regression tests locking in the 25x8 formula recalibration (Waves 1-3)."""
+"""Regression tests locking in the 26x8 formula recalibration (Waves 1-3)."""
 from __future__ import annotations
 
 import json
@@ -26,7 +26,7 @@ def _idx(rec: dict, weights: list[int]) -> float:
 
 
 class TestFormulaRecalibration(unittest.TestCase):
-    def test_core_missing_flags_never_high_confidence_across_all_25_categories(self):
+    def test_core_missing_flags_never_high_confidence_across_all_26_categories(self):
         for p in sorted(CAT_DIR.glob("*.json")):
             bundle = json.loads(p.read_text(encoding="utf-8"))
             for r in _clean_main(bundle):
@@ -43,15 +43,15 @@ class TestFormulaRecalibration(unittest.TestCase):
         self.assertEqual(lv, "med")
         self.assertLessEqual(pct, 78)
 
-    def test_methodology_zero_stale_store_summaries_and_exact_25x8_sync(self):
-        self.assertEqual(len(INDEX_METHODOLOGY), 25)
+    def test_methodology_zero_stale_store_summaries_and_exact_26x8_sync(self):
+        self.assertEqual(len(INDEX_METHODOLOGY), 26)
         for slug, m in INDEX_METHODOLOGY.items():
             self.assertEqual(len(m["criteria"]), 8, slug)
             summary = m.get("summary", "")
             self.assertNotIn("(Kaspi/DNS)", summary, f"Stale summary in {slug}: {summary}")
             self.assertNotIn("(DNS-Shop.kz)", summary, f"Stale summary in {slug}: {summary}")
 
-    def test_sweet_spot_zero_cf_low_across_all_25_categories(self):
+    def test_sweet_spot_zero_cf_low_across_all_26_categories(self):
         manifest = json.loads(Path("studio/data/manifest.json").read_text(encoding="utf-8"))
         for c in manifest["categories"]:
             bundle = _load(c["slug"])

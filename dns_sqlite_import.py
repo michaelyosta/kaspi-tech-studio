@@ -26,7 +26,7 @@ DEFAULT_OUT_DIR = Path("data")
 STORE_NAME = "DNS-Shop.kz"
 DNS_BASE_URL = "https://www.dns-shop.kz"
 
-# All 25 categories mapped to exact is_leaf=1 catalog URL slugs and deterministic subcat labels.
+# All 26 categories mapped to exact is_leaf=1 catalog URL slugs and deterministic subcat labels.
 # Tuples: (leaf_url_slug, subcat_label, optional_required_url_id)
 CATEGORY_SPECS: dict[str, list[tuple[str, str, str | None]]] = {
     # Existing 17
@@ -77,6 +77,10 @@ CATEGORY_SPECS: dict[str, list[tuple[str, str, str | None]]] = {
         ("kofemasiny-kapsulnye", "Капсульная", None),
     ],
     "kettles": [("elektrocajniki", "", None)],
+    "tv_boxes": [
+        ("mediapleery", "Медиаплеер", None),
+        ("pristavki-dla-cifrovogo-tv", "Цифровая приставка", None),
+    ],
 }
 
 # Longest multi-word brands checked before single-word extraction.
@@ -327,6 +331,7 @@ BAD_BRAND_TOKENS = {
     "планшет", "мясорубка", "электрическая", "ноутбук", "телевизор",
     "холодильник", "морозильник", "морозильником", "стиральная", "машина",
     "пылесос", "вертикальный", "робот-пылесос", "робот", "кофемашина",
+    "приставка", "тв-приставка", "медиаприставка", "медиаплеер",
     "кофеварка", "автоматическая", "рожковая", "капельная", "капсульная",
     "электрочайник", "электрический", "чайник", "проводной", "проводная",
     "беспроводной", "беспроводная", "механическая", "оптическая", "ddr4",
@@ -347,6 +352,8 @@ NAME_PREFIX_RE = re.compile(
     r"корпус|мышь|клавиатура|наушники|гарнитура|геймпад|контроллер|"
     r"игровой\s+руль|рулевая\s+база|руль|смартфон|планшет|"
     r"мясорубка\s+электрическая|мясорубка|ноутбук|телевизор|"
+    r"приставка\s+для\s+цифрового\s+тв|приставка\s+телевизионная|тв-приставка|"
+    r"медиаприставка|медиаплеер|приставка|"
     r"холодильник\s+с\s+морозильником|холодильник|стиральная\s+машина|"
     r"вертикальный\s+пылесос|пылесос\s+вертикальный|пылесос|робот-пылесос|"
     r"кофемашина\s+автоматическая|кофемашина\s+капсульная|кофемашина|"
@@ -701,6 +708,7 @@ def import_all(sqlite_path: Path, out_dir: Path) -> dict[str, Any]:
                     "reviews_count": reviews,
                     "availability": availability,
                     "avail": avail_label,
+                    "short_specs": _clean_text(row["short_specs"]),
                     "subcat": subcat,
                     "category_url": str(row["matched_category_url"]),
                     "scraped_at": parsed_at,
@@ -752,7 +760,7 @@ def import_all(sqlite_path: Path, out_dir: Path) -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Export 25 DNS-Shop.kz categories from read-only SQLite.")
+    parser = argparse.ArgumentParser(description="Export 26 DNS-Shop.kz categories from read-only SQLite.")
     parser.add_argument("--sqlite", type=Path, default=DEFAULT_SQLITE_PATH)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     args = parser.parse_args()

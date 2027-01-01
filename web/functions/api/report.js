@@ -18,6 +18,7 @@ const ALLOWED_CATEGORIES = new Set([
   "smartphones",
   "tablets",
   "tvs",
+  "tv_boxes",
   "mice",
   "keyboards",
   "headphones",

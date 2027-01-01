@@ -2,7 +2,7 @@
 
 *Точка, где заканчивается переплата.*
 
-Модульное статическое **SPA-приложение (без Node.js и бандлера)** для анализа и сравнения техники Казахстана по **5 магазинам** (**Kaspi.kz**, **DNS-Shop.kz**, **Shop.kz**, **Sulpak.kz**, **Technodom.kz**) и **25 категориям** в 4 группах.
+Модульное статическое **SPA-приложение (без Node.js и бандлера)** для анализа и сравнения техники Казахстана по **5 магазинам** (**Kaspi.kz**, **DNS-Shop.kz**, **Shop.kz**, **Sulpak.kz**, **Technodom.kz**) и **26 категориям** в 4 группах.
 
 - **Живой сайт:** [https://pareto.showalove.ru](https://pareto.showalove.ru) (алиас: [https://bench.showalove.ru](https://bench.showalove.ru))
 
@@ -11,10 +11,10 @@
 - [PRODUCT.md](./PRODUCT.md) — продуктовый компас: миссия, анти-busywork правила, roadmap и цикл обратной связи.
 - [AGENTS.md](./AGENTS.md) — контракт и инварианты для ИИ-агентов (читать вместе с `PRODUCT.md` перед любой задачей).
 
-## Категории (25 в 4 группах)
+## Категории (26 в 4 группах)
 
 - **ПК-комплектующие (10):** `monitors`, `cpus`, `gpus`, `motherboards`, `ram`, `ssds`, `hdds`, `psu`, `coolers`, `cases`
-- **Ноутбуки и гаджеты (4):** `laptops`, `smartphones`, `tablets`, `tvs`
+- **Ноутбуки и гаджеты (5):** `laptops`, `smartphones`, `tablets`, `tvs`, `tv_boxes` (Приставки для ТВ / медиаплееры)
 - **Периферия (4):** `mice`, `keyboards`, `headphones`, `controllers`
 - **Техника для дома и кухни (7):** `fridges`, `washers`, `vacuums`, `robot_vacuums`, `coffee`, `kettles`, `meat_grinders`
 
@@ -23,8 +23,8 @@
 - **App Shell (`web/`):** лёгкий `index.html`, стили (`assets/theme.css`, `assets/app.css`) и 5 ES-модулей (`icons.js`, `utils.js`, `app.js`, `hub.js`, `category.js`) — всего **7 ассетов**, плюс Cloudflare Pages Function `functions/api/report.js` (`POST /api/report` → D1 `pareto-feedback`).
 - **Ленивые статические данные (`studio/data/`):** загружаются по требованию:
   - `data/manifest.json` — сводка хаба, 4 группы, количество моделей по магазинам, скидки, кросс-магазинные находки (`top_deals`) и карточки Sweet Spot / Народный выбор.
-  - `data/methodology.json` — методики расчёта индекса 0–100 для всех 25 категорий.
-  - `data/categories/<slug>.json` — очищенные записи, пресеты, арбитражные находки и аудит каждой из 25 категорий (включая опциональное поле старой цены `op` для бейджей скидок `−N%`).
+  - `data/methodology.json` — методики расчёта индекса 0–100 для всех 26 категорий.
+  - `data/categories/<slug>.json` — очищенные записи, пресеты, арбитражные находки и аудит каждой из 26 категорий (включая опциональное поле старой цены `op` для бейджей скидок `−N%`).
 - **Чистые URL:** `/`, `/monitors`, `/gpus`, `/laptops`, `/coffee` (явные `301`-редиректы со старых `*.html` и `/global_monitors` → `/monitors` через `_redirects`, SPA-фолбэк Cloudflare Pages без `404.html`).
 - **Интерфейс (Pareto v4.2):**
   - Тёмная тема **Obsidian** по умолчанию (+ светлая с WCAG AA), шрифты `IBM Plex` / `Inter`, SVG-логотип Logo #3, быстрая палитра `Ctrl+K`.
@@ -63,7 +63,7 @@ python3 -m venv .venv
 # 1. Импортировать свежие данные DNS-Shop.kz из локальной SQLite-базы (при обновлении снимка)
 .venv/bin/python dns_sqlite_import.py
 
-# 2. Собрать SPA-оболочку и studio/data/ для хаба и 25 категорий
+# 2. Собрать SPA-оболочку и studio/data/ для хаба и 26 категорий
 .venv/bin/python build_studio.py
 
 # 3. Запустить локальный dev/QA-сервер с паритетом Cloudflare Pages

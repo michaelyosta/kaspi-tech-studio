@@ -47,6 +47,7 @@ CATEGORY_SOURCES: dict[str, list[tuple[str, str]]] = {
     "smartphones": [("/f/smartfoniy", "")],
     "tablets": [("/f/planshetiy", "")],
     "tvs": [("/f/led_oled_televizoriy", "")],
+    "tv_boxes": [("/f/mediapleeriy", "")],
     "mice": [("/f/kompyuterniye_miyshi", "")],
     "keyboards": [("/f/klaviaturiy", "")],
     "headphones": [("/f/naushniki", "")],
@@ -241,7 +242,7 @@ def scrape_store(
                     cid = it["code"]
                     if cid in seen_codes:
                         continue
-                    if is_markdown_or_used(cid, it["title"]):
+                    if is_markdown_or_used(cid, f"{it['title']} {it.get('href', '')}"):
                         continue
                     if not _passes_slug_filter(slug, it["title"], min_price, it["price"]):
                         continue

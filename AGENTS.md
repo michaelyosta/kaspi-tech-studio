@@ -17,7 +17,7 @@
   - `store_scrapers/` — вежливые скраперы без обхода защит для `Technodom.kz`, `Shop.kz` и `Sulpak.kz` (честный `User-Agent`, `BlockedError` на `403`/challenge, `--workers 1..4`, фильтр уценок/витринных `(SN:...)`/`RDU`).
   - `dns_sqlite_import.py` — офлайн-импорт снимка DNS-Shop.kz из локальной SQLite-базы.
   - `analyze_monitors.py` — анализатор мониторов (Kaspi.kz + DNS-Shop.kz).
-  - `analyzers/*.py` — анализаторы остальных категорий; `analyzers/__init__.py` (реестр 25 категорий), `analyzers/common.py` (общая математика, дедупликация, `cf`), `analyzers/methodology.py` (методика `25×8`).
+  - `analyzers/*.py` — анализаторы остальных категорий; `analyzers/__init__.py` (реестр 26 категорий), `analyzers/common.py` (общая математика, дедупликация, `cf`), `analyzers/methodology.py` (методика `26×8`).
   - `build_studio.py` — сборщик SPA-оболочки в `studio/`, расчёт `compute_cross_store_deals()`, синхронизация `web/functions/` → `studio/functions/`, генерация динамического CSP SHA-256.
   - `web/index.html` и `web/assets/{theme.css,app.css,icons.js,utils.js,app.js,hub.js,category.js}` — 7 ассетов App Shell.
   - `web/functions/api/report.js` — Cloudflare Pages Function `POST /api/report` (запись жалоб в `env.DB`).
@@ -30,7 +30,7 @@
 ## Инварианты данных и скоринга (нарушать запрещено)
 
 1. **Чистый индекс качества (`idx`, `0–100`):** **НИКОГДА** не включать цену (`p`), старую цену (`op`), скидку, рейтинг или количество отзывов в `idx` и 8 подкритериев `sc`. Доверие (`tr`) — отдельное поле.
-2. **Методика `25 × 8`:** в `analyzers/methodology.py` ровно 25 категорий × 8 критериев, совпадающих 1-в-1 со `score_labels`. При добавлении категории синхронно обновлять `analyzers/__init__.py`, `analyzers/methodology.py`, `build_studio.py` и `ALLOWED_CATEGORIES` в `web/functions/api/report.js`.
+2. **Методика `26 × 8`:** в `analyzers/methodology.py` ровно 26 категорий × 8 критериев, совпадающих 1-в-1 со `score_labels`. При добавлении категории синхронно обновлять `analyzers/__init__.py`, `analyzers/methodology.py`, `build_studio.py` и `ALLOWED_CATEGORIES` в `web/functions/api/report.js`.
 3. **Store-scoped дедупликация:** карточки разных магазинов (`Kaspi.kz`, `DNS-Shop.kz`, `Technodom.kz`, `Shop.kz`, `Sulpak.kz`) не схлопываются друг в друга. Кросс-магазинный арбитраж по всем парам выполняется строго в `build_studio.py::compute_cross_store_deals()`. Уценки и витринные образцы (`+` в ID, `(SN:...)`, `(Витрина)`, `RDU`, `восстановленный`, `б/у`) отсекаются на уровне скрапера и `load_extra_store_raws()`.
 4. **Честная достоверность (`cf`):** эвристики и отсутствующие поля обязаны ставить флаги на самой модели (не только в счётчиках аудита), чтобы `compute_spec_confidence` не завышал `cf`.
 5. **Жёсткие ограничения пресетов:** несовместимые товары исключаются всегда, включая активный фильтр «Избранное».

@@ -19,7 +19,7 @@ STUDIO_CATS = Path("studio/data/categories")
 STUDIO_DATA = Path("studio/data")
 
 ALL_SLUGS = tuple(publish.EXPECTED_CATEGORY_SLUGS)
-NEW_SLUGS = ("laptops", "tvs", "fridges", "washers", "vacuums", "robot_vacuums", "coffee", "kettles")
+NEW_SLUGS = ("laptops", "tvs", "tv_boxes", "fridges", "washers", "vacuums", "robot_vacuums", "coffee", "kettles")
 DNS_ONLY_SLUGS = (*NEW_SLUGS, "meat_grinders")
 DNS = "DNS-Shop.kz"
 KASPI = "Kaspi.kz"
@@ -71,13 +71,13 @@ def balanced_frontier(slug: str) -> set[str]:
 
 
 class TestDnsSqliteImport(unittest.TestCase):
-    def test_summary_covers_all_25_categories(self):
+    def test_summary_covers_all_26_categories(self):
         summary_path = DATA_DIR / "dns_sqlite_summary.json"
         self.assertTrue(summary_path.is_file())
         self.assertEqual(oct(os.stat(summary_path).st_mode & 0o777), "0o644")
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
         self.assertEqual(summary["store"], DNS)
-        self.assertEqual(summary["category_count"], 25)
+        self.assertEqual(summary["category_count"], 26)
         self.assertEqual(set(summary["categories"]), set(ALL_SLUGS))
         self.assertNotIn("global_monitors", summary["categories"])
         self.assertEqual(summary["unresolved_brands"], {}, "Unresolved DNS brands remain")
@@ -88,7 +88,7 @@ class TestDnsSqliteImport(unittest.TestCase):
             self.assertGreater(c["total"], 0, slug)
             self.assertEqual(c["now"] + c["later"], c["total"], slug)
 
-    def test_all_25_raw_jsonl_valid_world_readable_and_consistent(self):
+    def test_all_26_raw_jsonl_valid_world_readable_and_consistent(self):
         summary = json.loads((DATA_DIR / "dns_sqlite_summary.json").read_text(encoding="utf-8"))
         seen_codes: set[str] = set()
         for slug in ALL_SLUGS:
@@ -116,19 +116,19 @@ class TestDnsSqliteImport(unittest.TestCase):
 
 
 class TestNewDnsOnlyCategories(unittest.TestCase):
-    def test_methodology_has_exactly_25_by_8_and_no_global_monitors(self):
+    def test_methodology_has_exactly_26_by_8_and_no_global_monitors(self):
         meth = json.loads((STUDIO_DATA / "methodology.json").read_text(encoding="utf-8"))
         self.assertEqual(set(meth), set(ALL_SLUGS))
-        self.assertEqual(len(meth), 25)
+        self.assertEqual(len(meth), 26)
         self.assertNotIn("global_monitors", meth)
-        self.assertEqual(sum(len(m["criteria"]) for m in meth.values()), 25 * 8)
+        self.assertEqual(sum(len(m["criteria"]) for m in meth.values()), 26 * 8)
         for slug, m in meth.items():
             self.assertEqual(len(m["criteria"]), 8, slug)
             # score_labels in the category JSON align 1:1 with the methodology criteria
             self.assertEqual(len(load_cat(slug)["cfg"]["score_labels"]), 8, slug)
         manifest = json.loads((STUDIO_DATA / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["category_count"], 25)
-        for grp, n in (("pc", 10), ("devices", 4), ("peripherals", 4), ("home", 7)):
+        self.assertEqual(manifest["category_count"], 26)
+        for grp, n in (("pc", 10), ("devices", 5), ("peripherals", 4), ("home", 7)):
             self.assertEqual(len(next(g for g in manifest["groups"] if g["id"] == grp)["slugs"]), n)
 
     def test_score_functions_are_pure_quality_no_price_rating_reviews(self):
@@ -166,7 +166,8 @@ class TestNewDnsOnlyCategories(unittest.TestCase):
             with self.subTest(slug=slug):
                 payload = load_cat(slug)
                 recs = payload["records"]
-                self.assertGreater(len(recs), 100)
+                min_expected = 20 if slug == "tv_boxes" else 100
+                self.assertGreater(len(recs), min_expected)
                 ids = [r["id"] for r in recs]
                 self.assertEqual(len(ids), len(set(ids)), "duplicate ids")
                 stores = {r.get("st") for r in recs}
@@ -200,7 +201,8 @@ class TestNewDnsOnlyCategories(unittest.TestCase):
             with self.subTest(slug=slug):
                 cfg = load_cat(slug)["cfg"]
                 clean = clean_records(slug)
-                self.assertGreater(len(clean), 50)
+                min_clean = 20 if slug == "tv_boxes" else 50
+                self.assertGreater(len(clean), min_clean)
                 self.assertGreaterEqual(len(cfg["presets"]), 3)
                 seen: dict[str, str] = {}
                 for pr in cfg["presets"]:

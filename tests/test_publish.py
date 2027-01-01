@@ -102,8 +102,8 @@ def _init_temp_repo(repo: Path) -> None:
 
 class TestPublishValidation(unittest.TestCase):
     def test_expected_spa_manifest_counts_and_uniqueness(self):
-        self.assertEqual(len(publish.EXPECTED_CATEGORY_SLUGS), 25)
-        self.assertEqual(len(set(publish.EXPECTED_CATEGORY_SLUGS)), 25)
+        self.assertEqual(len(publish.EXPECTED_CATEGORY_SLUGS), 26)
+        self.assertEqual(len(set(publish.EXPECTED_CATEGORY_SLUGS)), 26)
         self.assertNotIn("global_monitors", publish.EXPECTED_CATEGORY_SLUGS)
         self.assertEqual(len(publish.EXPECTED_ASSET_FILES), 7)
         self.assertEqual(len(set(publish.EXPECTED_ASSET_FILES)), 7)
@@ -127,8 +127,8 @@ class TestPublishValidation(unittest.TestCase):
             studio = Path(tmp) / "studio"
             _create_valid_studio(studio)
             files = publish.validate_studio_dir(studio)
-            # 4 root + 7 assets + 2 data root + 25 categories + 1 function = 39 files
-            self.assertEqual(len(files), 39)
+            # 4 root + 7 assets + 2 data root + 26 categories + 1 function = 40 files
+            self.assertEqual(len(files), 40)
 
     def test_missing_required_files_raise(self):
         missing_targets = (
@@ -207,7 +207,7 @@ class TestPublishValidation(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, Path(rel).name):
                         publish.validate_studio_dir(studio)
 
-    def test_methodology_keys_must_match_25_categories_exactly(self):
+    def test_methodology_keys_must_match_26_categories_exactly(self):
         for mutate in ("drop_one", "add_global_monitors"):
             with self.subTest(mutate=mutate):
                 with tempfile.TemporaryDirectory() as tmp:
@@ -223,7 +223,7 @@ class TestPublishValidation(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "methodology.json keys mismatch"):
                         publish.validate_studio_dir(studio)
 
-    def test_manifest_category_count_must_be_25(self):
+    def test_manifest_category_count_must_be_26(self):
         with tempfile.TemporaryDirectory() as tmp:
             studio = Path(tmp) / "studio"
             _create_valid_studio(studio)

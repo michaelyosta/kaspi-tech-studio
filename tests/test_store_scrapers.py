@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 import unittest
 
 from analyzers.common import apply_dedup_and_pareto
@@ -141,6 +143,39 @@ class TestStoreScrapers(unittest.TestCase):
         self.assertTrue(sc_common.is_markdown_or_used("su_624530", "Смартфон Samsung S22 Ultra (восстановленный)"))
         self.assertFalse(sc_common.is_markdown_or_used("sh_200103", "Видеокарта MSI RTX 5060 8G Inspire ITX"))
         self.assertFalse(sc_common.is_markdown_or_used("su_624033", "Монитор Samsung 27″ Odyssey G3"))
+
+    def test_polite_client_serializes_per_host_and_enforces_min_delay(self):
+        class _Resp:
+            status_code = 200
+            text = "<html><title>Каталог</title><body>ok</body></html>"
+            headers: dict[str, str] = {}
+
+        class _Sess:
+            def __init__(self):
+                self.active = 0
+                self.max_active = 0
+
+            def get(self, url, timeout=None):
+                self.active += 1
+                self.max_active = max(self.max_active, self.active)
+                time.sleep(0.02)
+                self.active -= 1
+                return _Resp()
+
+        sess = _Sess()
+        client = sc_common.PoliteClient("TestStore", delay_s=0)
+        self.assertGreaterEqual(client.delay_s, 0.1)
+        client._get_session = lambda: sess  # type: ignore[method-assign]
+        threads = [
+            threading.Thread(target=client.get_text, args=(f"https://example.test/{i}",))
+            for i in range(3)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(client.requests_made, 3)
+        self.assertEqual(sess.max_active, 1, "PoliteClient must not run parallel requests to one host")
 
     def test_five_store_dedup_isolation_and_n_store_deals(self):
         stores = ["Kaspi.kz", "DNS-Shop.kz", "Technodom.kz", "Shop.kz", "Sulpak.kz"]

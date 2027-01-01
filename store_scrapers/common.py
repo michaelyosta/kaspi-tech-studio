@@ -20,7 +20,7 @@ DATA_DIR = Path("data")
 
 ALL_CATEGORIES: tuple[str, ...] = (
     "monitors", "cpus", "gpus", "motherboards", "ram", "ssds", "hdds", "psu", "coolers", "cases",
-    "laptops", "smartphones", "tablets", "tvs",
+    "laptops", "smartphones", "tablets", "tvs", "tv_boxes",
     "mice", "keyboards", "headphones", "controllers",
     "fridges", "washers", "vacuums", "robot_vacuums", "coffee", "kettles", "meat_grinders",
 )
@@ -42,6 +42,7 @@ CATEGORY_MIN_PRICE: dict[str, int] = {
     "smartphones": 20000,
     "tablets": 20000,
     "tvs": 35000,
+    "tv_boxes": 2500,
     "mice": 1500,
     "keyboards": 2500,
     "headphones": 2000,
@@ -85,9 +86,12 @@ class PoliteClient:
 
     def __init__(self, store_name: str, delay_s: float = 0.30, timeout: int = 18):
         self.store_name = store_name
-        self.delay_s = max(0.0, float(delay_s))
+        # Never hammer a host even if a caller passes --delay 0: keep at least 100 ms between requests.
+        self.delay_s = max(0.10, float(delay_s))
         self.timeout = int(timeout)
         self._lock = threading.Lock()
+        # One in-flight request per host: polite scraping, even with several parsing workers.
+        self._req_lock = threading.Lock()
         self._last_ts = 0.0
         self.requests_made = 0
         self.errors = 0
@@ -112,20 +116,28 @@ class PoliteClient:
         """Fetch URL politely; returns None on 404/410, raises BlockedError on 403/challenge."""
         sess = self._get_session()
         for attempt in range(3):
-            with self._lock:
-                wait = self.delay_s - (time.monotonic() - self._last_ts)
+            resp = None
+            net_exc: requests.RequestException | None = None
+            # One in-flight request per host; quiet gap counts from the previous response.
+            with self._req_lock:
+                with self._lock:
+                    wait = self.delay_s - (time.monotonic() - self._last_ts)
                 if wait > 0:
                     time.sleep(wait + random.uniform(0.0, 0.12))
-                self._last_ts = time.monotonic()
-            try:
-                resp = sess.get(url, timeout=self.timeout)
+                try:
+                    resp = sess.get(url, timeout=self.timeout)
+                except requests.RequestException as exc:
+                    net_exc = exc
                 with self._lock:
-                    self.requests_made += 1
-            except requests.RequestException as exc:
-                with self._lock:
-                    self.errors += 1
+                    self._last_ts = time.monotonic()
+                    if resp is not None:
+                        self.requests_made += 1
+                    else:
+                        self.errors += 1
+
+            if resp is None:
                 if attempt >= 2:
-                    print(f"[{self.store_name}] WARN network err {url}: {exc}", flush=True)
+                    print(f"[{self.store_name}] WARN network err {url}: {net_exc}", flush=True)
                     return None
                 time.sleep(1.5 * (attempt + 1))
                 continue

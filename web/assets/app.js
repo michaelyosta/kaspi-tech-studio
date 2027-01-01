@@ -12,7 +12,7 @@ import { mountHub } from "./hub.js";
 
 const DEFAULT_GROUPS = [
   { id: "pc", label: "ПК", full_label: "ПК-комплектующие", slugs: ["monitors", "cpus", "gpus", "motherboards", "ram", "ssds", "hdds", "psu", "coolers", "cases"] },
-  { id: "devices", label: "Устройства", full_label: "Ноутбуки и гаджеты", slugs: ["laptops", "smartphones", "tablets", "tvs"] },
+  { id: "devices", label: "Устройства", full_label: "Ноутбуки и гаджеты", slugs: ["laptops", "smartphones", "tablets", "tvs", "tv_boxes"] },
   { id: "peripherals", label: "Периферия", full_label: "Периферия", slugs: ["mice", "keyboards", "headphones", "controllers"] },
   { id: "home", label: "Дом и кухня", full_label: "Техника для дома и кухни", slugs: ["fridges", "washers", "vacuums", "robot_vacuums", "coffee", "kettles", "meat_grinders"] },
 ];

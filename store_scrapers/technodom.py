@@ -48,6 +48,7 @@ CATEGORY_SOURCES: dict[str, list[tuple[str, str]]] = {
     "smartphones": [("/catalog/smartfony-i-gadzhety/smartfony-i-telefony/smartfony", "")],
     "tablets": [("/catalog/smartfony-i-gadzhety/planshety-i-jelektronnye-knigi/planshety", "")],
     "tvs": [("/catalog/tv-audio-foto-video/televizory/led-televizory", "")],
+    "tv_boxes": [("/catalog/tv-audio-foto-video/aksessuary-dlja-televizorov/mediapleery", "")],
     "mice": [("/catalog/noutbuki-i-komp-jutery/komp-juternye-aksessuary/myshi", "")],
     "keyboards": [("/catalog/noutbuki-i-komp-jutery/komp-juternye-aksessuary/klaviatury", "")],
     "headphones": [("/catalog/smartfony-i-gadzhety/naushniki/vse-naushniki", "")],
@@ -238,7 +239,7 @@ def scrape_store(
                         continue
                     price = parse_price(it.get("price"))
                     title = str(it.get("title") or "").strip()
-                    if is_markdown_or_used(sku, title):
+                    if is_markdown_or_used(sku, f"{title} {uri}"):
                         continue
                     if not _passes_slug_filter(slug, title, min_price, price):
                         continue

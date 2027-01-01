@@ -1,4 +1,4 @@
-"""Transparent 0–100 Index Methodology definitions for all 25 Kazakhstan Studio categories.
+"""Transparent 0–100 Index Methodology definitions for all 26 Kazakhstan Studio categories.
 
 Every criterion description, input spec list, and 0..100 anchor matches the actual scoring
 code in `analyze_monitors.py` and `analyzers/*.py`.
@@ -1331,6 +1331,61 @@ INDEX_METHODOLOGY: dict[str, dict[str, Any]] = {
                 "specs": "Надёжность бренда и гарантия",
                 "how": "Репутация производителей малой кухонной техники и срок официальной гарантии.",
                 "anchors": "OEM = 52 · Tier-2 = 72 · Philips/Tefal/Russell Hobbs = 88 · Bosch/Braun/DeLonghi/WMF/Smeg/KitchenAid = 94–100",
+            },
+        ],
+    },
+    "tv_boxes": {
+        "summary": (
+            "Индекс (0–100) оценивает разрешение и HDR, чипсет, память, беспроводные интерфейсы, "
+            "Smart-платформу, кодеки, порты/звук и бренд ТВ-приставок и медиаплееров. "
+            "Цена (DNS-Shop.kz, Technodom.kz, Shop.kz, Sulpak.kz) в индекс НЕ входит."
+        ),
+        "sources": "Каталоги магазинов РК (DNS-Shop.kz, Technodom.kz, Shop.kz, Sulpak.kz) · ТВ-приставки, медиаплееры и DVB-T2 ресиверы (витринные образцы отделены)",
+        "anti_fake": (
+            "DVB-T2 ресиверы честно отделены в собственный сегмент и не получают баллы Smart-платформы; "
+            "Wi-Fi «через адаптер» не считается встроенным; отсутствующие ОЗУ, чипсет, ОС, Wi-Fi-стандарт, "
+            "кодеки и разрешение флагуются на модели и снижают достоверность."
+        ),
+        "criteria": [
+            {
+                "specs": "Разрешение видео (1080p/4K/8K) и HDR (Dolby Vision / HDR10+)",
+                "how": "База за максимальный выход (1080p = 46, 4K = 82) + бонусы за HDR, Dolby Vision и HDR10+.",
+                "anchors": "576p/HD ≈ 30–36 · 1080p без HDR = 46 · 1080p + Dolby Vision ≈ 58 · 4K без HDR = 82 · 4K + Dolby Vision + HDR10+ = 98–100",
+            },
+            {
+                "specs": "Чипсет / SoC и графический ускоритель",
+                "how": "Эшелон процессора: Apple A, Amlogic S9xx, Rockchip RK35xx, Allwinner H6xx, Cortex-A, DVB-чипы MStar/GX/Sunplus.",
+                "anchors": "RK3036 = 28 · Cortex-A35 = 46 · Allwinner H313 = 58 · Cortex-A55 = 64 · Amlogic S905Y2 = 76 · Apple A19 = 99",
+            },
+            {
+                "specs": "Объём ОЗУ и встроенной памяти (ГБ)",
+                "how": "62% шкала ОЗУ (1→2→4 ГБ) + 38% шкала накопителя (8→16→32→64→128 ГБ); пропуск оценивается консервативно.",
+                "anchors": "0.128 ГБ ОЗУ ≈ 17 · 1/8 ГБ ≈ 47 · 2/16 ГБ ≈ 64 · 2/32 ГБ ≈ 69 · 4/32 ГБ ≈ 82 · 128 ГБ ≈ 90+",
+            },
+            {
+                "specs": "Wi-Fi (802.11ac/ax), Bluetooth и Ethernet",
+                "how": "Встроенный Wi-Fi + поколение (Wi-Fi 5/6/7), версия Bluetooth (4.x/5.x) и наличие проводного Ethernet.",
+                "anchors": "Wi-Fi только через адаптер ≈ 10–24 · Wi-Fi 4 + BT ≈ 48 · Wi-Fi 5 + BT 4.2 ≈ 54 · Wi-Fi 5 + BT 5 + LAN ≈ 72 · Wi-Fi 6 + BT 5.2 ≈ 68–82",
+            },
+            {
+                "specs": "Smart-платформа и экосистема (Google TV / Android TV / tvOS)",
+                "how": "Google TV (92+) и tvOS (96+) с голосом/Cast против Android TV (84), прочих Smart OS и DVB-ресиверов без приложений.",
+                "anchors": "DVB-T2 ресивер = 28–44 · Базовый Linux/каст-донгл ≈ 34–46 · Android TV ≈ 84–90 · Google TV ≈ 92–98 · tvOS = 96–100",
+            },
+            {
+                "specs": "Видеокодеки и поддержка контейнеров (HEVC / AV1 / VP9)",
+                "how": "База 30 + HEVC/H.265 (+20) + AV1 (+15) + VP9 (+8) + H.264 (+8) + DivX/MPEG (+4) + разнообразие контейнеров.",
+                "anchors": "Только H.264 ≈ 40 · H.264 + HEVC ≈ 62 · HEVC + VP9 + контейнеры ≈ 70 · HEVC + AV1 + VP9 + контейнеры = 85–95",
+            },
+            {
+                "specs": "Порты (HDMI 2.1/2.0/USB), звук (Dolby Atmos/DTS) и управление",
+                "how": "Версия HDMI (+14..28), число USB, кард-ридер, Dolby Atmos/DTS/оптика, голосовой пульт, TimeShift/PVR.",
+                "anchors": "HDMI без версии + пульт ≈ 21–29 · HDMI 2.0 + 2×USB + голос ≈ 45–55 · HDMI 2.1 + 2×USB + Atmos + голос = 75–95",
+            },
+            {
+                "specs": "Бренд, обновления и гарантия",
+                "how": "Репутация и поддержка производителя (Apple/Xiaomi/Google выше OEM) + срок гарантии 12/18/24+ мес.",
+                "anchors": "Без бренда = 36 · OEM/локальные бренды = 46–60 · Sber ≈ 70 · Xiaomi/Google ≈ 88–90 · Apple = 98–100",
             },
         ],
     },

@@ -321,7 +321,7 @@ class TestDealsMatcherAndInfra(unittest.TestCase):
                 (studio / "assets" / a).write_text("/*ok*/", encoding="utf-8")
             (studio / "data" / "categories").mkdir(parents=True)
             (studio / "data" / "manifest.json").write_text(
-                json.dumps({"asset_version": "0123456789", "category_count": 25, "categories": [{"slug": s} for s in publish.EXPECTED_CATEGORY_SLUGS]}),
+                json.dumps({"asset_version": "0123456789", "category_count": 26, "categories": [{"slug": s} for s in publish.EXPECTED_CATEGORY_SLUGS]}),
                 encoding="utf-8",
             )
             (studio / "data" / "methodology.json").write_text(

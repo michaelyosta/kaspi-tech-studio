@@ -65,6 +65,7 @@ from .ram import analyze_ram
 from .robot_vacuums import analyze_robot_vacuums
 from .ssds import analyze_ssds
 from .tvs import analyze_tvs
+from .tv_boxes import analyze_tv_boxes
 from .vacuums import analyze_vacuums
 from .washers import analyze_washers
 
@@ -87,6 +88,7 @@ ANALYZERS = {
     "meat_grinders": analyze_meat_grinders,
     "laptops": analyze_laptops,
     "tvs": analyze_tvs,
+    "tv_boxes": analyze_tv_boxes,
     "fridges": analyze_fridges,
     "washers": analyze_washers,
     "vacuums": analyze_vacuums,

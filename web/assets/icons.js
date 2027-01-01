@@ -14,6 +14,7 @@ export const SVG_PATHS = {
   smartphones: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
   tablets: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 18h2"/>',
   tvs: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M7 21h10M9 17l-1 4M15 17l1 4"/>',
+  tv_boxes: '<rect x="2" y="5" width="20" height="12" rx="2"/><path d="M7 21h10M12 17v4"/><path d="m10 8 4 2.5-4 2.5V8Z"/>',
   mice: '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/>',
   keyboards: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   headphones: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="1.5"/><rect x="17" y="13" width="4" height="7" rx="1.5"/>',

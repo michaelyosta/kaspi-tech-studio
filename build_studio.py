@@ -1,4 +1,4 @@
-"""Build static SPA App Shell + lazy JSON datasets for Kaspi Tech Studio (25 KZ categories)."""
+"""Build static SPA App Shell + lazy JSON datasets for Kaspi Tech Studio (26 KZ categories)."""
 
 from __future__ import annotations
 
@@ -82,6 +82,7 @@ SVG_PATHS = {
     "smartphones": '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
     "tablets": '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 18h2"/>',
     "tvs": '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M7 21h10M9 17l-1 4M15 17l1 4"/>',
+    "tv_boxes": '<rect x="2" y="5" width="20" height="12" rx="2"/><path d="M7 21h10M12 17v4"/><path d="m10 8 4 2.5-4 2.5V8Z"/>',
     "mice": '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/>',
     "keyboards": '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
     "headphones": '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="1.5"/><rect x="17" y="13" width="4" height="7" rx="1.5"/>',
@@ -142,7 +143,7 @@ CATEGORY_GROUPS: list[dict] = [
         "id": "devices",
         "label": "Устройства",
         "full_label": "Ноутбуки и гаджеты",
-        "slugs": ["laptops", "smartphones", "tablets", "tvs"],
+        "slugs": ["laptops", "smartphones", "tablets", "tvs", "tv_boxes"],
     },
     {
         "id": "peripherals",
@@ -177,6 +178,7 @@ STUDIO_NAV: list[dict] = [
     {"slug": "smartphones",   "label": "Смартфоны",    "icon": "smartphones",   "file": "smartphones.html",   "href": "/smartphones",   "group": "devices"},
     {"slug": "tablets",       "label": "Планшеты",     "icon": "tablets",       "file": "tablets.html",       "href": "/tablets",       "group": "devices"},
     {"slug": "tvs",           "label": "ТВ",           "icon": "tvs",           "file": "tvs.html",           "href": "/tvs",           "group": "devices"},
+    {"slug": "tv_boxes",      "label": "Приставки",    "icon": "tv_boxes",      "file": "tv_boxes.html",      "href": "/tv_boxes",      "group": "devices"},
     {"slug": "mice",          "label": "Мышки",        "icon": "mice",          "file": "mice.html",          "href": "/mice",          "group": "peripherals"},
     {"slug": "keyboards",     "label": "Клавы",        "icon": "keyboards",     "file": "keyboards.html",     "href": "/keyboards",     "group": "peripherals"},
     {"slug": "headphones",    "label": "Наушники",     "icon": "headphones",    "file": "headphones.html",    "href": "/headphones",    "group": "peripherals"},
@@ -687,6 +689,7 @@ _DEAL_GENERIC_WORDS = frozenset({
     "side", "bespoke", "complete", "turbo", "smart", "dual", "sim", "esim", "nfc", "lte", "ru",
     "eu", "kz", "cn", "ww", "gl", "core", "geforce", "radeon", "socket", "atx", "matx", "itx",
     "microatx", "eatx", "wifi", "wi", "fi", "bt", "fan", "cooler", "liquid", "water", "mouse",
+    "приставка", "телевизионная", "медиаплеер", "тв", "tv", "media", "player", "hd", "stick", "google", "android",
     "keyboard", "headset", "headphones", "earbuds", "monitor", "laptop", "tablet", "phone",
     "smartphone", "motherboard", "memory", "graphics", "card", "power", "supply", "case", "tower",
     "mid", "full", "mech", "mechanical", "optical", "laser", "sensor", "switch", "switches",
@@ -695,12 +698,12 @@ _DEAL_GENERIC_WORDS = frozenset({
     "см", "мм", "кг", "гб", "тб", "мб", "гц", "мгц", "ггц", "мач", "вт", "па", "дб", "дюйм", "об", "мин",
 })
 _CRITICAL_M1_SLUGS = frozenset({
-    "monitors", "tvs", "fridges", "washers", "vacuums", "robot_vacuums",
+    "monitors", "tvs", "tv_boxes", "fridges", "washers", "vacuums", "robot_vacuums",
     "coffee", "kettles", "meat_grinders", "psu", "ram", "ssds", "hdds",
     "smartphones", "tablets", "laptops", "cpus", "gpus", "coolers", "cases",
 })
 _CRITICAL_M2_SLUGS = frozenset({
-    "monitors", "tvs", "washers", "kettles", "meat_grinders", "gpus", "ssds", "ram",
+    "monitors", "tvs", "tv_boxes", "washers", "kettles", "meat_grinders", "gpus", "ssds", "ram",
 })
 
 
@@ -1158,7 +1161,7 @@ def compute_hub_picks(records: list[dict], weights: list[int]) -> dict:
 
 
 def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
-    """Copy the SPA app shell, export lazy JSON datasets for all 25 categories, and write Pages metadata."""
+    """Copy the SPA app shell, export lazy JSON datasets for all 26 categories, and write Pages metadata."""
     web_path = Path(web_dir)
     studio_path = Path(studio_dir)
 
@@ -1287,7 +1290,7 @@ def build_all(web_dir: Path = WEB_DIR, studio_dir: Path = STUDIO_DIR) -> dict:
             }
         )
 
-    # Export methodologies for strictly the 25 category slugs.
+    # Export methodologies for strictly the 26 category slugs.
     methodology_map = {slug: get_methodology(slug) for slug in CATEGORY_SLUGS}
     meth_out = studio_path / "data" / "methodology.json"
     meth_bytes = _atomic_write_json(meth_out, methodology_map)
